@@ -172,37 +172,33 @@ impl TransactionManager {
 			"Committing shared data"
 		);
 
-		// Generate HLC timestamp for ordering
-		let hlc = hlc_generator.next();
-
-		// Create entry for peer log
-		let entry = crate::infra::sync::SharedChangeEntry {
-			hlc,
-			model_type: model_type.to_string(),
-			record_uuid,
-			change_type,
-			data: data.clone(),
-		};
-
 		// Write to peer log (append-only, for sync and conflict resolution)
-		peer_log
-			.append(entry.clone())
+		let entries = peer_log
+			.append_local(
+				hlc_generator,
+				model_type,
+				change_type,
+				vec![(record_uuid, data)],
+				None,
+			)
 			.await
 			.map_err(|e| TxError::SyncLog(format!("Failed to append to peer log: {}", e)))?;
 
-		info!(
-			hlc = %hlc,
-			model_type = %model_type,
-			record_uuid = %record_uuid,
-			"Shared change written to peer log"
-		);
+		for entry in entries {
+			info!(
+				hlc = %entry.hlc,
+				model_type = %model_type,
+				record_uuid = %record_uuid,
+				"Shared change written to peer log"
+			);
 
-		// Note: Resource events are emitted by callers via ResourceManager
-		// to ensure proper domain model structure (not raw DB JSON)
+			// Note: Resource events are emitted by callers via ResourceManager
+			// to ensure proper domain model structure (not raw DB JSON)
 
-		// Emit to dedicated sync event bus for PeerSync to broadcast to peers
-		self.sync_events
-			.emit(crate::infra::sync::SyncEvent::SharedChange { library_id, entry });
+			// Emit to dedicated sync event bus for PeerSync to broadcast to peers
+			self.sync_events
+				.emit(crate::infra::sync::SyncEvent::SharedChange { library_id, entry });
+		}
 
 		Ok(())
 	}

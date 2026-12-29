@@ -27,7 +27,7 @@ use tokio::fs;
 use tracing::{debug, warn};
 use uuid::Uuid;
 
-use crate::ops::files::copy::strategy::partial_path;
+use crate::ops::files::copy::{landing::Landing, strategy::partial_path};
 use crate::service::wingdrop::{WingdropState, WriteGrant};
 
 /// Directory under the data directory that names every open partial.
@@ -120,18 +120,42 @@ impl StagedReceive {
 		self.publish(destination, true).await
 	}
 
+	/// Moves a verified file of a folder to the place that `landing` has for it, and returns
+	/// that place.
+	pub(crate) async fn land(
+		mut self,
+		landing: &mut Landing,
+		destination: &Path,
+	) -> std::io::Result<PathBuf> {
+		self.sync().await?;
+		let place = landing.publish(&self.partial, destination).await?;
+		self.settle().await;
+		Ok(place)
+	}
+
+	async fn sync(&self) -> std::io::Result<()> {
+		fs::OpenOptions::new()
+			.write(true)
+			.open(&self.partial)
+			.await?
+			.sync_all()
+			.await
+	}
+
+	async fn settle(&mut self) {
+		self.settled = true;
+		if let Some(entry) = self.journal_entry.take() {
+			let _ = fs::remove_file(entry).await;
+		}
+	}
+
 	/// A verified pull must preserve a file created after its conflict check.
 	pub(crate) async fn publish(
 		mut self,
 		destination: &Path,
 		replace: bool,
 	) -> std::io::Result<()> {
-		fs::OpenOptions::new()
-			.write(true)
-			.open(&self.partial)
-			.await?
-			.sync_all()
-			.await?;
+		self.sync().await?;
 		if replace {
 			rename_replace(&self.partial, destination).await?;
 		} else {
@@ -145,10 +169,7 @@ impl StagedReceive {
 			.await
 			.map_err(std::io::Error::other)??;
 		}
-		self.settled = true;
-		if let Some(entry) = self.journal_entry.take() {
-			let _ = fs::remove_file(entry).await;
-		}
+		self.settle().await;
 		Ok(())
 	}
 }
@@ -178,7 +199,7 @@ impl Drop for StagedReceive {
 	}
 }
 
-async fn rename_replace(source: &Path, destination: &Path) -> std::io::Result<()> {
+pub(crate) async fn rename_replace(source: &Path, destination: &Path) -> std::io::Result<()> {
 	#[cfg(windows)]
 	{
 		let source = source.to_path_buf();

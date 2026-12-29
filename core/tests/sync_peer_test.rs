@@ -20,7 +20,7 @@ use std::{
 
 use anyhow::{anyhow, Result};
 use helpers::{TwoDeviceHarness, TwoDeviceHarnessBuilder};
-use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;
 use wing_core::{
@@ -332,15 +332,22 @@ async fn shared_log_answers_requests_and_applies_batches_in_clock_order() -> Res
 		.sync_service()
 		.ok_or_else(|| anyhow!("alice has no sync service"))?;
 	let alice_log = alice_sync.backfill_manager().log_handler().clone();
+	// Bob asks as WingDrive 3.20 does, by clock.
+	let bob = harness.device_bob_id;
+	let ask = |since, limit| {
+		alice_sync
+			.peer_sync()
+			.answer_shared_request(bob, since, None, limit)
+	};
 
-	assert!(alice_log.handle_shared_request(None, 0).await.is_err());
+	assert!(ask(None, 0).await.is_err());
 
 	let SyncMessage::SharedChangeResponse {
 		entries: all,
 		current_state,
 		has_more,
 		..
-	} = alice_log.handle_shared_request(None, 10_000).await?
+	} = ask(None, 10_000).await?
 	else {
 		anyhow::bail!("unexpected response to a shared change request");
 	};
@@ -359,7 +366,7 @@ async fn shared_log_answers_requests_and_applies_batches_in_clock_order() -> Res
 		entries: first_page,
 		has_more,
 		..
-	} = alice_log.handle_shared_request(None, 1).await?
+	} = ask(None, 1).await?
 	else {
 		anyhow::bail!("unexpected response to a shared change request");
 	};
@@ -369,9 +376,7 @@ async fn shared_log_answers_requests_and_applies_batches_in_clock_order() -> Res
 		entries: rest,
 		current_state,
 		..
-	} = alice_log
-		.handle_shared_request(Some(first_page[0].hlc), 10_000)
-		.await?
+	} = ask(Some(first_page[0].hlc), 10_000).await?
 	else {
 		anyhow::bail!("unexpected response to a shared change request");
 	};
@@ -724,8 +729,8 @@ async fn watermark_responses_request_what_this_device_is_missing() -> Result<()>
 
 	let peer_clock =
 		wing_core::infra::sync::HLC::now(alice, &wing_core::infra::sync::SystemTimeSource);
-	// The peer has shared changes and state we never saw: ask for the shared changes.
-	// Without a backfill manager the state catch-up is skipped instead of failing.
+	// The peer has shared changes and state we never saw. The catch-up fetches both, so
+	// without a backfill manager it is skipped instead of failing.
 	peer.on_watermark_exchange_response(
 		alice,
 		Some(wing_core::timestamp::Timestamp::now()),
@@ -734,17 +739,7 @@ async fn watermark_responses_request_what_this_device_is_missing() -> Result<()>
 		true,
 	)
 	.await?;
-	let sent = transport.sent_to(alice);
-	assert_eq!(sent.len(), 1);
-	match &sent[0] {
-		SyncMessage::SharedChangeRequest {
-			since_hlc, limit, ..
-		} => {
-			assert!(since_hlc.is_none());
-			assert_eq!(*limit, SyncConfig::default().batching.backfill_batch_size);
-		}
-		other => panic!("expected a shared change request, got {other:?}"),
-	}
+	assert!(transport.sent_to(alice).is_empty());
 
 	// Once our watermarks are ahead, nothing is requested.
 	let later = wing_core::timestamp::Timestamp::now() + ::time::Duration::hours(1);
@@ -780,7 +775,7 @@ async fn watermark_responses_request_what_this_device_is_missing() -> Result<()>
 	.await?;
 	peer.set_initial_watermarks(alice, Some("checkpoint".into()), None)
 		.await?;
-	assert_eq!(transport.sent_to(alice).len(), 1);
+	assert!(transport.sent_to(alice).is_empty());
 
 	// Starting an exchange sends our watermarks; a refused send is an error.
 	peer.exchange_watermarks_and_catchup(alice).await?;
@@ -790,14 +785,6 @@ async fn watermark_responses_request_what_this_device_is_missing() -> Result<()>
 	));
 	transport.failing.lock().unwrap().insert(alice);
 	assert!(peer.exchange_watermarks_and_catchup(alice).await.is_err());
-	let newer = wing_core::infra::sync::HLC {
-		counter: peer_clock.counter + 1,
-		..peer_clock
-	};
-	assert!(peer
-		.on_watermark_exchange_response(alice, None, Some(newer), false, false)
-		.await
-		.is_err());
 	Ok(())
 }
 
@@ -868,27 +855,31 @@ async fn applying_changes_buffers_deletes_and_reports_failures() -> Result<()> {
 		.await?
 		.is_some());
 
-	// While catching up, received changes wait in the buffer and are applied after.
+	// While catching up, received changes wait in the buffer and are applied after. A
+	// shared one is in the log from the start, so that a crash does not lose it.
 	peer.set_state_for_test(DeviceSyncState::CatchingUp { buffered_count: 0 })
 		.await;
-	let entry = SharedChangeEntry {
+	let shared = |model_type: &str| SharedChangeEntry {
 		hlc: wing_core::infra::sync::HLC::now(alice, &wing_core::infra::sync::SystemTimeSource),
-		model_type: "no_such_model".to_string(),
+		model_type: model_type.to_string(),
 		record_uuid: Uuid::new_v4(),
 		change_type: ChangeType::Insert,
 		data: serde_json::json!({}),
 	};
-	peer.on_shared_change_received(entry).await?;
+	peer.on_shared_change_received(shared("no_such_model"))
+		.await?;
+	peer.on_shared_change_received(shared("tag")).await?;
 	peer.on_state_change_received(unknown).await?;
-	assert_eq!(peer.peer_log().count().await?, 0);
-	// Both fail when applied, and the catch-up still finishes.
+	assert_eq!(peer.peer_log().count().await?, 2);
+	// None of them can be applied, and the catch-up still finishes. The shared ones wait
+	// in the log: one for a version that knows the model, one because its data is broken.
 	peer.finish_catch_up(alice, "test").await;
 	assert!(peer.state().await.is_ready());
-	assert_eq!(peer.peer_log().count().await?, 0);
-	assert!(
-		transport.sent_to(alice).is_empty(),
-		"nothing applied, nothing acknowledged"
-	);
+	let mut waiting = peer.peer_log().pending_models().await?;
+	waiting.sort();
+	assert_eq!(waiting, ["no_such_model", "tag"]);
+	assert!(peer.peer_log().get_since(None, None).await?.is_empty());
+	assert!(transport.sent_to(alice).is_empty());
 
 	// Acknowledgements from ourselves are ignored; a peer's lets the log prune.
 	let own = wing_core::infra::sync::HLC::now(
@@ -905,9 +896,13 @@ async fn applying_changes_buffers_deletes_and_reports_failures() -> Result<()> {
 		})
 		.await?;
 	peer.on_ack_received(harness.device_bob_id, own).await?;
-	assert_eq!(peer.peer_log().count().await?, 1);
+	assert_eq!(peer.peer_log().count().await?, 3);
 	peer.on_ack_received(alice, own).await?;
-	assert!(peer.peer_log().count().await? <= 1);
+	assert_eq!(
+		peer.peer_log().count().await?,
+		2,
+		"what waits here is not pruned"
+	);
 	Ok(())
 }
 
@@ -926,6 +921,39 @@ fn device_registry(dir: &Path) -> Result<Arc<tokio::sync::RwLock<DeviceRegistry>
 		key_manager,
 		Arc::new(SilentLogger),
 	))))
+}
+
+async fn complete_pairing(
+	registry: &tokio::sync::RwLock<DeviceRegistry>,
+	device_id: Uuid,
+	node: iroh::EndpointId,
+) -> Result<()> {
+	registry
+		.write()
+		.await
+		.complete_pairing(
+			device_id,
+			DeviceInfo {
+				device_id,
+				device_name: "Peer".into(),
+				device_slug: "peer".into(),
+				device_type: DeviceType::Desktop,
+				os_version: "linux".into(),
+				app_version: "3.12.0".into(),
+				network_fingerprint: NetworkFingerprint {
+					node_id: node.to_string(),
+					public_key_hash: "hash".into(),
+				},
+				last_seen: wing_core::timestamp::Timestamp::now(),
+			},
+			SessionKeys::from_shared_secret(vec![9; 32]),
+			None,
+			PairingType::Direct,
+			None,
+			None,
+		)
+		.await?;
+	Ok(())
 }
 
 async fn heartbeat_reply(handler: &SyncProtocolHandler, from: Uuid) -> Result<Uuid> {
@@ -1011,6 +1039,9 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 				entries: vec![],
 				current_state: None,
 				has_more: false,
+				position: None,
+				deleted: vec![],
+				start_over: false,
 			},
 		)
 		.await?;
@@ -1211,6 +1242,7 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 			SyncMessage::SharedChange {
 				library_id,
 				entry: tag_entries[0].clone(),
+				position: None,
 			},
 		)
 		.await?;
@@ -1231,33 +1263,35 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 			.is_some())
 	})
 	.await?;
-	let broken = SharedChangeEntry {
+	// A change of a model that Bob does not know is received too: it waits in his log.
+	let unknown = SharedChangeEntry {
 		hlc: wing_core::infra::sync::HLC::now(alice, &wing_core::infra::sync::SystemTimeSource),
 		model_type: "no_such_model".into(),
 		record_uuid: Uuid::new_v4(),
 		change_type: ChangeType::Insert,
 		data: serde_json::json!({}),
 	};
-	assert!(handler
-		.handle_sync_message(
-			alice,
-			SyncMessage::SharedChange {
-				library_id,
-				entry: broken.clone(),
-			},
-		)
-		.await
-		.is_err());
-	assert!(handler
-		.handle_sync_message(
-			alice,
-			SyncMessage::SharedChangeBatch {
-				library_id,
-				entries: vec![broken],
-			},
-		)
-		.await
-		.is_err());
+	for message in [
+		SyncMessage::SharedChange {
+			library_id,
+			entry: unknown.clone(),
+			position: None,
+		},
+		SyncMessage::SharedChangeBatch {
+			library_id,
+			entries: vec![unknown.clone()],
+		},
+	] {
+		assert!(handler.handle_sync_message(alice, message).await?.is_none());
+	}
+	assert_eq!(
+		bob_sync
+			.peer_sync()
+			.peer_log()
+			.pending("no_such_model", None, 10)
+			.await?,
+		[unknown]
+	);
 
 	// Bob's log answers shared change requests; a first request carries the full state.
 	let Some(SyncMessage::SharedChangeResponse {
@@ -1271,6 +1305,7 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 				library_id,
 				since_hlc: None,
 				limit: 1000,
+				cursor: None,
 			},
 		)
 		.await?
@@ -1298,6 +1333,7 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 				library_id,
 				since_hlc: Some(latest),
 				limit: 10,
+				cursor: None,
 			},
 		)
 		.await?
@@ -1312,6 +1348,7 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 				library_id,
 				since_hlc: None,
 				limit: 0,
+				cursor: None,
 			},
 		)
 		.await
@@ -1343,6 +1380,9 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 			entries: vec![],
 			current_state: None,
 			has_more: false,
+			position: None,
+			deleted: vec![],
+			start_over: false,
 		},
 		SyncMessage::EventLogResponse {
 			library_id,
@@ -1452,31 +1492,7 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 	// Streams from unknown nodes are closed without an answer.
 	let (reply, _) = stream_exchange(&handler, node, Some(&heartbeat)).await;
 	assert!(reply.is_none());
-	registry
-		.write()
-		.await
-		.complete_pairing(
-			alice,
-			DeviceInfo {
-				device_id: alice,
-				device_name: "Alice".into(),
-				device_slug: "alice".into(),
-				device_type: DeviceType::Desktop,
-				os_version: "linux".into(),
-				app_version: "3.12.0".into(),
-				network_fingerprint: NetworkFingerprint {
-					node_id: node.to_string(),
-					public_key_hash: "hash".into(),
-				},
-				last_seen: wing_core::timestamp::Timestamp::now(),
-			},
-			SessionKeys::from_shared_secret(vec![9; 32]),
-			None,
-			PairingType::Direct,
-			None,
-			None,
-		)
-		.await?;
+	complete_pairing(&registry, alice, node).await?;
 	let (reply, _) = stream_exchange(&handler, node, Some(&heartbeat)).await;
 	let reply: SyncMessage = serde_json::from_slice(&reply.ok_or_else(|| anyhow!("no reply"))?)?;
 	assert!(matches!(reply, SyncMessage::Heartbeat { device_id, .. } if device_id == bob));
@@ -1494,6 +1510,7 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 		library_id,
 		since_hlc: None,
 		limit: 0,
+		cursor: None,
 	})?;
 	assert!(stream_exchange(&handler, node, Some(&failing))
 		.await
@@ -1535,6 +1552,168 @@ async fn stream_exchange_raw(
 	let mut reply = vec![0u8; u32::from_be_bytes(len) as usize];
 	client_read.read_exact(&mut reply).await.ok()?;
 	Some(reply)
+}
+
+/// Sends `request` on a fresh stream and reads the answer while it is written, as one that
+/// is larger than the stream holds would block the handler otherwise.
+async fn ask(
+	handler: &SyncProtocolHandler,
+	node: iroh::EndpointId,
+	request: &SyncMessage,
+) -> Result<SyncMessage> {
+	let request = serde_json::to_vec(request)?;
+	let (mut client, server) = tokio::io::duplex(1 << 16);
+	let (server_read, server_write) = tokio::io::split(server);
+	let exchange = async {
+		client.write_u32(request.len() as u32).await?;
+		client.write_all(&request).await?;
+		let mut reply = vec![0u8; client.read_u32().await? as usize];
+		client.read_exact(&mut reply).await?;
+		Ok::<_, anyhow::Error>(serde_json::from_slice(&reply)?)
+	};
+	let (answer, ()) = tokio::time::timeout(Duration::from_secs(120), async {
+		tokio::join!(
+			exchange,
+			handler.handle_stream(Box::new(server_write), Box::new(server_read), node)
+		)
+	})
+	.await?;
+	answer
+}
+
+/// The peer says how many records it wants. A page stays at the largest batch any version
+/// asks for, and the rest follows on the next one.
+#[tokio::test]
+async fn a_peer_that_asks_for_everything_gets_it_in_pages() -> Result<()> {
+	const PAGE: usize = 25_000;
+
+	let harness = TwoDeviceHarnessBuilder::new("sync_peer_pages")
+		.await?
+		.build()
+		.await?;
+	let (alice, bob) = (harness.device_alice_id, harness.device_bob_id);
+	let library = &harness.library_alice;
+	let fixture = tempfile::tempdir()?;
+	std::fs::write(fixture.path().join("original.txt"), "data")?;
+	harness
+		.add_and_index_location_alice(fixture.path().to_str().unwrap(), "pages")
+		.await?;
+
+	// Entries as the index writes them, all indexed in the same moment.
+	library
+		.db()
+		.conn()
+		.execute_unprepared(&format!(
+			"WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i <= {PAGE})
+			INSERT INTO entries (uuid, name, kind, extension, size, aggregate_size, child_count,
+				file_count, created_at, modified_at, accessed_at, indexed_at, parent_id, volume_id)
+			SELECT randomblob(16), printf('%0250d', i), kind, extension, size, aggregate_size,
+				child_count, file_count, created_at, modified_at, accessed_at, indexed_at, parent_id,
+				volume_id
+			FROM entries, n WHERE name = 'original'"
+		))
+		.await?;
+	let sync = library
+		.sync_service()
+		.ok_or_else(|| anyhow!("alice has no sync service"))?;
+	// A device that confirmed nothing. Bob confirms changes of the harness at any moment, and
+	// the log would then drop the old entries that this test puts into it.
+	let nothing = wing_core::infra::sync::HLC {
+		timestamp: 0,
+		counter: 0,
+		device_id: alice,
+	};
+	sync.peer_sync()
+		.peer_log()
+		.record_ack(Uuid::new_v4(), nothing)
+		.await?;
+	sync.peer_sync()
+		.peer_log()
+		.conn()
+		.execute_unprepared(&format!(
+			"DELETE FROM shared_changes;
+			WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i <= {PAGE})
+			INSERT INTO shared_changes (hlc, model_type, record_uuid, change_type, data, created_at)
+			SELECT printf('%016x-%016x-{alice}', 1, i), 'tag', '{alice}', 'insert',
+				printf('{{\"description\":\"%0500d\"}}', i), '2026-01-01T00:00:00Z'
+			FROM n"
+		))
+		.await?;
+
+	let registry_dir = tempfile::tempdir()?;
+	let registry = device_registry(registry_dir.path())?;
+	let node = iroh::SecretKey::generate().public();
+	complete_pairing(&registry, bob, node).await?;
+	let mut handler = SyncProtocolHandler::new(library.id(), registry);
+	handler.set_peer_sync(sync.peer_sync().clone());
+
+	let entries = entities::entry::Entity::find()
+		.count(library.db().conn())
+		.await? as usize;
+	assert!(entries > PAGE);
+	let mut received = HashSet::new();
+	let mut checkpoint = None;
+	for expected in [PAGE, entries - PAGE] {
+		let answer = ask(
+			&handler,
+			node,
+			&SyncMessage::StateRequest {
+				library_id: library.id(),
+				model_types: vec!["entry".into()],
+				device_id: Some(alice),
+				since: None,
+				checkpoint: checkpoint.take(),
+				batch_size: usize::MAX,
+			},
+		)
+		.await?;
+		let SyncMessage::StateResponse {
+			records,
+			has_more,
+			checkpoint: next,
+			..
+		} = answer
+		else {
+			anyhow::bail!("no page of entries");
+		};
+		assert_eq!(records.len(), expected);
+		assert_eq!(has_more, expected == PAGE);
+		received.extend(records.into_iter().map(|record| record.uuid));
+		checkpoint = next;
+	}
+	assert_eq!(received.len(), entries, "every entry once");
+
+	let mut since = nothing;
+	for expected in [PAGE, 1] {
+		let answer = ask(
+			&handler,
+			node,
+			&SyncMessage::SharedChangeRequest {
+				library_id: library.id(),
+				since_hlc: Some(since),
+				limit: usize::MAX,
+				cursor: None,
+			},
+		)
+		.await?;
+		let SyncMessage::SharedChangeResponse {
+			entries, has_more, ..
+		} = answer
+		else {
+			anyhow::bail!("no page of changes");
+		};
+		// The devices of the harness log changes of their own meanwhile.
+		let inserted: Vec<_> = entries
+			.iter()
+			.filter(|entry| entry.hlc.timestamp == 1)
+			.collect();
+		assert_eq!(inserted.len(), expected);
+		assert!(entries.len() <= PAGE);
+		assert_eq!(has_more, expected == PAGE);
+		since = inserted[expected - 1].hlc;
+	}
+	assert_eq!(since.counter, PAGE as u64 + 1);
+	Ok(())
 }
 
 /// Answers requests with a peer's own protocol handler, as the network would
@@ -1729,24 +1908,19 @@ async fn backfill_and_catch_up_through_the_peer_handler() -> Result<()> {
 
 	// Catch-ups: from the start, after a recent watermark, and after an old one.
 	// Each asks Alice again and changes nothing.
-	backfill.catch_up_from_peer(alice, None, None).await?;
+	backfill.catch_up_from_peer(alice, None).await?;
 	let recent = wing_core::timestamp::Timestamp::now() - ::time::Duration::minutes(1);
-	let (_, shared) = peer.get_watermarks().await;
-	backfill
-		.catch_up_from_peer(alice, Some(recent), shared.map(|hlc| hlc.to_string()))
-		.await?;
+	backfill.catch_up_from_peer(alice, Some(recent)).await?;
 	// An old watermark alone forces no full comparison: the peer may have had
 	// nothing new for that model since the last one.
 	let old = wing_core::timestamp::Timestamp::now() - ::time::Duration::days(3650);
 	let reconciled = peer.get_reconciled_at(alice).await?;
 	assert!(reconciled.is_some());
-	backfill
-		.catch_up_from_peer(alice, Some(old), Some("not a clock".into()))
-		.await?;
+	backfill.catch_up_from_peer(alice, Some(old)).await?;
 	assert_eq!(peer.get_reconciled_at(alice).await?, reconciled);
 	// Without a recent full comparison either, it does.
 	peer.set_reconciled_at(alice, old).await?;
-	backfill.catch_up_from_peer(alice, Some(old), None).await?;
+	backfill.catch_up_from_peer(alice, Some(old)).await?;
 	assert!(peer.get_reconciled_at(alice).await? >= reconciled);
 	backfill.reconcile_with_peer(alice).await?;
 	assert!(peer.get_reconciled_at(alice).await?.is_some());
@@ -1755,10 +1929,7 @@ async fn backfill_and_catch_up_through_the_peer_handler() -> Result<()> {
 
 	// A peer that answers with an error fails the catch-up instead of looking empty.
 	transport.refuse.store(true, Ordering::Relaxed);
-	let error = backfill
-		.catch_up_from_peer(alice, None, None)
-		.await
-		.unwrap_err();
+	let error = backfill.catch_up_from_peer(alice, None).await.unwrap_err();
 	assert!(
 		error.to_string().contains("refused the sync request"),
 		"{error}"
