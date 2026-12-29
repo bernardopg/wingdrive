@@ -4,10 +4,14 @@
 //! limit of each sync message and makes the sender keep to it, by moving records
 //! to the next page or the next message.
 
+use serde::Serialize;
 use uuid::Uuid;
 
 use super::messages::{StateRecord, SyncMessage};
-use crate::service::network::protocol::frame::{self, FrameError, MAX_MESSAGE};
+use crate::{
+	infra::sync::HLC,
+	service::network::protocol::frame::{self, FrameError, Room, MAX_MESSAGE},
+};
 
 const MIB: usize = 1024 * 1024;
 
@@ -24,20 +28,54 @@ const MAX_PAGE: usize = 256 * MIB;
 
 /// Largest answer to a first catch-up. It carries every shared table at once, up to
 /// 100,000 rows of each, because no version can ask for the snapshot in pages. With
-/// every row full that is 1.2 GB.
+/// every row full and its clock that is 1.2 GB.
 const MAX_SNAPSHOT: usize = 2048 * MIB;
 
 /// Largest answer that `request` may get, for both sides.
 pub(crate) fn answer_limit(request: &SyncMessage) -> usize {
 	match request {
-		SyncMessage::SharedChangeRequest {
-			since_hlc: None, ..
-		} => MAX_SNAPSHOT,
-		SyncMessage::SharedChangeRequest { .. }
-		| SyncMessage::StateRequest { .. }
-		| SyncMessage::EventLogRequest { .. } => MAX_PAGE,
+		SyncMessage::SharedChangeRequest { since_hlc, .. } => shared_limit(*since_hlc),
+		SyncMessage::StateRequest { .. } | SyncMessage::EventLogRequest { .. } => MAX_PAGE,
 		_ => MAX_MESSAGE,
 	}
+}
+
+/// Only a request without a clock gets the full state, in every version. A peer that
+/// needs it and asked for something else is told to start over.
+fn shared_limit(since_hlc: Option<HLC>) -> usize {
+	match since_hlc {
+		None => MAX_SNAPSHOT,
+		Some(_) => MAX_PAGE,
+	}
+}
+
+/// What fits in the answer to a request for shared changes, beside the full state.
+pub(crate) fn shared_room(
+	since_hlc: Option<HLC>,
+	current_state: Option<&serde_json::Value>,
+) -> serde_json::Result<Room> {
+	let state = current_state.map_or(Ok(0), json_size)?;
+	Ok(Room::new(MAX_PAGE).within(shared_limit(since_hlc).saturating_sub(state)))
+}
+
+/// The length of a value as JSON, without the memory for it.
+fn json_size(value: &impl Serialize) -> serde_json::Result<usize> {
+	struct Count(usize);
+
+	impl std::io::Write for Count {
+		fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+			self.0 += bytes.len();
+			Ok(bytes.len())
+		}
+
+		fn flush(&mut self) -> std::io::Result<()> {
+			Ok(())
+		}
+	}
+
+	let mut count = Count(0);
+	serde_json::to_writer(&mut count, value)?;
+	Ok(count.0)
 }
 
 /// Where the next page of device-owned records starts.
@@ -49,6 +87,10 @@ pub(crate) fn checkpoint_after(records: &[StateRecord]) -> Option<String> {
 
 /// Serializes an answer of at most `limit` bytes. Records that do not fit wait for
 /// the next page, which every version asks for when `has_more` is set.
+///
+/// An answer with a position in the log is never cut. The position confirms what the
+/// answer holds, so an entry that was cut would be lost. Such an answer is filled within
+/// its limit instead, see [`shared_room`].
 ///
 /// An answer that cannot be cut becomes an error for the peer, so that it reports the
 /// reason and does not take a part for the whole.
@@ -86,6 +128,7 @@ fn shorten(answer: &mut SyncMessage) -> bool {
 			entries,
 			current_state,
 			has_more,
+			position: None,
 			..
 		} if entries.len() > 1 => {
 			// The peer stops at a page without entries, so one has to stay. The
@@ -155,7 +198,10 @@ mod tests {
 	use crate::{
 		infra::{
 			db::entities,
-			sync::{ChangeType, SharedChangeEntry, Syncable, HLC},
+			sync::{
+				ChangeType, DeletedRecord, LogCursor, LogPosition, PeerLog, SharedChangeEntry,
+				Syncable, HLC,
+			},
 		},
 		timestamp::Timestamp,
 	};
@@ -436,8 +482,13 @@ mod tests {
 		// The snapshot holds each of these tables at once, up to its row limit.
 		let mut snapshot = 0;
 		for (model, data) in full_rows() {
-			let row = serde_json::to_vec(&json!({ "uuid": Uuid::new_v4(), "data": data })).unwrap();
-			snapshot += (row.len() + 1) * SNAPSHOT_ROWS;
+			let clock = HLC {
+				timestamp: u64::MAX,
+				counter: u64::MAX,
+				device_id: Uuid::nil(),
+			};
+			let state_row = |data: &Value| json!({ "uuid": Uuid::nil(), "data": data, "hlc": clock.to_string() });
+			snapshot += (json_size(&state_row(&data)).unwrap() + 1) * SNAPSHOT_ROWS;
 
 			// JSON that is nothing but such rows is accepted, also when no optional field
 			// is set, which leaves the most structure for its size.
@@ -449,9 +500,11 @@ mod tests {
 			}
 			for data in [data, sparse] {
 				let entry = serde_json::to_vec(&change(1, data.clone())).unwrap();
-				let row =
+				let row = serde_json::to_vec(&state_row(&data)).unwrap();
+				// 3.20 and older send a row without a clock.
+				let old_row =
 					serde_json::to_vec(&json!({ "uuid": Uuid::nil(), "data": data })).unwrap();
-				for json in [row, entry] {
+				for json in [row, old_row, entry] {
 					let factor = frame::tree_size(&json) as f64 / json.len() as f64;
 					assert!(
 						factor < frame::MAX_TREE_FACTOR as f64 * 0.8,
@@ -460,7 +513,22 @@ mod tests {
 				}
 			}
 		}
-		assert!(snapshot < MAX_SNAPSHOT, "snapshot of {snapshot} bytes");
+		// A fifth stays free for more rows of small tables and for the first deletions.
+		assert!(
+			snapshot < MAX_SNAPSHOT / 5 * 4,
+			"snapshot of {snapshot} bytes"
+		);
+
+		// A page of deletions is small, and a list of nothing else is accepted.
+		let deleted = serde_json::to_vec(&DeletedRecord {
+			model_type: "tag".into(),
+			record_uuid: Uuid::nil(),
+			hlc: change(1, Value::Null).hlc,
+		})
+		.unwrap();
+		assert!(deleted.len() * MAX_PAGE_RECORDS < MAX_MESSAGE);
+		let factor = frame::tree_size(&deleted) as f64 / deleted.len() as f64;
+		assert!(factor < frame::MAX_TREE_FACTOR as f64 * 0.5, "{factor:.1}");
 
 		// A folder at the longest path that Linux takes, with a name of the longest length.
 		let now = Timestamp::now();
@@ -552,6 +620,9 @@ mod tests {
 				.collect(),
 			current_state: Some(json!({ "tag": vec!["row"; rows] })),
 			has_more: false,
+			position: None,
+			deleted: vec![],
+			start_over: false,
 		};
 		let decode = |message: SyncMessage, limit: usize| -> SyncMessage {
 			let bytes = encode_answer(message, limit).unwrap();
@@ -578,6 +649,141 @@ mod tests {
 			panic!("not an error");
 		};
 		assert!(message.contains("too large to send"), "{message}");
+	}
+
+	/// An answer as `PeerSync::answer_shared_request` builds it, with a small frame.
+	async fn answer(log: &PeerLog, peer: Uuid, cursor: LogCursor, limit: usize) -> SyncMessage {
+		let start = log.start_page(peer, cursor).await.unwrap();
+		let page = log.fill_page(start, 1_000, Room::new(limit)).await.unwrap();
+		SyncMessage::SharedChangeResponse {
+			library_id: Uuid::nil(),
+			entries: page.entries,
+			current_state: None,
+			has_more: page.has_more,
+			position: Some(page.position),
+			deleted: page.deleted,
+			start_over: false,
+		}
+	}
+
+	#[tokio::test]
+	async fn a_page_over_the_limit_loses_no_change() {
+		let dir = tempfile::tempdir().unwrap();
+		let log = PeerLog::open(Uuid::nil(), Uuid::from_u128(1), dir.path())
+			.await
+			.unwrap();
+		let limit = 20_000;
+		let (mut gone, mut all) = (Vec::new(), Vec::new());
+		for i in 0..300 {
+			let uuid = Uuid::new_v4();
+			gone.push(uuid);
+			log.remember_clocks([(uuid, change(i, Value::Null).hlc, Some("tag".into()))])
+				.await
+				.unwrap();
+		}
+		gone.sort_unstable();
+		for i in 0..200usize {
+			// Some fill most of a frame, and three do not fit any.
+			let length = match i {
+				0 | 77 | 199 => limit,
+				_ if i % 20 == 5 => limit * 3 / 4,
+				_ => i * 7,
+			};
+			let entry = change(i as u64, json!({ "text": text(length) }));
+			if length < limit {
+				all.push(entry.record_uuid);
+			}
+			log.append(entry).await.unwrap();
+		}
+
+		let peer = Uuid::new_v4();
+		let (mut deletions, mut received, mut answers) = (Vec::new(), Vec::new(), 0);
+		let mut cursor = LogCursor::Start;
+		loop {
+			let bytes = encode_answer(answer(&log, peer, cursor, limit).await, limit).unwrap();
+			assert!(bytes.len() <= limit);
+			let SyncMessage::SharedChangeResponse {
+				entries,
+				position: Some(position),
+				has_more,
+				deleted,
+				..
+			} = frame::parse_json(&bytes).unwrap()
+			else {
+				panic!("not a page of the log");
+			};
+			assert!(
+				!has_more || entries.len() + deleted.len() > 0,
+				"each answer brings something"
+			);
+			deletions.extend(deleted.iter().map(|record| record.record_uuid));
+			received.extend(entries.iter().map(|entry| entry.record_uuid));
+			answers += 1;
+			// Whatever the peer confirms now is dropped, and is not missed.
+			log.prune_acked().await.unwrap();
+			cursor = LogCursor::After(position);
+			if !has_more {
+				break;
+			}
+		}
+		assert!(answers > 10);
+		assert_eq!(deletions, gone);
+		assert_eq!(received, all, "each change once and in order");
+		// The next request confirms the last page, and the log has nothing left.
+		answer(&log, peer, cursor, limit).await;
+		log.prune_acked().await.unwrap();
+		assert_eq!(log.count().await.unwrap(), 0);
+	}
+
+	#[test]
+	fn an_answer_with_a_position_is_never_cut() {
+		let answer = SyncMessage::SharedChangeResponse {
+			library_id: Uuid::nil(),
+			entries: (0..50)
+				.map(|i| change(i, json!({ "text": text(100) })))
+				.collect(),
+			current_state: None,
+			has_more: false,
+			position: Some(LogPosition {
+				epoch: Uuid::nil(),
+				seq: 50,
+				state_seq: 0,
+				deletions_after: None,
+			}),
+			deleted: vec![],
+			start_over: false,
+		};
+		let bytes = encode_answer(answer, 2_000).unwrap();
+		assert!(bytes.len() <= 2_000);
+		let answer: SyncMessage = serde_json::from_slice(&bytes).unwrap();
+		assert!(matches!(answer, SyncMessage::Error { .. }), "{answer:?}");
+	}
+
+	#[test]
+	fn only_a_request_without_a_clock_gets_the_room_for_the_full_state() {
+		let request = |since_hlc, cursor| SyncMessage::SharedChangeRequest {
+			library_id: Uuid::nil(),
+			since_hlc,
+			limit: 1,
+			cursor,
+		};
+		let clock = change(1, Value::Null).hlc;
+		for cursor in [None, Some(LogCursor::Start)] {
+			assert_eq!(answer_limit(&request(None, cursor)), MAX_SNAPSHOT);
+			assert_eq!(answer_limit(&request(Some(clock), cursor)), MAX_PAGE);
+		}
+
+		// The page beside the state is no larger than any other, and smaller when the
+		// state is large.
+		let whole = Room::new(MAX_PAGE).bytes();
+		let state = json!({ "tag": ["x".repeat(1_000)] });
+		assert_eq!(shared_room(None, None).unwrap().bytes(), whole);
+		assert_eq!(shared_room(None, Some(&state)).unwrap().bytes(), whole);
+		assert_eq!(shared_room(Some(clock), None).unwrap().bytes(), whole);
+		assert_eq!(
+			shared_room(Some(clock), Some(&state)).unwrap().bytes(),
+			whole - json_size(&state).unwrap()
+		);
 	}
 
 	#[test]

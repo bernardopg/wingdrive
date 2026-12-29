@@ -306,6 +306,7 @@ mod tests {
 					library_id,
 					since_hlc: None,
 					limit: 10,
+					cursor: None,
 				},
 			)
 			.await
