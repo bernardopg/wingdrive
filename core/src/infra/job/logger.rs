@@ -56,7 +56,7 @@ struct Blocked {
 }
 
 impl LogFile {
-	#[cfg(test)]
+	#[cfg(all(test, unix))]
 	fn try_again_now(&mut self) {
 		self.blocked.as_mut().unwrap().until = Instant::now();
 	}
@@ -432,6 +432,9 @@ mod tests {
 	}
 
 	/// A full disk is when jobs log most errors, and each try to cut copies a part of the file.
+	///
+	/// Not on Windows, which moves no folder that has an open file in it.
+	#[cfg(unix)]
 	#[test]
 	fn a_failed_cut_is_not_tried_again_for_every_line() {
 		const LIMIT: u64 = 4096;
