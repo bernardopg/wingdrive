@@ -134,6 +134,7 @@ pub async fn run(ctx: &Context, cmd: SourcesCmd) -> Result<()> {
 				source_id: args.source_id,
 				limit: args.limit,
 				offset: args.offset,
+				after: None,
 			};
 			let out: Vec<SourceItem> = execute_query!(ctx, input);
 			print_output!(ctx, &out, |items: &Vec<SourceItem>| {

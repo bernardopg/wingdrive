@@ -195,7 +195,7 @@ fn text_of_a_source_cannot_command_the_terminal() {
 	use serde_json::{json, Value};
 	const LIBRARY: &str = "550e8400-e29b-41d4-a716-446655440000";
 	let evil = "\u{1b}]0;owned\u{7}Plan\u{1b}[8m\u{9b}2K\r\u{202e}";
-	let item = json!({"id": "i1", "external_id": evil, "title": evil, "subtitle": evil,
+	let item = json!({"id": "i1", "position": 1, "external_id": evil, "title": evil, "subtitle": evil,
 		"preview": format!("first {evil}\nsecond"), "date": evil, "quarantined": true});
 	let source = json!({"id": LIBRARY, "name": evil, "data_type": "mail", "adapter_id": "mail",
 		"item_count": 1, "last_synced": null, "status": "idle", "stale": true, "progress": null});

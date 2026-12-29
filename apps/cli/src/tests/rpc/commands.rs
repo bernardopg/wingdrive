@@ -1257,7 +1257,7 @@ fn source() -> Value {
 }
 
 fn item() -> Value {
-	json!({"id":"i1","external_id":"e1","title":"Hello","preview":"Body","subtitle":null,"date":"2026-01-01","quarantined":false})
+	json!({"id":"i1","position":1,"external_id":"e1","title":"Hello","preview":"Body","subtitle":null,"date":"2026-01-01","quarantined":false})
 }
 
 #[tokio::test]

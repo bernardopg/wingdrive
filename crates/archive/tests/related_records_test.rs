@@ -664,3 +664,54 @@ search_fields = ["title"]
 	db.delete("note", id).await.unwrap();
 	assert_eq!(db.count("note").await.unwrap(), 0);
 }
+
+/// A person scrolls through a list while an import brings 1,000 items and takes some away, the
+/// last one shown among them. Each older item that still exists is read exactly once.
+#[tokio::test]
+async fn pages_of_a_list_hold_each_older_item_once_while_others_arrive() {
+	const PAGE: usize = 50;
+	let tracker = Tracker::new().await;
+	let store = |numbers: std::ops::Range<usize>| {
+		let db = &tracker.db;
+		async move {
+			let mut writer = db.writer().await.unwrap();
+			for number in numbers {
+				let fields = json!({ "title": format!("Issue {number}") });
+				let id = number.to_string();
+				writer.upsert("issue", &id, &fields).await.unwrap();
+			}
+			writer.finish().await.unwrap();
+		}
+	};
+	store(0..320).await;
+
+	let mut read: Vec<String> = Vec::new();
+	let mut after = None;
+	// Seven pages hold them all, and the eighth is empty.
+	for turn in 0..8 {
+		let page = tracker.db.list_items_after(after, PAGE, 0).await.unwrap();
+		let Some(last) = page.last() else {
+			break;
+		};
+		after = Some(last.position);
+		read.extend(page.iter().map(|item| item.external_id.clone()));
+		// 200 at a time, five times, between the pages.
+		if turn < 5 {
+			store(1000 + turn * 200..1200 + turn * 200).await;
+			tracker.db.delete("issue", &last.external_id).await.unwrap();
+		}
+	}
+	let older: Vec<String> = (0..320).rev().map(|number| number.to_string()).collect();
+	assert_eq!(read, older);
+
+	// An item keeps its place when it changes, and the new ones are at the top.
+	let changed = json!({"title": "Changed"});
+	let id = tracker.db.upsert("issue", "7", &changed).await.unwrap();
+	let item = tracker.db.get_item(&id).await.unwrap().unwrap();
+	let below = tracker.db.list_items_after(Some(item.position + 1), 1, 0);
+	assert_eq!(below.await.unwrap()[0].title, "Changed");
+	let skipped = tracker.db.list_items_after(Some(item.position), 1, 2);
+	assert_eq!(skipped.await.unwrap()[0].external_id, "4");
+	let top = tracker.db.list_items(1, 0).await.unwrap();
+	assert_eq!(top[0].external_id, "1999");
+}
