@@ -195,3 +195,4 @@ packages/interface/src/Settings/pages/LibrarySharing.test.tsx
 packages/ts-client/src/pairingProblem.test.ts
 packages/interface/src/components/modals/PairingModal.test.tsx
 packages/interface/src/routes/redundancy/protect.test.tsx
+packages/interface/src/hooks/useLibraries.test.tsx

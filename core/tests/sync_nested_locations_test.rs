@@ -247,7 +247,7 @@ async fn a_peer_that_missed_the_join_gets_the_inner_tree_again() -> Result<()> {
 		.sync_service()
 		.context("Bob does not sync")?
 		.backfill_manager()
-		.catch_up_from_peer(harness.device_alice_id, Some(since), None)
+		.catch_up_from_peer(harness.device_alice_id, Some(since))
 		.await?;
 	let whole = same_on_both(&harness, "inner location removed").await?;
 	assert_eq!(whole.len(), 6);

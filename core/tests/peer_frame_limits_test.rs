@@ -398,6 +398,7 @@ async fn a_sync_answer_is_limited_and_the_largest_page_arrives() -> Result<()> {
 		library_id,
 		since_hlc: None,
 		limit: 25_000,
+		cursor: None,
 	};
 	let next_page = SyncMessage::StateRequest {
 		library_id,

@@ -275,6 +275,9 @@ impl NetworkTransport for MockNetworkTransport {
 					entries: vec![],
 					current_state: None,
 					has_more: false,
+					position: None,
+					deleted: vec![],
+					start_over: false,
 				})
 			}
 			_ => Err(anyhow::anyhow!("Mock: unexpected request type")),
@@ -307,6 +310,7 @@ mod tests {
 			library_id: Uuid::new_v4(),
 			since_hlc: None,
 			limit: 1,
+			cursor: None,
 		};
 		for (protected, policy, sends) in [
 			(true, None, false),

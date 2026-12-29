@@ -12,7 +12,8 @@
 //!
 //! A file that a job replaces is not deleted. It moves to a stash folder next
 //! to it (`.wing-undo-<job>/`), where undo finds it. Stashes and journal rows
-//! older than [`RETENTION_DAYS`] are removed when the next file job starts.
+//! older than [`RETENTION_DAYS`] are removed when the next file job starts, or a copy
+//! from another device ends.
 
 use std::{
 	path::{Path, PathBuf},
@@ -239,16 +240,8 @@ impl Journal {
 	/// `rename`, `delete` or `create`, shown when listing what can be undone.
 	pub async fn open(ctx: &JobContext<'_>, operation: &'static str) -> Self {
 		let db = ctx.library().jobs().database().conn().clone();
-
 		// Old stashes go when new work starts, so no timer is needed.
-		let expired = purge_expired(
-			&db,
-			crate::timestamp::Timestamp::now() - Duration::days(RETENTION_DAYS),
-		)
-		.await;
-		if expired > 0 {
-			ctx.log(format!("Removed {expired} expired undo records"));
-		}
+		clean_up(&db);
 		Self::start(db, ctx.id().0, operation).await
 	}
 
@@ -256,12 +249,14 @@ impl Journal {
 	/// creating a folder. Its fresh id takes the place of a job id in
 	/// `files.undo` and `files.undo_history`.
 	pub async fn standalone(db: &DatabaseConnection, operation: &'static str) -> Self {
-		purge_expired(
-			db,
-			crate::timestamp::Timestamp::now() - Duration::days(RETENTION_DAYS),
-		)
-		.await;
+		clean_up(db);
 		Self::start(db.clone(), Uuid::new_v4(), operation).await
+	}
+
+	/// Opens the journal for a copy that a paired device writes here, under the id that the
+	/// device gave it. The device waits for an answer, so [`clean_up`] runs when its copy ends.
+	pub(crate) async fn of_copy(db: &DatabaseConnection, copy_id: Uuid) -> Self {
+		Self::start(db.clone(), copy_id, "copy").await
 	}
 
 	/// The id undo knows this operation by.
@@ -352,11 +347,12 @@ impl Journal {
 		}
 	}
 
-	/// Puts a stashed item back after the job failed to replace it.
-	pub async fn unstash(&self, stash: Stash) {
+	/// Puts a stashed item back after the job failed to replace it, and says whether it is
+	/// back. The undo history keeps it otherwise.
+	pub async fn unstash(&self, stash: Stash) -> bool {
 		if tokio::fs::symlink_metadata(&stash.original).await.is_ok() {
 			// Something is there after all; the stash stays for undo to sort out.
-			return;
+			return false;
 		}
 		match tokio::fs::rename(&stash.stash, &stash.original).await {
 			Ok(()) => {
@@ -366,6 +362,7 @@ impl Journal {
 				if let Some(folder) = stash.stash.parent() {
 					let _ = tokio::fs::remove_dir(folder).await;
 				}
+				true
 			}
 			Err(error) => {
 				tracing::error!(
@@ -374,6 +371,7 @@ impl Journal {
 					%error,
 					"Could not put a replaced file back; it is still in the stash"
 				);
+				false
 			}
 		}
 	}
@@ -494,6 +492,54 @@ pub async fn history(db: &DatabaseConnection, limit: usize) -> Result<Vec<Operat
 	Ok(operations)
 }
 
+/// Removes what expired, in a task of its own: a kept folder can take long to delete, and an
+/// action or another device waits for whoever calls this. Clean-ups wait for each other.
+pub(crate) fn clean_up(db: &DatabaseConnection) {
+	static AT_WORK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+	let db = db.clone();
+	tokio::spawn(async move {
+		let _alone = AT_WORK.lock().await;
+		let cutoff = crate::timestamp::Timestamp::now() - Duration::days(RETENTION_DAYS);
+		let expired = purge_expired(&db, cutoff).await;
+		if expired > 0 {
+			tracing::info!(expired, "Removed expired undo records");
+		}
+	});
+}
+
+/// Deletes an item that a job kept, and says whether it is gone.
+///
+/// The item takes another name first. Deleting a folder takes many steps, and an undo in
+/// between would otherwise bring back a part of it. A clean-up that was cut short, or that
+/// runs twice, finds the item under that name.
+async fn discard(stash: &Path) -> bool {
+	let is_gone = |result: &std::io::Result<()>| match result {
+		Ok(()) => true,
+		Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+	};
+	let doomed = stash.with_extension("expired");
+	if !is_gone(&tokio::fs::rename(stash, &doomed).await) {
+		return false;
+	}
+	let is_folder = tokio::fs::symlink_metadata(&doomed)
+		.await
+		.is_ok_and(|meta| meta.is_dir());
+	let removed = if is_folder {
+		tokio::fs::remove_dir_all(&doomed).await
+	} else {
+		tokio::fs::remove_file(&doomed).await
+	};
+	if !is_gone(&removed) || tokio::fs::symlink_metadata(&doomed).await.is_ok() {
+		return false;
+	}
+	if let Some(folder) = stash.parent() {
+		// Only goes when it was the last item in there.
+		let _ = tokio::fs::remove_dir(folder).await;
+	}
+	true
+}
+
 /// Removes journal rows older than `cutoff`, and the stashed files of the
 /// ones that were never undone. Returns how many rows went.
 pub async fn purge_expired(db: &DatabaseConnection, cutoff: crate::timestamp::Timestamp) -> u64 {
@@ -509,16 +555,9 @@ pub async fn purge_expired(db: &DatabaseConnection, cutoff: crate::timestamp::Ti
 	for row in rows {
 		if row.undone_at.is_none() {
 			if let Ok(Effect::Replaced { stash, .. }) = serde_json::from_str(&row.effect) {
-				let gone = match tokio::fs::remove_file(&stash).await {
-					Ok(()) => true,
-					Err(error) => error.kind() == std::io::ErrorKind::NotFound,
-				};
-				if !gone {
+				if !discard(&stash).await {
 					// Keep the row: the stash is still there to be found.
 					continue;
-				}
-				if let Some(folder) = stash.parent() {
-					let _ = tokio::fs::remove_dir(folder).await;
 				}
 			}
 		}
@@ -722,5 +761,101 @@ mod tests {
 			let stored = serde_json::to_string(&effect).unwrap();
 			assert_eq!(serde_json::from_str::<Effect>(&stored).unwrap(), effect);
 		}
+	}
+
+	/// A stash whose time is over, with its record.
+	async fn expired(db: &DatabaseConnection, folder: &Path) -> PathBuf {
+		let stash = folder.join(format!("{STASH_PREFIX}old")).join("kept");
+		for name in ["a", "deep/b"] {
+			let path = stash.join(name);
+			std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+			std::fs::write(path, name).unwrap();
+		}
+		let effect = Effect::Replaced {
+			path: folder.join("photos"),
+			stash: stash.clone(),
+		};
+		journal::ActiveModel {
+			job_id: Set(Uuid::new_v4().to_string()),
+			seq: Set(1),
+			operation: Set("copy".into()),
+			effect: Set(serde_json::to_string(&effect).unwrap()),
+			created_at: Set(crate::timestamp::Timestamp::now() - Duration::days(RETENTION_DAYS + 1)),
+			undone_at: Set(None),
+			..Default::default()
+		}
+		.insert(db)
+		.await
+		.unwrap();
+		stash
+	}
+
+	/// The other device waits for an answer while the journal of its copy opens, and an
+	/// expired folder can take long to delete.
+	#[tokio::test]
+	async fn a_copy_from_another_device_does_not_wait_for_the_clean_up() {
+		let dir = tempfile::tempdir().unwrap();
+		let db = crate::infra::job::database::init_database(&dir.path().join("jobs.db"))
+			.await
+			.unwrap();
+		let stash = expired(&db, dir.path()).await;
+		Journal::of_copy(&db, Uuid::new_v4()).await;
+		assert!(stash.join("deep").join("b").exists());
+	}
+
+	#[tokio::test]
+	async fn two_clean_ups_at_a_time_do_no_harm() {
+		let dir = tempfile::tempdir().unwrap();
+		let db = crate::infra::job::database::init_database(&dir.path().join("jobs.db"))
+			.await
+			.unwrap();
+		let cutoff = crate::timestamp::Timestamp::now() - Duration::days(RETENTION_DAYS);
+		for round in 0..20 {
+			let folder = dir.path().join(format!("{round}"));
+			let stash = expired(&db, &folder).await;
+			tokio::join!(purge_expired(&db, cutoff), purge_expired(&db, cutoff));
+			assert!(!stash.exists());
+			// The folder that held it goes too, and nothing next to it.
+			assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+			let left = journal::Entity::find().all(&db).await.unwrap();
+			assert!(left.is_empty(), "{left:?}");
+		}
+	}
+
+	/// WingDrive stopped while it deleted a kept folder. The rest goes the next time.
+	#[tokio::test]
+	async fn a_clean_up_that_was_cut_short_goes_on() {
+		let dir = tempfile::tempdir().unwrap();
+		let db = crate::infra::job::database::init_database(&dir.path().join("jobs.db"))
+			.await
+			.unwrap();
+		let folder = dir.path().join("place");
+		let stash = expired(&db, &folder).await;
+		let doomed = stash.with_extension("expired");
+		std::fs::rename(&stash, &doomed).unwrap();
+		std::fs::remove_file(doomed.join("a")).unwrap();
+
+		let cutoff = crate::timestamp::Timestamp::now() - Duration::days(RETENTION_DAYS);
+		assert_eq!(purge_expired(&db, cutoff).await, 1);
+		assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+	}
+
+	/// The caller goes on at once, and what expired is gone soon after.
+	#[tokio::test]
+	async fn the_clean_up_runs_apart_from_its_caller() {
+		let dir = tempfile::tempdir().unwrap();
+		let db = crate::infra::job::database::init_database(&dir.path().join("jobs.db"))
+			.await
+			.unwrap();
+		let stash = expired(&db, dir.path()).await;
+		clean_up(&db);
+		assert!(stash.join("deep").join("b").exists());
+		tokio::time::timeout(std::time::Duration::from_secs(30), async {
+			while stash.exists() || stash.with_extension("expired").exists() {
+				tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+			}
+		})
+		.await
+		.expect("the clean-up runs");
 	}
 }

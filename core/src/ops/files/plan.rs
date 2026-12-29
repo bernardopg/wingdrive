@@ -91,14 +91,22 @@ pub async fn decide(
 		Err(error) => return Err(error),
 	}
 	Ok(match policy {
-		None => PlanDecision::Ask,
-		Some(FileConflictResolution::Overwrite) => PlanDecision::Overwrite,
-		Some(FileConflictResolution::Skip) => PlanDecision::Skip,
-		Some(FileConflictResolution::Abort) => PlanDecision::Abort,
 		Some(FileConflictResolution::AutoModifyName) => {
 			PlanDecision::Rename(next_free_name(path).await?)
 		}
+		policy => for_policy(policy),
 	})
+}
+
+/// What a policy does with an item whose place is taken, when it does not look for another
+/// name.
+pub(crate) fn for_policy(policy: Option<FileConflictResolution>) -> PlanDecision {
+	match policy {
+		None | Some(FileConflictResolution::AutoModifyName) => PlanDecision::Ask,
+		Some(FileConflictResolution::Overwrite) => PlanDecision::Overwrite,
+		Some(FileConflictResolution::Skip) => PlanDecision::Skip,
+		Some(FileConflictResolution::Abort) => PlanDecision::Abort,
+	}
 }
 
 /// As [`decide`], also for a target on a paired device, which is asked. One
@@ -118,21 +126,27 @@ pub(crate) async fn decide_on_any_device(
 		return Ok(PlanDecision::Write);
 	}
 	Ok(match policy {
-		None => PlanDecision::Ask,
-		Some(FileConflictResolution::Overwrite) => PlanDecision::Overwrite,
-		Some(FileConflictResolution::Skip) => PlanDecision::Skip,
-		Some(FileConflictResolution::Abort) => PlanDecision::Abort,
 		Some(FileConflictResolution::AutoModifyName) => {
-			let names: Vec<PathBuf> = names_like(path)?.collect();
-			let paths: Vec<&Path> = names.iter().map(PathBuf::as_path).collect();
-			let free = taken(library, slug, &paths)
-				.await
-				.map_err(no_answer)?
-				.and_then(|taken| taken.iter().position(|taken| !taken))
-				.ok_or_else(no_free_name)?;
-			PlanDecision::Rename(names[free].clone())
+			PlanDecision::Rename(free_name_on_device(library, slug, path).await?)
 		}
+		policy => for_policy(policy),
 	})
+}
+
+/// As [`next_free_name`], on a paired device.
+pub(crate) async fn free_name_on_device(
+	library: &Library,
+	slug: &str,
+	path: &Path,
+) -> std::io::Result<PathBuf> {
+	let names: Vec<PathBuf> = names_like(path)?.collect();
+	let paths: Vec<&Path> = names.iter().map(PathBuf::as_path).collect();
+	let free = taken(library, slug, &paths)
+		.await
+		.map_err(no_answer)?
+		.and_then(|taken| taken.iter().position(|taken| !taken))
+		.ok_or_else(no_free_name)?;
+	Ok(names[free].clone())
 }
 
 /// Whether something is at the destination on another device, from what it
@@ -184,7 +198,7 @@ pub(crate) fn names_like(path: &Path) -> std::io::Result<impl Iterator<Item = Pa
 	Ok(std::iter::once(path.to_path_buf()).chain(numbered))
 }
 
-fn no_free_name() -> std::io::Error {
+pub(crate) fn no_free_name() -> std::io::Error {
 	std::io::Error::other(format!(
 		"Could not generate unique filename after {MAX_RENAME_ATTEMPTS} attempts"
 	))

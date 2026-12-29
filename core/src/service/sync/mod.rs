@@ -21,7 +21,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 
 use once_cell::sync::OnceCell;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 use tokio::sync::{Mutex, RwLock};
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
@@ -358,6 +358,7 @@ impl SyncService {
 		// loop would catch up with them on every pass, every few seconds.
 		let mut last_catch_up: std::collections::HashMap<Uuid, std::time::Instant> =
 			std::collections::HashMap::new();
+		let mut reachable: Vec<Uuid> = Vec::new();
 
 		tokio::select! {
 			_ = async {
@@ -469,7 +470,15 @@ impl SyncService {
 						DeviceSyncState::Ready => {
 							// Check for connected partners and catch up if watermarks are outdated
 							// FIX: Iterate ALL partners and check per-peer watermarks from sync.db
-							match reachable_sync_partners(&peer_sync).await {
+							let partners = reachable_sync_partners(&peer_sync).await;
+							let now_reachable = partners.as_deref().unwrap_or_default();
+							// A peer that is back can have changes from the time in between,
+							// whatever its last catch-up says.
+							last_catch_up.retain(|peer, _| {
+								reachable.contains(peer) || !now_reachable.contains(peer)
+							});
+							reachable = now_reachable.to_vec();
+							match partners {
 								Ok(partners) if !partners.is_empty() => {
 									// If real-time broadcasts are happening, skip catch-up to prevent duplication.
 									// Falls through to sleep rather than `continue` to avoid busy-looping.
@@ -485,63 +494,28 @@ impl SyncService {
 											.unwrap_or_default();
 
 										// Determine if we need to sync with this peer
-										let caught_up_recently = last_catch_up
-											.get(&partner_id)
-											.is_some_and(|at| at.elapsed() < CATCH_UP_INTERVAL);
-										let needs_sync = if caught_up_recently {
-											debug!(peer = %partner_id, "Caught up with peer recently, skipping");
-											false
-										} else if peer_watermarks.is_empty() {
-											if last_catch_up.contains_key(&partner_id) {
-												if peer_sync.dependency_tracker().is_empty().await {
-													// A peer with no device-owned data never produces
-													// state watermarks. Catching up again would loop
-													// forever over an empty delta, so trust the last
-													// successful catch-up until real-time updates land.
-													debug!(
-														peer = %partner_id,
-														"Caught up with peer that has no device-owned watermarks, skipping"
-													);
-													false
-												} else {
-													// Real-time updates landed but wait on a record that
-													// never came, so they wrote no watermark either. A
-													// full catch-up fetches the missing record.
-													info!(
-														peer = %partner_id,
-														"Updates wait on a missing record, catching up with peer again"
-													);
-													true
-												}
-											} else {
-												// NEW PEER - never synced with them before
-												info!(peer = %partner_id, "Detected new peer, no watermarks exist - initiating sync");
+										let last = last_catch_up.get(&partner_id).map(|at| at.elapsed());
+										let needs_sync = match last {
+											None => {
+												debug!(peer = %partner_id, "Not caught up with this peer since it connected, needs catch-up");
 												true
 											}
-										} else {
-											// EXISTING PEER - check if watermarks are stale
-											let oldest_watermark = peer_watermarks.iter()
-												.map(|(_, ts)| *ts)
-												.min()
-												.unwrap();
-
-											let time_since_sync = crate::timestamp::Timestamp::now().signed_duration_since(oldest_watermark);
-
-											if time_since_sync.whole_seconds() > 60 {
-												debug!(
-													peer = %partner_id,
-													time_since_sync_secs = time_since_sync.whole_seconds(),
-													"Peer watermarks stale, needs catch-up"
-												);
-												true
-											} else {
-												debug!(
-													peer = %partner_id,
-													time_since_sync_secs = time_since_sync.whole_seconds(),
-													"Peer watermarks up to date"
-												);
+											Some(ago) if ago < CATCH_UP_INTERVAL => {
+												debug!(peer = %partner_id, "Caught up with peer recently, skipping");
 												false
 											}
+											// Changes that came live keep the watermarks fresh. A peer
+											// without device-owned data has none, and its shared changes
+											// can still have got lost on the way.
+											Some(_) => peer_watermarks.iter().map(|(_, at)| *at).min().is_none_or(|oldest| {
+												let time_since_sync = crate::timestamp::Timestamp::now().signed_duration_since(oldest);
+												debug!(
+													peer = %partner_id,
+													time_since_sync_secs = time_since_sync.whole_seconds(),
+													"Age of the oldest watermark of this peer"
+												);
+												time_since_sync.whole_seconds() > 60
+											}),
 										};
 
 										if !needs_sync {
@@ -586,13 +560,9 @@ impl SyncService {
 											.map(|(_, ts)| *ts)
 											.min();
 
-										// Get shared watermark from sync.db
-										let (_, shared_watermark) = peer_sync.get_watermarks().await;
-
 										debug!(
 											peer = %partner_id,
 											state_watermark = ?state_watermark,
-											shared_watermark = ?shared_watermark,
 											"Triggering incremental catch-up with peer"
 										);
 
@@ -611,12 +581,9 @@ impl SyncService {
 										}
 
 										// Perform incremental catch-up using watermarks
-										let shared_watermark_str = shared_watermark.map(|hlc| hlc.to_string());
-
 										match backfill_manager.catch_up_from_peer(
 											partner_id,
 											state_watermark,
-											shared_watermark_str,
 										).await {
 											Ok(()) => {
 												debug!(peer = %partner_id, "Incremental catch-up completed");
@@ -731,7 +698,7 @@ impl SyncService {
 	///
 	/// Uses unified acknowledgment-based pruning for both:
 	/// - Tombstones (device-owned deletions) - pruned when all devices synced past them
-	/// - Peer log (shared resources) - pruned when all peers acknowledged
+	/// - Peer log (shared resources) - pruned when all peers that read it have the entries
 	async fn prune_sync_coordination_data(
 		config: &crate::infra::sync::SyncConfig,
 		peer_sync: &PeerSync,
@@ -739,7 +706,15 @@ impl SyncService {
 		// 1. Prune tombstones (device-owned deletions, in library.db)
 		let pruned_tombstones = Self::prune_tombstones_acked(config, peer_sync.db()).await?;
 
-		// 2. Prune peer log (shared resources, in sync.db)
+		// 2. Prune peer log (shared resources, in sync.db). A device that left the library
+		// must not hold it.
+		let members: Vec<Uuid> = entities::device::Entity::find()
+			.select_only()
+			.column(entities::device::Column::Uuid)
+			.into_tuple()
+			.all(peer_sync.db().as_ref())
+			.await?;
+		peer_sync.peer_log().retain_receipts(&members).await?;
 		let pruned_peer_log = peer_sync.peer_log().prune_acked().await.unwrap_or(0);
 
 		if pruned_tombstones > 0 || pruned_peer_log > 0 {
