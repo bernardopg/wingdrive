@@ -36,9 +36,9 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum AmbiguousDevice {
 	#[error(
-		"\"{slug}\" can mean this device or {other}, because both have this name, so nothing was done. \
-		 Write local://local/... for this device or local://{id}/... for {other}, or update the app \
-		 that sent the address"
+		"\"{slug}\" can mean this device or another one that is called {other}, so nothing was done. \
+		 Write local://local/... for this device or local://{id}/... for the other one, or update the \
+		 app that sent the address"
 	)]
 	Member {
 		slug: String,
