@@ -286,6 +286,8 @@ The check covers the device too. Two devices can have the same folder path, and 
 
 The web client sends its filters to the server like the desktop app does. One EventSource carries all of them, and `HttpTransport` sends the list to `wing-server` again when a hook subscribes or unsubscribes.
 
+Both transports get a lost stream back by themselves, also after a proxy answered 502 while the server restarted. They wait 500 ms, then twice as long each time, up to 15 seconds. The events of that time are lost. When the daemon has the filters again, each subscription that names `Refresh` in its event types gets one, and the hook fetches every active query once.
+
 ```tsx
 // Server forwards batch if ANY file matches
 // Client filters to ONLY files that match

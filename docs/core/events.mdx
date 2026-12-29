@@ -182,7 +182,7 @@ The daemon sends each event once, with the ids of the subscriptions it matches: 
 
 `wing-server` uses this for browsers. `GET /events/stream` opens an SSE stream whose first message is its name, `{"Stream": {"id": "..."}}`. `POST /events/stream/{id}` sets the list. `GET /events` still carries every event, for scripts and monitors.
 
-A `Refresh` event passes every resource and path filter, because it stands for events that were lost.
+A `Refresh` event passes every resource and path filter, because it stands for events that were lost. The web and desktop transports also hand one to their subscribers after a lost connection is back. The daemon replays at most 100 events of the last five seconds, and a restarted daemon has none.
 
 ## Client Integration
 
