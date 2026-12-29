@@ -13176,6 +13176,7 @@ dependencies = [
  "tracing-appender",
  "tracing-subscriber",
  "trash",
+ "unicode-normalization",
  "url",
  "uuid",
  "wasmer",
@@ -13185,6 +13186,7 @@ dependencies = [
  "windows-sys 0.101.0",
  "wing-archive",
  "wing-branding",
+ "wing-daemon-address",
  "wing-ffmpeg",
  "wing-fs-watcher",
  "wing-images",
@@ -13223,6 +13225,20 @@ dependencies = [
  "tracing",
  "typenum",
  "zeroize",
+]
+
+[[package]]
+name = "wing-daemon-address"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -13464,6 +13480,7 @@ dependencies = [
  "webp",
  "windows 0.101.0",
  "windows-sys 0.101.0",
+ "wing-daemon-address",
  "wing-desktop-macos",
  "wing-elevate",
  "wing-tauri-core",

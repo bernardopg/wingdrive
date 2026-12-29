@@ -3,11 +3,14 @@
 //! Handles incoming sync messages and routes them to the appropriate
 //! PeerSync methods for processing.
 
-use super::messages::{StateRecord, SyncMessage};
+use super::{frames, messages::SyncMessage};
 use crate::{
 	library::{sharing::ShareTarget, SharingDenied},
 	service::{
-		network::{NetworkingError, Result},
+		network::{
+			protocol::frame::{self, FrameError},
+			NetworkingError, Result,
+		},
 		sync::state::StateChangeMessage,
 	},
 };
@@ -174,13 +177,21 @@ impl SyncProtocolHandler {
 				Ok(None)
 			}
 
-			SyncMessage::SharedChange { library_id, entry } => {
-				peer_sync
-					.on_shared_change_received(entry)
-					.await
-					.map_err(|e| {
-						NetworkingError::Protocol(format!("Failed to apply shared change: {}", e))
-					})?;
+			SyncMessage::SharedChange {
+				library_id,
+				entry,
+				position,
+			} => {
+				let received = async {
+					peer_sync.on_shared_change_received(entry).await?;
+					match position {
+						Some(position) => peer_sync.on_live_position(from_device, position).await,
+						None => Ok(()),
+					}
+				};
+				received.await.map_err(|e| {
+					NetworkingError::Protocol(format!("Failed to receive shared change: {}", e))
+				})?;
 
 				Ok(None)
 			}
@@ -224,6 +235,7 @@ impl SyncProtocolHandler {
 					batch_size = batch_size,
 					"Processing StateRequest"
 				);
+				let batch_size = batch_size.min(frames::MAX_PAGE_RECORDS);
 
 				// Parse checkpoint to get cursor (timestamp + uuid)
 				let cursor = checkpoint.as_ref().and_then(|chk| {
@@ -262,9 +274,7 @@ impl SyncProtocolHandler {
 
 				// Create checkpoint: "timestamp|uuid" format
 				let next_checkpoint = if has_more {
-					records
-						.last()
-						.map(|r| format!("{}|{}", r.timestamp.to_rfc3339(), r.uuid))
+					frames::checkpoint_after(&records)
 				} else {
 					None
 				};
@@ -313,50 +323,36 @@ impl SyncProtocolHandler {
 				library_id,
 				since_hlc,
 				limit,
+				cursor,
 			} => {
 				debug!(
 					since_hlc = ?since_hlc,
+					cursor = ?cursor,
 					limit = limit,
 					"Processing SharedChangeRequest"
 				);
+				let limit = limit.min(frames::MAX_PAGE_RECORDS);
 
-				// Query peer log
-				let (entries, has_more) = peer_sync
-					.get_shared_changes(since_hlc, limit)
+				let response = peer_sync
+					.answer_shared_request(from_device, since_hlc, cursor, limit)
 					.await
 					.map_err(|e| {
 						NetworkingError::Protocol(format!("Failed to query shared changes: {}", e))
 					})?;
 
-				// If initial backfill (since_hlc = None), include full current state
-				let current_state = if since_hlc.is_none() {
-					debug!("Initial backfill requested - querying full shared resource state");
-					match peer_sync.get_full_shared_state().await {
-						Ok(state) => {
-							info!("Including full state snapshot for initial backfill");
-							Some(state)
-						}
-						Err(e) => {
-							warn!("Failed to query full shared state: {}", e);
-							None
-						}
-					}
-				} else {
-					None
-				};
-
-				debug!(
-					count = entries.len(),
-					has_more = has_more,
-					has_state_snapshot = current_state.is_some(),
-					"Returning shared changes to requester"
-				);
-
 				// Record metrics for shared backfill response
-				if let Some(metrics) = &self.metrics {
+				if let (
+					Some(metrics),
+					SyncMessage::SharedChangeResponse {
+						entries,
+						current_state,
+						..
+					},
+				) = (&self.metrics, &response)
+				{
 					// Estimate response size
 					let entries_bytes = entries.len() * 512; // ~512 bytes per shared change
-					let state_bytes = if let Some(ref state) = current_state {
+					let state_bytes = if let Some(state) = current_state {
 						// Estimate size by serializing (since it's already a JSON value)
 						serde_json::to_vec(state).map(|v| v.len()).unwrap_or(0)
 					} else {
@@ -368,12 +364,7 @@ impl SyncProtocolHandler {
 						.await;
 				}
 
-				Ok(Some(SyncMessage::SharedChangeResponse {
-					library_id,
-					entries,
-					current_state,
-					has_more,
-				}))
+				Ok(Some(response))
 			}
 
 			SyncMessage::SharedChangeResponse { .. } => {
@@ -545,7 +536,7 @@ impl SyncProtocolHandler {
 						since,
 						event_types,
 						correlation_id,
-						limit,
+						limit.min(frames::MAX_EVENT_LOG_ROWS),
 					)
 					.await
 					.map_err(|e| {
@@ -606,8 +597,6 @@ impl crate::service::network::protocol::ProtocolHandler for SyncProtocolHandler 
 		mut recv: Box<dyn tokio::io::AsyncRead + Send + Unpin>,
 		remote_node_id: iroh::EndpointId,
 	) {
-		use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
 		tracing::info!(
 			"SyncProtocolHandler: Stream accepted from node {}",
 			remote_node_id
@@ -638,25 +627,18 @@ impl crate::service::network::protocol::ProtocolHandler for SyncProtocolHandler 
 			"SyncProtocolHandler: Reading request from device {}...",
 			from_device
 		);
-		let mut len_buf = [0u8; 4];
-		if let Err(e) = recv.read_exact(&mut len_buf).await {
-			// This is normal if peer just opened connection to test connectivity
-			tracing::debug!(
-				"SyncProtocolHandler: Failed to read sync request length (likely connection test): {}",
-				e
-			);
-			return;
-		}
-		let req_len = u32::from_be_bytes(len_buf) as usize;
-
-		let mut req_buf = vec![0u8; req_len];
-		if let Err(e) = recv.read_exact(&mut req_buf).await {
-			tracing::error!("Failed to read sync request: {}", e);
-			return;
-		}
+		let req_buf = match frame::read_frame(&mut recv, frame::MAX_MESSAGE).await {
+			Ok(Some(request)) => request,
+			// A peer opens a stream without a message to test the connection.
+			Ok(None) | Err(FrameError::Io(_)) => return,
+			Err(e) => {
+				warn!(%from_device, error = %e, "SyncProtocolHandler: Refused a sync stream");
+				return;
+			}
+		};
 
 		// Deserialize request
-		let request: SyncMessage = match serde_json::from_slice(&req_buf) {
+		let request: SyncMessage = match frame::parse_json(&req_buf) {
 			Ok(msg) => msg,
 			Err(e) => {
 				tracing::error!("Failed to deserialize sync request: {}", e);
@@ -670,6 +652,9 @@ impl crate::service::network::protocol::ProtocolHandler for SyncProtocolHandler 
 			"Processing sync request via bidirectional stream"
 		);
 
+		drop(req_buf);
+		let limit = frames::answer_limit(&request);
+
 		// Handle the request and get response
 		let response_opt = match self.handle_sync_message(from_device, request).await {
 			Ok(resp) => resp,
@@ -681,24 +666,17 @@ impl crate::service::network::protocol::ProtocolHandler for SyncProtocolHandler 
 
 		// Send response if handler returned one
 		if let Some(response) = response_opt {
-			let resp_bytes = match serde_json::to_vec(&response) {
+			let resp_bytes = match frames::encode_answer(response, limit) {
 				Ok(bytes) => bytes,
 				Err(e) => {
 					tracing::error!("Failed to serialize sync response: {}", e);
 					return;
 				}
 			};
-
-			let len = resp_bytes.len() as u32;
-			if let Err(e) = send.write_all(&len.to_be_bytes()).await {
-				tracing::error!("Failed to send response length: {}", e);
-				return;
-			}
-			if let Err(e) = send.write_all(&resp_bytes).await {
+			if let Err(e) = frame::write_frame(&mut send, &resp_bytes, limit).await {
 				tracing::error!("Failed to send response: {}", e);
 				return;
 			}
-			let _ = send.flush().await;
 
 			tracing::debug!(
 				from_device = %from_device,

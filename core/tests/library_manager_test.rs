@@ -9,7 +9,8 @@ use tempfile::TempDir;
 use uuid::Uuid;
 use wing_core::{
 	infra::{db::entities, event::Event},
-	library::{Library, LibraryError},
+	library::{Library, LibraryError, LibraryLock},
+	ops::indexing::{handlers::LocationMeta, rules::RuleToggles},
 	Core,
 };
 
@@ -370,6 +371,367 @@ async fn statistics_count_file_instances_and_reset_empty_kinds() -> TestResult {
 			.fetch_all(pool)
 			.await?;
 	assert_eq!(counts, vec![(1, 2)]);
+	core.shutdown().await?;
+	Ok(())
+}
+
+/// Waits for the first event that `wanted` accepts.
+async fn next_event<T>(
+	events: &mut wing_core::infra::event::EventSubscriber,
+	wanted: impl Fn(Event) -> Option<T>,
+) -> T {
+	tokio::time::timeout(Duration::from_secs(60), async {
+		loop {
+			if let Ok(event) = events.recv().await {
+				if let Some(found) = wanted(event) {
+					return found;
+				}
+			}
+		}
+	})
+	.await
+	.expect("the event never came")
+}
+
+/// Watches for longer than the first pauses between two tries to open a library.
+async fn assert_stay_closed(core: &Core, libraries: &[Uuid]) {
+	let end = tokio::time::Instant::now() + Duration::from_secs(4);
+	while tokio::time::Instant::now() < end {
+		for id in libraries {
+			assert!(
+				core.libraries.get_library(*id).await.is_none(),
+				"a library opened by itself"
+			);
+		}
+		tokio::time::sleep(Duration::from_millis(50)).await;
+	}
+}
+
+/// The lock that this test holds stands for another process.
+#[tokio::test]
+async fn only_a_library_that_still_waits_opens_when_it_is_free() -> TestResult {
+	let temp = TempDir::new()?;
+	let core = new_core(&temp.path().join("core")).await?;
+	let password = serde_json::from_value(serde_json::json!("the password"))?;
+	let mut taken = Vec::new();
+	for name in ["Free Later", "Closed Here", "Gone", "Protected"] {
+		let library = core
+			.libraries
+			.create_library_with_password(
+				name,
+				None,
+				core.context.clone(),
+				(name == "Protected").then_some(&password),
+			)
+			.await?;
+		let (id, path) = (library.id(), library.path().to_path_buf());
+		drop(library);
+		core.libraries.close_library(id).await?;
+		taken.push((id, path.clone(), LibraryLock::acquire(&path)?));
+	}
+	let [free, closed, gone, protected]: [_; 4] = taken.try_into().ok().unwrap();
+
+	let mut events = core.events.subscribe();
+	assert_eq!(core.libraries.load_all(core.context.clone()).await?, 0);
+	for _ in 0..4 {
+		let error = next_event(&mut events, |event| match event {
+			Event::LibraryLoadFailed { error_type, .. } => Some(error_type),
+			_ => None,
+		})
+		.await;
+		assert_eq!(error, "AlreadyInUse");
+	}
+
+	// The owner ends, and the user is faster than the next try.
+	drop(closed.2);
+	core.libraries
+		.open_library(&closed.1, core.context.clone())
+		.await?;
+	core.libraries.close_library(closed.0).await?;
+	drop(gone.2);
+	std::fs::remove_dir_all(&gone.1)?;
+	drop((free.2, protected.2));
+
+	next_event(&mut events, |event| match event {
+		Event::LibraryOpened { id, .. } if id == free.0 => Some(()),
+		_ => None,
+	})
+	.await;
+	assert!(core.libraries.get_library(free.0).await.is_some());
+	assert_stay_closed(&core, &[closed.0, gone.0, protected.0]).await;
+	assert!(!gone.1.exists());
+
+	// Without its password the last one is only reported, like at a start, and once.
+	let mut failures = Vec::new();
+	while let Ok(event) = events.try_recv() {
+		if let Event::LibraryLoadFailed { id, error_type, .. } = event {
+			failures.push((id, error_type));
+		}
+	}
+	assert!(failures.len() <= 1, "{failures:?}");
+	core.libraries
+		.open_library_with_password(&protected.1, core.context.clone(), Some(&password))
+		.await?;
+
+	core.shutdown().await?;
+	assert!(core.libraries.get_open_libraries().await.is_empty());
+	Ok(())
+}
+
+/// What a crash leaves in the libraries folder, as the next start finds it.
+#[tokio::test]
+async fn loading_removes_only_what_was_never_or_is_no_longer_a_library() -> TestResult {
+	let temp = TempDir::new()?;
+	let core = new_core(&temp.path().join("core")).await?;
+	let good = create(&core, "Good").await?;
+	let (id, path) = (good.id(), good.path().to_path_buf());
+	let base = path.parent().unwrap().to_path_buf();
+	drop(good);
+	core.libraries.close_all().await?;
+	let existing = core.libraries.count_library_directories().await;
+
+	let leave = |name: &str, files: &[&str]| {
+		let path = base.join(format!("{name}.winglibrary"));
+		std::fs::create_dir(&path).unwrap();
+		for file in files {
+			std::fs::write(path.join(file), "something").unwrap();
+		}
+		path
+	};
+	let created = leave("Created", &[".winglibrary.creating", "library.db"]);
+	let locked = leave("Locked", &[".winglibrary.lock"]);
+	let deleted = leave("Deleted", &[".winglibrary.deleting", "library.db"]);
+	// An empty one can be where a disk belongs that is not there.
+	let empty = leave("Empty", &[]);
+	// Without its config this one is damaged, and it still has everything else.
+	let damaged = leave("Damaged", &["library.db", "jobs.db"]);
+	assert_eq!(
+		core.libraries.count_library_directories().await,
+		existing + 4
+	);
+	// Somebody still deletes this one.
+	let busy = leave("Busy", &[".winglibrary.deleting", "library.db"]);
+	let owner = LibraryLock::acquire(&busy)?;
+
+	assert_eq!(
+		core.libraries.scan_for_libraries().await?.len(),
+		existing,
+		"half a library is shown"
+	);
+	assert_eq!(
+		core.libraries.load_all(core.context.clone()).await?,
+		existing
+	);
+	assert!(core.libraries.get_library(id).await.is_some());
+	assert!(!created.exists() && !locked.exists() && !deleted.exists());
+	assert!(empty.exists());
+	assert_eq!(std::fs::read(damaged.join("jobs.db"))?, b"something");
+	assert!(busy.join("library.db").exists(), "taken from its owner");
+	assert_eq!(
+		core.libraries.count_library_directories().await,
+		existing + 2
+	);
+
+	drop(owner);
+	let mut asked = 0;
+	while busy.exists() {
+		asked += 1;
+		assert!(asked < 1200, "the rest of a deletion stays");
+		tokio::time::sleep(Duration::from_millis(50)).await;
+	}
+	core.shutdown().await?;
+	Ok(())
+}
+
+/// The folder changes just before the library is closed. The watcher gets to it half a
+/// second later and must not open the library again.
+#[tokio::test]
+async fn a_change_from_before_a_close_does_not_reopen_the_library() -> TestResult {
+	let temp = TempDir::new()?;
+	let core = new_core(&temp.path().join("core")).await?;
+	let library = create(&core, "Closed").await?;
+	let (id, path) = (library.id(), library.path().to_path_buf());
+	drop(library);
+	std::fs::File::open(&path)?.set_modified(std::time::SystemTime::now())?;
+	core.libraries.close_library(id).await?;
+	assert_stay_closed(&core, &[id]).await;
+
+	// One that somebody puts there still opens.
+	let away = temp.path().join("away");
+	std::fs::rename(&path, &away)?;
+	let mut events = core.events.subscribe();
+	std::fs::rename(&away, &path)?;
+	next_event(&mut events, |event| match event {
+		Event::LibraryOpened { id: opened, .. } if opened == id => Some(()),
+		_ => None,
+	})
+	.await;
+	core.shutdown().await?;
+	Ok(())
+}
+
+/// Something already stands where the database goes, so the creation fails halfway.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_creation_that_fails_leaves_no_folder() -> TestResult {
+	use std::sync::atomic::{AtomicBool, Ordering};
+
+	let temp = TempDir::new()?;
+	let core = new_core(&temp.path().join("core")).await?;
+	let known = core.libraries.list().await;
+	let base = known[0].path().parent().unwrap().to_path_buf();
+	let path = base.join("Blocked.winglibrary");
+	// The other thread can be too late, and then the library is there.
+	for _ in 0..50 {
+		let (done, database) = (Arc::new(AtomicBool::new(false)), path.join("library.db"));
+		let is_done = done.clone();
+		let blocker = std::thread::spawn(move || {
+			while !is_done.load(Ordering::SeqCst) && std::fs::create_dir(&database).is_err() {}
+		});
+		let created = create(&core, "Blocked").await;
+		done.store(true, Ordering::SeqCst);
+		blocker.join().unwrap();
+		match created {
+			Err(_) => {
+				assert!(!path.exists(), "half a library stays behind");
+				core.shutdown().await?;
+				return Ok(());
+			}
+			Ok(library) => core.libraries.delete_library(library.id(), true).await?,
+		}
+	}
+	panic!("the creation was always faster");
+}
+
+/// The statistics, the folder watcher and the readable copies end with the library,
+/// whether it is closed, deleted or only taken off the list.
+#[tokio::test]
+async fn nothing_works_on_a_library_that_is_gone() -> TestResult {
+	let temp = TempDir::new()?;
+	let core = new_core(&temp.path().join("core")).await?;
+	let watcher = &core.services.fs_watcher;
+	let folder = temp.path().join("files");
+	std::fs::create_dir(&folder)?;
+	let password = serde_json::from_value(serde_json::json!("the password"))?;
+	for way in ["closed", "taken off the list", "deleted"] {
+		let library = core
+			.libraries
+			.create_library_with_password(way, None, core.context.clone(), Some(&password))
+			.await?;
+		let id = library.id();
+		watcher
+			.watch_location(LocationMeta {
+				id: Uuid::new_v4(),
+				library_id: id,
+				root_path: folder.clone(),
+				rule_toggles: RuleToggles::default(),
+			})
+			.await?;
+		let copies = temp
+			.path()
+			.join("core")
+			.join("cache")
+			.join("protected")
+			.join(id.to_string());
+		std::fs::create_dir_all(copies.join("readable"))?;
+		let held = Arc::downgrade(&library);
+		drop(library);
+		// The service hears of a new library through an event.
+		let started = tokio::time::Instant::now();
+		while held.strong_count() < 2 {
+			assert!(
+				started.elapsed() < Duration::from_secs(60),
+				"nobody but the manager has the library"
+			);
+			tokio::time::sleep(Duration::from_millis(20)).await;
+		}
+
+		match way {
+			"closed" => core.libraries.close_library(id).await?,
+			way => core.libraries.delete_library(id, way == "deleted").await?,
+		}
+		let watched = watcher.watched_locations().await;
+		assert!(
+			watched.iter().all(|location| location.library_id != id),
+			"{way}: its folders are still watched"
+		);
+		assert!(!copies.exists(), "{way}: its readable copies are left");
+		let ended = tokio::time::Instant::now();
+		while held.upgrade().is_some() {
+			assert!(
+				ended.elapsed() < Duration::from_secs(20),
+				"{way}: something still works on it"
+			);
+			tokio::time::sleep(Duration::from_millis(20)).await;
+		}
+	}
+	core.shutdown().await?;
+	Ok(())
+}
+
+/// Somebody keeps a library on another disk and has only a link to it in the libraries
+/// folder. The files on that disk are not part of what the deletion removes.
+#[cfg(unix)]
+#[tokio::test]
+async fn deleting_a_linked_library_keeps_the_files_behind_the_link() -> TestResult {
+	let temp = TempDir::new()?;
+	let core = new_core(&temp.path().join("core")).await?;
+	core.libraries.stop_watching().await?;
+	let library = create(&core, "Linked").await?;
+	let (id, link) = (library.id(), library.path().to_path_buf());
+	drop(library);
+	core.libraries.close_library(id).await?;
+	let target = temp.path().join("other disk");
+	std::fs::rename(&link, &target)?;
+	std::fs::write(target.join("sidecars").join("kept"), "mine")?;
+	std::os::unix::fs::symlink(&target, &link)?;
+	let files = |folder: &Path| -> Vec<_> {
+		let mut names: Vec<_> = std::fs::read_dir(folder)
+			.unwrap()
+			.map(|entry| entry.unwrap().file_name().into_string().unwrap())
+			.collect();
+		names.sort();
+		names
+	};
+	let before = files(&target);
+
+	let mut events = core.events.subscribe();
+	core.libraries
+		.open_library(&link, core.context.clone())
+		.await?;
+	core.libraries.delete_library(id, true).await?;
+	let deleted_data = next_event(&mut events, |event| match event {
+		Event::LibraryDeleted {
+			id: deleted,
+			deleted_data,
+			..
+		} if deleted == id => Some(deleted_data),
+		_ => None,
+	})
+	.await;
+	assert!(deleted_data);
+	assert!(std::fs::symlink_metadata(&link).is_err(), "the link stays");
+	assert_eq!(files(&target), before);
+	assert_eq!(
+		std::fs::read(target.join("sidecars").join("kept"))?,
+		b"mine"
+	);
+
+	// Nothing is left for the next start, and the library opens at its own place.
+	let shown = core.libraries.scan_for_libraries().await?;
+	assert!(shown.iter().all(|library| library.config.id != id));
+	core.libraries.load_all(core.context.clone()).await?;
+	assert!(core.libraries.get_library(id).await.is_none());
+	while let Ok(event) = events.try_recv() {
+		assert!(
+			!matches!(event, Event::LibraryLoadFailed { .. }),
+			"{event:?}"
+		);
+	}
+	let kept = target.with_extension("winglibrary");
+	std::fs::rename(&target, &kept)?;
+	core.libraries
+		.open_library(&kept, core.context.clone())
+		.await?;
 	core.shutdown().await?;
 	Ok(())
 }

@@ -1,182 +1,102 @@
 # Multi-Instance Daemon Support
 
-WingDrive CLI now supports running multiple daemon instances simultaneously, enabling local testing of device pairing and other multi-device features.
+`wing` can run several daemons at the same time. Each one has its own data, port and device identity,
+so you can:
 
-## Overview
-
-Multiple daemon instances allow you to:
-- Test device pairing locally by running two instances
-- Simulate multi-device scenarios on a single machine
-- Isolate different development/testing environments
-- Run production and development daemons side-by-side
+- Test device pairing and sync on one computer
+- Keep development and test data away from your libraries
+- Run a daemon per project
 
 ## Usage
 
-### Starting Multiple Instances
+Pass `--instance` before the command. Without it, `wing` works with the default instance.
 
 ```bash
-# Start default instance
-wingdrive-cli start
-
-# Start named instances
-wingdrive-cli start --instance alice
-wingdrive-cli start --instance bob
-
-# Start with networking enabled
-wingdrive-cli start --instance alice
-wingdrive-cli start --instance bob
-```
-
-### Targeting Specific Instances
-
-Use the `--instance` flag to target commands to specific daemon instances:
-
-```bash
-# Default instance
-wingdrive-cli library list
+# The default instance
+wing start
+wing library list
 
 # Named instances
-wingdrive-cli --instance alice library list
-wingdrive-cli --instance bob library create "Bob's Library"
+wing --instance alice start
+wing --instance bob start
+wing --instance bob library create "Bob's Library"
+wing --instance bob stop
 ```
 
-### Instance Management
+A name has up to 64 letters, digits, hyphens and underscores. Add `--data-dir` to keep the instances
+below another folder. Use the same `--data-dir` for the daemon and for the commands that talk to it.
+
+### Start at Login
 
 ```bash
-# List all daemon instances
-wingdrive-cli instance list
-
-# Stop specific instance
-wingdrive-cli instance stop alice
-wingdrive-cli --instance bob stop  # Alternative syntax
-
-# Check status of specific instance
-wingdrive-cli --instance alice daemon
+wing --instance alice daemon install
+wing --instance alice daemon status
+wing --instance alice daemon uninstall
 ```
 
-### Auto-Start Configuration
+Linux gets the systemd user unit `wingdrive-daemon@alice.service`. macOS gets the LaunchAgent
+`com.wingdrive.daemon.alice.plist`. Both start the daemon with your `--data-dir` and `--instance`.
 
-On macOS, you can configure instances to start automatically on login:
+### Pair Two Instances
 
 ```bash
-# Install auto-start for default instance
-wingdrive-cli daemon install
+# Terminal 1
+wing --instance alice start --foreground
 
-# Install auto-start for named instance
-wingdrive-cli --instance alice daemon install
+# Terminal 2
+wing --instance bob start --foreground
 
-# Check auto-start status
-wingdrive-cli --instance alice daemon status
-
-# Remove auto-start
-wingdrive-cli --instance alice daemon uninstall
+# Terminal 3
+wing --instance alice network pair generate
+wing --instance bob network pair join "<12 words>"
+wing --instance bob network devices
 ```
 
-Each instance gets its own LaunchAgent plist file. The daemon starts with the correct `--data-dir` and `--instance` flags automatically. Logs write to `~/Library/Application Support/wingdrive/logs/daemon.out.log` and `daemon.err.log`.
+## Data and Ports
 
-### Device Pairing Example
-
-Test device pairing locally using two instances:
-
-```bash
-# Terminal 1: Start Alice's daemon
-wingdrive-cli start --instance alice --foreground
-
-# Terminal 2: Start Bob's daemon
-wingdrive-cli start --instance bob --foreground
-
-# Terminal 3: Alice generates pairing code
-wingdrive-cli --instance alice network init --password "test123"
-wingdrive-cli --instance alice network pair generate --auto-accept
-
-# Terminal 4: Bob joins using Alice's code
-wingdrive-cli --instance bob network init --password "test123"
-wingdrive-cli --instance bob network pair join "word1 word2 word3 ... word12"
-```
-
-## Architecture
-
-### Instance Isolation
-
-Each instance has completely isolated:
-
-- **Socket paths**: `wingdrive.sock`, `wingdrive-alice.sock`, `wingdrive-bob.sock`
-- **PID files**: `wingdrive.pid`, `wingdrive-alice.pid`, `wingdrive-bob.pid`
-- **Data directories**: `data/wing-cli-data/`, `data/wing-cli-data/instance-alice/`
-- **CLI state**: Separate `cli_state.json` per instance
-
-### File Structure
+The data of an instance is in a folder below the data directory of the default instance:
 
 ```
-$runtime_dir/               # /tmp or $XDG_RUNTIME_DIR
-├── wingdrive.sock         # Default instance socket
-├── wingdrive.pid          # Default instance PID
-├── wingdrive-alice.sock   # Alice instance socket
-├── wingdrive-alice.pid    # Alice instance PID
-├── wingdrive-bob.sock     # Bob instance socket
-└── wingdrive-bob.pid      # Bob instance PID
-
-data/wing-cli-data/                    # Default instance data
-├── wingdrive.json
-├── libraries/
-└── cli_state.json
-
-data/wing-cli-data/instance-alice/     # Alice instance data
-├── wingdrive.json
-├── libraries/
-└── cli_state.json
-
-data/wing-cli-data/instance-bob/       # Bob instance data
-├── wingdrive.json
-├── libraries/
-└── cli_state.json
+<data directory>/
+├── libraries/               # Default instance
+├── daemon.lock
+└── instances/
+    ├── alice/
+    │   ├── libraries/
+    │   └── daemon.lock
+    └── bob/
+        ├── libraries/
+        └── daemon.lock
 ```
 
-## Development Workflow
+Every daemon listens on `127.0.0.1`. The default instance uses port 6969, or the port in
+`WING_DAEMON_PORT`. A named instance has a port between 6970 and 7969:
 
-### Testing Pairing Protocol
+1. It asks for the port of its last start.
+2. On the first start it asks for the port that versions up to 3.20 used for its name, so older
+   clients still find it.
+3. When another instance or program has that port, it takes the next free one. The ports of the other
+   instances below the same data directory stay reserved while they are stopped.
 
-```bash
-# Start two instances for pairing test
-wingdrive-cli start --instance initiator --foreground &
-wingdrive-cli start --instance joiner --foreground &
+The daemon writes its port to `daemon.lock` in its folder and keeps the file locked while it runs.
+`wing`, `wing-server` and the desktop app read the port there. After a crash the lock is gone, so
+they do not trust the port in the file.
 
-# Initialize networking
-wingdrive-cli --instance initiator network init --password "dev123"
-wingdrive-cli --instance joiner network init --password "dev123"
+The lock also gives each folder one daemon. A second one ends before it opens a library:
 
-# Test pairing
-CODE=$(wingdrive-cli --instance initiator network pair generate --auto-accept | grep "Pairing code:" | cut -d' ' -f3-)
-wingdrive-cli --instance joiner network pair join "$CODE"
-
-# Verify connection
-wingdrive-cli --instance initiator network devices
-wingdrive-cli --instance joiner network devices
+```
+Another WingDrive daemon (process 4711) already uses /home/ana/.local/share/wingdrive/instances/alice
+Cannot listen on 127.0.0.1:6969: another daemon or program uses it (Address already in use (os error 98))
 ```
 
-### Instance Cleanup
+You do not need to delete `daemon.lock`. It is not a sign of a running daemon by itself.
 
-```bash
-# Stop all instances
-wingdrive-cli instance list
-wingdrive-cli instance stop alice
-wingdrive-cli instance stop bob
-wingdrive stop  # Default instance
+### Clients of Version 3.20 and Earlier
 
-# Clean up sockets (if needed)
-rm /tmp/wingdrive*.sock /tmp/wingdrive*.pid
-```
+An older `wing`, `wing-server` or desktop app computes the port from the name and reads no
+`daemon.lock`. It finds an instance that has the port from step 2. Two names with the same letters,
+such as `dev` and `ved`, stand for one such port. Only the instance that has it is in reach of an older
+client, and the older client talks to that one for both names. Update the client to fix this.
 
-## Backwards Compatibility
-
-The implementation maintains full backwards compatibility:
-- All existing commands work unchanged with the default instance
-- No breaking changes to CLI interface
-- Default instance behavior is identical to single-instance mode
-
-## Implementation Notes
-
-- Instance names must be valid filenames (no special characters)
-- Socket discovery happens automatically via filesystem scanning
-- Daemon startup checks for instance conflicts
-- Each instance runs independently with separate process trees
+A client of this version finds a daemon of version 3.20 or earlier too. It asks the daemon for its
+device ID first, so it never talks to another instance by mistake.

@@ -1,5 +1,6 @@
 /* Ember palette from T3 Code (pingdotgg/t3code, MIT). Follows the system light/dark preference. */
 .ember-theme {
+	color-scheme: light;
 	--color-accent: #ae552a;
 	--color-accent-faint: #bb6f4a;
 	--color-accent-deep: #944924;
@@ -50,6 +51,7 @@
 }
 @media (prefers-color-scheme: dark) {
 	.ember-theme {
+		color-scheme: dark;
 		--color-accent: #b0714a;
 		--color-accent-faint: #bc8665;
 		--color-accent-deep: #96603f;

@@ -2,9 +2,6 @@
 // This package contains all UI components, routes, and logic that works across
 // Tauri (desktop), Web, and potentially mobile platforms
 
-// Import global styles
-import "./styles.css";
-
 export { Shell } from "./Shell";
 export { explorerUrlForDirectory } from "./components/TabManager/LaunchRequestSync";
 export { DemoWindow } from "./windows/DemoWindow";

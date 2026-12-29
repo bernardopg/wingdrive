@@ -1,5 +1,6 @@
 /* Ocean palette from T3 Code (pingdotgg/t3code, MIT). Follows the system light/dark preference. */
 .ocean-theme {
+	color-scheme: light;
 	--color-accent: #2672af;
 	--color-accent-faint: #4787bb;
 	--color-accent-deep: #206195;
@@ -50,6 +51,7 @@
 }
 @media (prefers-color-scheme: dark) {
 	.ocean-theme {
+		color-scheme: dark;
 		--color-accent: #5288af;
 		--color-accent-faint: #6c9abb;
 		--color-accent-deep: #467394;
