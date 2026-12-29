@@ -1,6 +1,8 @@
 use clap::Args;
 use uuid::Uuid;
 
+use crate::domains::file::args::address;
+
 use wing_core::domain::{addressing::WingPath, ContentKind};
 use wing_core::ops::search::input::{
 	DateField, DateRangeFilter, FileSearchInput, PaginationOptions, SearchFilters, SearchMode,
@@ -21,7 +23,7 @@ pub struct FileSearchArgs {
 	pub mode: SearchModeArg,
 
 	/// WingPath to narrow search to a specific directory
-	#[arg(long, value_parser = WingPath::from_uri, conflicts_with = "location")]
+	#[arg(long, value_parser = address, conflicts_with = "location")]
 	pub wing_path: Option<WingPath>,
 
 	/// File type filter (can be specified multiple times)

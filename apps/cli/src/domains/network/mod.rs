@@ -3,7 +3,7 @@ mod device;
 mod health;
 pub mod nearby;
 pub mod sync;
-mod wait;
+pub mod wait;
 
 pub use args::PairCmd;
 

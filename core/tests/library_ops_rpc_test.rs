@@ -1432,6 +1432,111 @@ async fn reset_requires_confirmation_and_empties_the_data_directory() -> Result<
 	Ok(())
 }
 
+/// The folder has more than the data of the instance: the named instances, received files, and what
+/// people put beside their libraries. A daemon that loses its lock file cannot be found any more.
+#[tokio::test]
+async fn a_reset_in_the_app_deletes_only_the_data_of_the_instance() -> Result<()> {
+	let harness = harness("ops_reset_others").await?;
+	let data_dir = harness.core.context.data_dir.clone();
+	let elsewhere = harness.core.context.data_dir.with_file_name("elsewhere");
+	let kept = [
+		data_dir.join("daemon.lock"),
+		data_dir.join("instances").join("dev").join("device.json"),
+		data_dir.join("Wingdrop").join("photo.jpg"),
+		data_dir.join("cli.json"),
+		data_dir.join("backup of mine").join("library.db"),
+		data_dir.join("notes of mine.txt"),
+		elsewhere.join("model.bin"),
+	];
+	for file in &kept {
+		std::fs::create_dir_all(file.parent().unwrap())?;
+		std::fs::write(file, "keep")?;
+	}
+	#[cfg(unix)]
+	std::os::unix::fs::symlink(&elsewhere, data_dir.join("models"))?;
+
+	let output = RpcServer::execute_json_operation(
+		"action:core.reset.input",
+		None,
+		json!({ "confirm": true }),
+		&harness.core,
+	)
+	.await
+	.map_err(anyhow::Error::msg)?;
+	assert_eq!(output["success"], true, "{output}");
+	assert_eq!(output["remaining"], json!([]));
+	for file in &kept {
+		let text = std::fs::read_to_string(file).ok();
+		assert_eq!(text.as_deref(), Some("keep"), "{file:?}");
+	}
+	let mut left: Vec<_> = std::fs::read_dir(&data_dir)?
+		.map(|entry| entry.unwrap().file_name().into_string().unwrap())
+		.collect();
+	left.sort();
+	assert_eq!(
+		left,
+		[
+			"Wingdrop",
+			"backup of mine",
+			"cli.json",
+			"daemon.lock",
+			"instances",
+			"notes of mine.txt"
+		]
+	);
+	Ok(())
+}
+
+/// The daemon runs on, so on Windows it can have some of its files open.
+#[tokio::test]
+async fn a_reset_in_the_app_goes_on_after_a_file_it_cannot_delete() -> Result<()> {
+	let harness = harness("ops_reset_open").await?;
+	let data_dir = harness.core.context.data_dir.clone();
+	let folder = data_dir.join("cache").join("in use");
+	std::fs::create_dir_all(&folder)?;
+	std::fs::write(folder.join("file"), "open")?;
+	#[cfg(windows)]
+	let _open = {
+		use std::os::windows::fs::OpenOptionsExt;
+		std::fs::OpenOptions::new()
+			.read(true)
+			.share_mode(0)
+			.open(folder.join("file"))?
+	};
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::PermissionsExt;
+		std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555))?;
+		// Root deletes it all the same, so there is nothing to see.
+		if std::fs::write(folder.join("probe"), "").is_ok() {
+			return Ok(());
+		}
+	}
+	// `libraries`, `logs` and the settings come after `cache`.
+	assert!(data_dir.join("libraries").exists());
+
+	let output = RpcServer::execute_json_operation(
+		"action:core.reset.input",
+		None,
+		json!({ "confirm": true }),
+		&harness.core,
+	)
+	.await
+	.map_err(anyhow::Error::msg)?;
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::PermissionsExt;
+		std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755))?;
+	}
+	assert_eq!(output["success"], false, "{output}");
+	assert_eq!(output["remaining"], json!(["cache"]));
+	assert!(output["message"].as_str().unwrap().contains("cache"));
+	assert!(folder.join("file").exists());
+	let left = std::fs::read_dir(&data_dir)?.count();
+	assert_eq!(left, 1, "only the cache is left");
+	Ok(())
+}
+
 /// The lock that this test holds stands for another daemon on the same libraries folder.
 #[tokio::test]
 async fn reset_leaves_a_library_that_another_daemon_has_open() -> Result<()> {

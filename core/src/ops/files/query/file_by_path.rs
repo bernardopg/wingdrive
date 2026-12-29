@@ -9,6 +9,7 @@ use crate::{
 		user_metadata_tag, video_media_data,
 	},
 	infra::query::LibraryQuery,
+	ops::indexing::PathResolver,
 };
 use sea_orm::{
 	ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, JoinType, QueryFilter,
@@ -60,7 +61,7 @@ impl LibraryQuery for FileByPathQuery {
 
 		let db = library.db();
 
-		let wing_path = self.address(db.conn()).await?;
+		let wing_path = PathResolver::address(db.conn(), &self.path).await?;
 
 		// Find the entry by WingPath
 		let entry_result = self.find_entry_by_wing_path(&wing_path, db.conn()).await;
@@ -224,36 +225,6 @@ impl LibraryQuery for FileByPathQuery {
 }
 
 impl FileByPathQuery {
-	/// Reads `path` as an address when it is one, and as a path of this device otherwise.
-	///
-	/// A library can know this device by a slug of its own, when another member already had the
-	/// same one. Lists show that slug, so it has to mean this device here too.
-	async fn address(&self, db: &DatabaseConnection) -> QueryResult<WingPath> {
-		let parsed = self
-			.path
-			.to_str()
-			.filter(|path| path.contains("://"))
-			.and_then(|path| WingPath::from_uri(path).ok());
-		let Some(address) = parsed else {
-			return Ok(WingPath::local(self.path.clone()));
-		};
-		let WingPath::Physical { device_slug, path } = &address else {
-			return Ok(address);
-		};
-		let is_this_device = address.is_local()
-			|| device::Entity::find()
-				.filter(device::Column::Uuid.eq(crate::device::get_current_device_id()))
-				.filter(device::Column::Slug.eq(device_slug.as_str()))
-				.one(db)
-				.await?
-				.is_some();
-		Ok(if is_this_device {
-			WingPath::local(path.clone())
-		} else {
-			address
-		})
-	}
-
 	/// Get alternate paths for all other entries with the same content_id
 	async fn get_alternate_paths(
 		&self,

@@ -316,7 +316,11 @@ pub async fn run(ctx: &Context, cmd: FileMoreCmd) -> Result<()> {
 				left: plain_path(left),
 				right: plain_path(right),
 			};
-			let out: CompareFoldersOutput = execute_core_query!(ctx, input);
+			// Only the library knows an address with a slug that it gave to this device.
+			let out: CompareFoldersOutput = match ctx.library_id {
+				Some(library) => execute_query_in!(ctx, input, library),
+				None => execute_core_query!(ctx, input),
+			};
 			print_output!(ctx, &out, |o: &CompareFoldersOutput| {
 				for entry in &o.entries {
 					println!("{:?}: {}", entry.status, entry.relative_path);
