@@ -286,6 +286,8 @@ run_full_tests() {
 		# and imports that are killed.
 		cargo test --locked -p wing-archive --test source_screening_test --test upgrade_test \
 			--test import_test
+		# The adapter contract with its sandbox, which needs bubblewrap, and the adapter store.
+		cargo test --locked -p wing-archive --test script_adapter_test --test store_test
 	fi
 
 	# ADAPT-027: an adapter update that adds a search field rebuilds the search index.
