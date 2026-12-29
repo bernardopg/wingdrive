@@ -45,6 +45,11 @@ impl SortBuilder {
 			SortField::IndexedAt => {
 				self.order.push(("indexed_at".to_string(), direction));
 			}
+			SortField::Type => {
+				self.order.push(("is_folder".to_string(), Order::Desc));
+				self.order.push(("extension".to_string(), direction));
+				self.order.push(("name".to_string(), Order::Asc));
+			}
 		}
 
 		self
@@ -185,6 +190,29 @@ mod tests {
 			assert_eq!(built[0].0, column);
 			assert_eq!(built[0].1, order);
 			assert_eq!(built[1], ("name".to_string(), Order::Asc));
+		}
+	}
+
+	/// Both directions keep the folders on top and the names in order.
+	#[test]
+	fn the_type_groups_by_extension() {
+		for direction in [SortDirection::Asc, SortDirection::Desc] {
+			let order = match direction {
+				SortDirection::Asc => Order::Asc,
+				SortDirection::Desc => Order::Desc,
+			};
+			let field = SortField::Type;
+			let built = SortBuilder::new()
+				.apply_sort(&SortOptions { field, direction })
+				.build();
+			assert_eq!(
+				built,
+				[
+					("is_folder".to_string(), Order::Desc),
+					("extension".to_string(), order),
+					("name".to_string(), Order::Asc),
+				]
+			);
 		}
 	}
 
