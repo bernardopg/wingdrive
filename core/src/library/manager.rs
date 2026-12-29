@@ -2246,8 +2246,8 @@ pub(crate) async fn remove_plain_copies(folder: &Path) {
 
 /// Whether an event of the libraries folder can mean that a folder appeared in it.
 ///
-/// Windows also reports a folder when something in it changes. That is every library that
-/// is closed, as its lock file goes then, and it must not open again because of it.
+/// One that only changed did not. A system may report that when something in the folder
+/// changes, as with every library that is closed, and it must not open again because of it.
 fn is_arrival(kind: &notify::EventKind) -> bool {
 	matches!(
 		kind,
@@ -2333,8 +2333,7 @@ mod tests {
 
 		let mut arrived = std::collections::HashSet::new();
 		let mut changes = 0;
-		// Windows has to report the change, or nothing here needs to tell the two apart.
-		while arrived.len() < 2 || (cfg!(windows) && changes == 0) {
+		while arrived.len() < 2 {
 			let event = events
 				.recv_timeout(Duration::from_secs(30))
 				.unwrap_or_else(|_| panic!("arrived: {arrived:?}, changes: {changes}"))

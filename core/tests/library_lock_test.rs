@@ -28,6 +28,7 @@ use wing_core::{
 		client::DaemonClient,
 		types::{DaemonRequest, DaemonResponse},
 	},
+	library::LibraryLock,
 };
 
 const PASSWORD: &str = "pw-marker-71f3c0";
@@ -978,13 +979,22 @@ async fn a_second_daemon_never_sees_half_of_a_new_library() {
 		let path = libraries.join(format!("{name}.winglibrary"));
 		let creator = first.client();
 		let creating = tokio::spawn(async move { creator.create(name).await });
-		// The kernel lock comes a moment after its file.
-		let is_locked = || wing_core::library::LibraryLock::is_locked(&path);
+		// The lock comes a moment after its file. To ask for the lock is to hold it for a
+		// moment, which can keep the daemon from getting it. The text only names who has it.
+		let owner = || {
+			let info = LibraryLock::read_lock_info(&path).ok().flatten();
+			info.map(|info| info.process_id)
+		};
 		first.freeze_when(name, || {
-			path.join(step).exists() && (step != ".winglibrary.lock" || is_locked())
+			path.join(step).exists()
+				&& (step != ".winglibrary.lock" || owner() == Some(first.child.id()))
 		});
 
-		assert!(is_locked(), "{name}: a file is there before the lock");
+		assert!(
+			LibraryLock::is_locked(&path) && owner() == Some(first.child.id()),
+			"{name}: a file is there before the lock, whose owner is {:?}",
+			owner()
+		);
 		let is_whole = path.join("library.json").exists();
 		until("the second daemon never looked at the folder", async || {
 			let log = second.log();
@@ -1097,7 +1107,7 @@ async fn a_second_daemon_never_sees_half_of_a_deleted_library() {
 			"the deletion was over before it was cut"
 		);
 		assert!(
-			wing_core::library::LibraryLock::is_locked(&path),
+			LibraryLock::is_locked(&path),
 			"the lock went before the files"
 		);
 		if let Some(second) = &second {
