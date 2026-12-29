@@ -62,7 +62,11 @@ describe("Wingdrop history screen", () => {
 	});
 
 	test("opens the folder of what is still there", async () => {
-		queries.set("core.status", { data: { device_info: { slug: "my-phone" } } });
+		queries.set("core.status", { data: { device_info: { slug: "phone" } } });
+		queries.set("devices.list", { data: [
+			{ id: "other", slug: "phone", is_current: false },
+			{ id: "mine", slug: "my-phone", is_current: true },
+		] });
 		await show(endedDrop("a", { direction: "received" }));
 		await screen.press("Show: trip and 1 more");
 		expect(router.push).toHaveBeenCalledWith({

@@ -46,7 +46,11 @@ describe("Wingdrop transfers", () => {
 	});
 
 	test("opens the folder of received files on this phone", async () => {
-		queries.set("core.status", { data: { device_info: { slug: "my-phone" } } });
+		queries.set("core.status", { data: { device_info: { slug: "phone" } } });
+		queries.set("devices.list", { data: [
+			{ id: "other", slug: "phone", is_current: false },
+			{ id: "mine", slug: "my-phone", is_current: true },
+		] });
 		queries.set("network.wingdrop.incoming", { data: [drop("a", "completed", { destinations: ["/data/Wingdrop/report.pdf"] })] });
 		await screen.render(<WingdropTransfers />);
 		await screen.press("Show: From Desk");
