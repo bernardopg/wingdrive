@@ -67,7 +67,8 @@ wing --instance alice stop --reset
 wing --instance alice restart --reset
 ```
 
-`--reset` deletes the libraries, the settings, the pairings and the logs of that instance only.
+`--reset` deletes the libraries, the settings, the pairings, the Wingdrop history and the logs of that
+instance only.
 Without `--instance` it does this for the default instance, and the named ones stay. `wing` first
 shows the name of the instance, its full path and what it deletes, and asks for a yes. A script sets
 `WING_CLI_YES=1` to agree.
