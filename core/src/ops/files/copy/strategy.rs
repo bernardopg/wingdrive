@@ -40,6 +40,7 @@ use crate::{
 	service::network::{
 		core::FILE_TRANSFER_ALPN,
 		protocol::{
+			file_transfer::TransferState,
 			folder_tree::{inside, portable, FolderTree},
 			frame,
 		},
@@ -1131,6 +1132,12 @@ pub(crate) async fn push_file_to_device<'a>(
 		Err(e) => {
 			error!("PUSH transfer failed: {}", e);
 			ctx.log(format!("PUSH transfer FAILED: {}", e));
+			let state = if is_interruption(&e) {
+				TransferState::Cancelled
+			} else {
+				TransferState::Failed(e.to_string())
+			};
+			let _ = file_transfer_protocol.update_session_state(&transfer_id, state);
 			Err(e)
 		}
 	}

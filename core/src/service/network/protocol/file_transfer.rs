@@ -104,6 +104,8 @@ pub struct TransferSession {
 	pub mode: TransferMode,
 	pub state: TransferState,
 	pub created_at: SystemTime,
+	/// When the transfer ended, while it is over
+	pub ended_at: Option<SystemTime>,
 	pub bytes_transferred: u64,
 	pub chunks_received: Vec<u32>,
 	pub source_device: Option<Uuid>,
@@ -113,6 +115,14 @@ pub struct TransferSession {
 	pub wingdrop: Option<WriteGrant>,
 	/// The copy this file belongs to
 	pub(crate) copy: Option<SharedCopy>,
+}
+
+impl TransferSession {
+	fn set_state(&mut self, state: TransferState) {
+		let goes_on = matches!(state, TransferState::Pending | TransferState::Active);
+		self.ended_at = (!goes_on).then(SystemTime::now);
+		self.state = state;
+	}
 }
 
 /// Transfer state machine
@@ -1356,6 +1366,7 @@ impl FileTransferProtocolHandler {
 			mode: transfer_mode.clone(),
 			state: TransferState::Pending,
 			created_at: SystemTime::now(),
+			ended_at: None,
 			bytes_transferred: 0,
 			chunks_received: Vec::new(),
 			source_device: None, // Will be set when we know our device ID
@@ -1384,7 +1395,7 @@ impl FileTransferProtocolHandler {
 	pub fn update_session_state(&self, transfer_id: &Uuid, state: TransferState) -> Result<()> {
 		let mut sessions = self.sessions.write().unwrap();
 		if let Some(session) = sessions.get_mut(transfer_id) {
-			session.state = state;
+			session.set_state(state);
 			Ok(())
 		} else {
 			Err(NetworkingError::transfer_not_found_error(*transfer_id))
@@ -1506,6 +1517,7 @@ impl FileTransferProtocolHandler {
 					mode: transfer_mode,
 					state: TransferState::Active,
 					created_at: SystemTime::now(),
+					ended_at: None,
 					bytes_transferred: 0,
 					chunks_received: Vec::new(),
 					source_device: Some(from_device),
@@ -1678,15 +1690,48 @@ impl FileTransferProtocolHandler {
 		self.update_session_state(transfer_id, TransferState::Cancelled)
 	}
 
-	/// Clean up completed/failed transfers older than specified duration
-	pub fn cleanup_old_transfers(&self, max_age: Duration) {
-		let mut sessions = self.sessions.write().unwrap();
-		let cutoff = SystemTime::now() - max_age;
+	/// Adds the record of a transfer that ended at that time.
+	#[cfg(test)]
+	pub(crate) fn remember_ended(&self, ended_at: SystemTime) -> Uuid {
+		let id = Uuid::new_v4();
+		let session = TransferSession {
+			id,
+			file_metadata: FileMetadata {
+				name: "file".into(),
+				size: 0,
+				modified: None,
+				is_directory: false,
+				checksum: None,
+				mime_type: None,
+			},
+			mode: TransferMode::TrustedCopy,
+			state: TransferState::Completed,
+			created_at: ended_at,
+			ended_at: Some(ended_at),
+			bytes_transferred: 0,
+			chunks_received: Vec::new(),
+			source_device: None,
+			destination_device: None,
+			destination_path: String::new(),
+			wingdrop: None,
+			copy: None,
+		};
+		self.sessions.write().unwrap().insert(id, session);
+		id
+	}
 
-		sessions.retain(|_, session| match session.state {
-			TransferState::Active | TransferState::Pending => true,
-			_ => session.created_at > cutoff,
-		});
+	/// Forgets the transfers that have been over for `max_age`. One that lasted longer than
+	/// that can still be asked for when it ends.
+	pub fn cleanup_old_transfers(&self, max_age: Duration) {
+		let now = SystemTime::now();
+		let is_recent = |ended_at: SystemTime| {
+			now.duration_since(ended_at)
+				.map_or(true, |time_since| time_since < max_age)
+		};
+		self.sessions
+			.write()
+			.unwrap()
+			.retain(|_, session| session.ended_at.is_none_or(is_recent));
 	}
 
 	/// Write a file chunk to the destination file
@@ -1799,6 +1844,7 @@ impl FileTransferProtocolHandler {
 			mode: TransferMode::TrustedCopy,
 			state: TransferState::Pending,
 			created_at: SystemTime::now(),
+			ended_at: None,
 			bytes_transferred: 0,
 			chunks_received: Vec::new(),
 			source_device: Some(device_id),
@@ -2963,11 +3009,17 @@ struct StreamReceives {
 
 impl Drop for StreamReceives {
 	fn drop(&mut self) {
-		// The record of a transfer stays, and would keep the names of a whole folder with it.
 		if let Ok(mut sessions) = self.sessions.write() {
 			for id in &self.transfer_ids {
 				if let Some(session) = sessions.get_mut(id) {
+					// The record stays for a while, and would keep the names of a whole
+					// folder with it.
 					session.copy = None;
+					if session.state == TransferState::Active {
+						session.set_state(TransferState::Failed(
+							"stream closed before the transfer completed".into(),
+						));
+					}
 				}
 			}
 		}
@@ -2982,17 +3034,6 @@ impl Drop for StreamReceives {
 		};
 		if abandoned.is_empty() {
 			return;
-		}
-		if let Ok(mut sessions) = self.sessions.write() {
-			for id in &self.transfer_ids {
-				if let Some(session) = sessions.get_mut(id) {
-					if session.state == TransferState::Active {
-						session.state = TransferState::Failed(
-							"stream closed before the transfer completed".into(),
-						);
-					}
-				}
-			}
 		}
 		tracing::warn!(
 			count = abandoned.len(),
@@ -3051,6 +3092,43 @@ mod tests {
 		assert!(handler
 			.update_session_state(&transfer_id, TransferState::Active)
 			.is_err());
+	}
+
+	/// How long the transfer took does not count: a client can ask for its result after a long
+	/// one as well.
+	#[tokio::test]
+	async fn the_record_of_a_transfer_goes_a_while_after_its_end() {
+		const HOUR: Duration = Duration::from_secs(3600);
+
+		let handler = FileTransferProtocolHandler::new_default(Arc::new(SilentLogger));
+		let file = tempfile::NamedTempFile::new().unwrap();
+		let mut started = Vec::new();
+		for _ in 0..4 {
+			let path = file.path().to_path_buf();
+			let transfer =
+				handler.initiate_transfer(Uuid::new_v4(), path, TransferMode::TrustedCopy);
+			started.push(transfer.await.unwrap());
+		}
+		for session in handler.sessions.write().unwrap().values_mut() {
+			session.created_at -= 2 * HOUR;
+		}
+		let states = [
+			TransferState::Active,
+			TransferState::Completed,
+			TransferState::Failed("no".into()),
+			TransferState::Cancelled,
+		];
+		for (id, state) in started.iter().zip(&states) {
+			handler.update_session_state(id, state.clone()).unwrap();
+		}
+		let left = || {
+			let states = started.iter().filter_map(|id| handler.get_session(id));
+			states.map(|session| session.state).collect::<Vec<_>>()
+		};
+		handler.cleanup_old_transfers(HOUR);
+		assert_eq!(left(), states);
+		handler.cleanup_old_transfers(Duration::ZERO);
+		assert_eq!(left(), [TransferState::Active]);
 	}
 
 	/// Accept a push of `size` bytes to `name` under an allowed root.
