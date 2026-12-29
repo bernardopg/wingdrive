@@ -73,6 +73,13 @@ impl LibraryAction for FileRenameAction {
 					message: "Cannot rename sidecar files directly".to_string(),
 				});
 			}
+			// The job renames on the disk of this device or in a cloud volume only.
+			WingPath::Physical { .. } if !self.target.is_local() => {
+				return Err(ActionError::Validation {
+					field: "target".to_string(),
+					message: format!("{} is not on this device", self.target.display()),
+				});
+			}
 			_ => {}
 		}
 
