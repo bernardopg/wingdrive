@@ -43,6 +43,12 @@ const OWN_DATA: &[&str] = &[
 	"current_library_id.txt",
 ];
 
+/// What `wingdrop` holds: the past drops with their file lists, and the journals of open ones.
+///
+/// The folder itself is not in the list above. On a disk that ignores case it can be `Wingdrop`
+/// too, where received files are.
+const WINGDROP_RECORDS: [&str; 3] = ["wingdrop/history", "wingdrop/open", "wingdrop/incoming"];
+
 /// Copies of the secrets from before a change of their format have a random part in their name.
 const SECRETS_COPY: (&str, &str) = ("secrets.redb.", ".backup");
 
@@ -67,8 +73,13 @@ pub fn own_data(folder: &Path) -> Vec<String> {
 		.flatten()
 		.flatten()
 		.filter_map(|entry| entry.file_name().into_string().ok())
-		.filter(|name| OWN_DATA.contains(&name.as_str()) || is_secrets_copy(name))
 		.collect();
+	let has_records = names.iter().any(|name| name == "wingdrop");
+	names.retain(|name| OWN_DATA.contains(&name.as_str()) || is_secrets_copy(name));
+	if has_records {
+		let records = WINGDROP_RECORDS.iter().map(|name| (*name).to_string());
+		names.extend(records.filter(|name| folder.join(name).symlink_metadata().is_ok()));
+	}
 	names.sort();
 	names
 }
@@ -165,6 +176,9 @@ mod tests {
 			write(at("secrets.redb.v2-1234.backup")),
 			write(at("networking").join("vouching_queue.db")),
 			write(at("spacedrive.json")),
+			write(at("wingdrop").join("history").join("1-a.files.jsonl")),
+			write(at("wingdrop").join("open").join("a.json")),
+			write(at("wingdrop").join("incoming").join("b.jsonl")),
 		];
 		let kept = [
 			write(at("instances").join("dev").join("device.json")),

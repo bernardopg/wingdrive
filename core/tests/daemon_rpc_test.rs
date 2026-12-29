@@ -818,7 +818,8 @@ async fn log_subscribers_get_only_matching_lines() -> TestResult {
 		other => panic!("expected the matching log line, got {other:?}"),
 	}
 
-	// The client helper streams log lines too.
+	// The client helper streams log lines too. Without a filter these are the lines of the whole
+	// process, so the other tests of this file add theirs.
 	let (log_tx, mut logs) = mpsc::unbounded_channel();
 	let client = daemon.client.clone();
 	let stream = tokio::spawn(async move {
@@ -828,20 +829,21 @@ async fn log_subscribers_get_only_matching_lines() -> TestResult {
 			.map_err(|e| e.to_string())
 	});
 	let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-	let received = loop {
+	loop {
 		daemon
 			.core
 			.logs
 			.emit(line("INFO", "wing_core", None, None, "unfiltered"));
-		if let Ok(Some(log)) = tokio::time::timeout(Duration::from_millis(100), logs.recv()).await {
-			break log;
+		match tokio::time::timeout(Duration::from_millis(100), logs.recv()).await {
+			Ok(Some(log)) if log.message == "unfiltered" => break,
+			Ok(None) => panic!("the log stream ended"),
+			Ok(Some(_)) | Err(_) => {}
 		}
 		assert!(
 			tokio::time::Instant::now() < deadline,
 			"no log line streamed"
 		);
-	};
-	assert_eq!(received.message, "unfiltered");
+	}
 
 	stream.abort();
 	daemon.stop().await
