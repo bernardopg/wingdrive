@@ -46,9 +46,20 @@ impl Row {
 		if mount_point.contains("://") {
 			return None;
 		}
-		is_network_mount(self.file_system.as_deref().unwrap_or_default(), source)
+		let file_system = self.file_system.as_deref().unwrap_or_default();
+		(is_network_mount(file_system, source) || is_share_of_old_macos(file_system, source))
 			.then(|| share_fingerprint(source, mount_point))
 	}
+}
+
+/// Whether the macOS code of 3.20.0 stored this row for a share.
+///
+/// It asked `diskutil` for the filesystem. That knows only disks, so every share was `Unknown`, a
+/// name that no other system stores together with a source. What is left is the address: `nas:/export`
+/// and `[fe80::1]:/export` for NFS, `ana@nas:photos` for sshfs. This proves nothing about a mount of
+/// today, whose type is known, so it is not part of `is_network_mount`.
+fn is_share_of_old_macos(file_system: &str, source: &str) -> bool {
+	file_system == "Unknown" && !source.starts_with('/') && source.contains(':')
 }
 
 /// What `VolumeFingerprint::from_network_volume` returned when this was written. A migration must
@@ -124,12 +135,77 @@ mod tests {
 	use super::*;
 	use crate::volume::VolumeFingerprint;
 
+	/// What a source is called on macOS, with the type that its mount table has.
+	const MAC_SHARES: [(&str, &str); 10] = [
+		("smbfs", "//ana@nas/share"),
+		("smbfs", "//ana@nas._smb._tcp.local/My%20Share"),
+		("afpfs", "//ana@capsule._afpovertcp._tcp.local/Data"),
+		("nfs", "nas:/export"),
+		("nfs", "[fe80::1]:/export"),
+		("webdav", "https://cloud.example.com/dav/"),
+		("macfuse", "ana@nas:/photos"),
+		("macfuse", "ana@nas:photos"),
+		("osxfuse", "nas:"),
+		("macfuse", "remote:photos"),
+	];
+
+	fn row(file_system: &str, source: &str, mount_point: &str) -> Row {
+		Row {
+			id: 1,
+			fingerprint: "older".into(),
+			device_id: uuid::Uuid::nil(),
+			device_model: Some(source.into()),
+			file_system: Some(file_system.into()),
+			mount_point: Some(mount_point.into()),
+			physical_disk: None,
+		}
+	}
+
 	#[test]
 	fn a_migrated_share_has_the_fingerprint_that_detection_gives_it() {
-		let (source, point) = ("//nas/share", "/mnt/share");
-		assert_eq!(
-			share_fingerprint(source, point),
-			VolumeFingerprint::from_network_volume(source, &Path::new(point).to_string_lossy()).0
-		);
+		let detected = |source: &str, point: &str| {
+			let point = Path::new(point).to_string_lossy();
+			Some(VolumeFingerprint::from_network_volume(source, &point).0)
+		};
+		for (kind, source) in MAC_SHARES {
+			assert!(is_network_mount(kind, source), "detection knows {source}");
+			for place in ["/Volumes/share", "/Users/ana/share"] {
+				// 3.20.0 asked diskutil, which knows no share.
+				let share = row("Unknown", source, place).share();
+				assert_eq!(share, detected(source, place), "{source} at {place}");
+			}
+		}
+		// Linux stored the type of the mount table. It listed no WebDAV, whose type is `fuse`.
+		for (kind, source) in [
+			("cifs", "//nas/share"),
+			("smb3", "//nas/share"),
+			("nfs", "nas:/export"),
+			("nfs4", "[fe80::1]:/export"),
+			("fuse.sshfs", "ana@nas:photos"),
+			("fuse.rclone", "remote:photos"),
+			("fuse.glusterfs", "nas:/volume"),
+			("ceph", "10.0.0.1:6789:/"),
+			("9p", "hostshare"),
+			("virtiofs", "hostshare"),
+		] {
+			let share = row(kind, source, "/mnt/share").share();
+			assert_eq!(share, detected(source, "/mnt/share"), "{kind}");
+		}
+	}
+
+	#[test]
+	fn a_disk_is_no_share_whatever_its_source_looks_like() {
+		for (kind, source, place) in [
+			("Unknown", "/dev/disk4s1", "/Volumes/NTFS"),
+			("Unknown", "encfs@macfuse0", "/Volumes/private"),
+			("Unknown", "/Users/ana/a:/Users/ana/b", "/Volumes/joined"),
+			("ExFAT", "/dev/disk5s1", "/Volumes/usb"),
+			// ZFS allows a colon in a name, and only the old macOS code did not know a type.
+			("zfs", "tank:data", "/tank"),
+			("fuse.mergerfs", "/mnt/a:/mnt/b", "/srv/pool"),
+			("Unknown", "gdrive:", "gdrive://My Drive"),
+		] {
+			assert_eq!(row(kind, source, place).share(), None, "{kind} {source}");
+		}
 	}
 }

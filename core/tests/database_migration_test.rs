@@ -493,8 +493,26 @@ async fn volumes_of_3_20_0_keep_their_rows_locations_and_tags() {
 		|place: &str, device| VolumeFingerprint::from_primary_volume(place.as_ref(), device).0;
 	let by_marker = VolumeFingerprint::from_external_volume(Uuid::from_u128(9), here).0;
 	let bucket = VolumeFingerprint::from_network_volume("s3", "s3://photos").0;
+	// The macOS code did not know the filesystem of any share.
+	const MAC_SHARES: [(&str, &str, &str); 7] = [
+		("Mac", "//ana@nas/share", "/Volumes/share"),
+		(
+			"Mac AFP",
+			"//ana@capsule._afpovertcp._tcp.local/Data",
+			"/Volumes/Data",
+		),
+		("Mac NFS", "nas:/export", "/Volumes/export"),
+		("Mac NFS on IPv6", "[fe80::1]:/export", "/Users/ana/export"),
+		(
+			"Mac WebDAV",
+			"https://cloud.example.com/dav/",
+			"/Volumes/dav",
+		),
+		("Mac sshfs", "ana@nas:/photos", "/Users/ana/photos"),
+		("Mac sshfs home", "ana@nas:", "/Volumes/nas"),
+	];
 	// Name, device, fingerprint, type, filesystem, source, mount point, removable, network, disk.
-	let volumes = [
+	let mut volumes = vec![
 		(
 			"Root",
 			here,
@@ -568,13 +586,25 @@ async fn volumes_of_3_20_0_keep_their_rows_locations_and_tags() {
 			false,
 		),
 		(
-			"Mac",
-			peer,
-			by_place("/Volumes/share", peer),
-			"Secondary",
+			"Pool",
+			here,
+			by_place("/tank", here),
 			"Unknown",
-			"//ana@nas/share",
-			"/Volumes/share",
+			"zfs",
+			"tank:data",
+			"/tank",
+			0,
+			0,
+			false,
+		),
+		(
+			"Mac disk",
+			peer,
+			by_place("/Volumes/NTFS", peer),
+			"External",
+			"Unknown",
+			"/dev/disk4s1",
+			"/Volumes/NTFS",
 			1,
 			0,
 			false,
@@ -593,6 +623,17 @@ async fn volumes_of_3_20_0_keep_their_rows_locations_and_tags() {
 			false,
 		),
 	];
+	for (name, source, place) in MAC_SHARES {
+		// Finder mounts below /Volumes, where 3.20.0 saw external disks.
+		let kind = match place.starts_with("/Volumes") {
+			true => "External",
+			false => "Unknown",
+		};
+		let by_place = by_place(place, peer);
+		volumes.push((
+			name, peer, by_place, kind, "Unknown", source, place, 1, 0, false,
+		));
+	}
 	let mut statements = String::from(
 		"INSERT INTO devices (id, uuid, name, slug, os, network_addresses, capabilities,
 		  is_online, last_seen_at, sync_enabled, created_at, updated_at)
@@ -664,8 +705,10 @@ async fn volumes_of_3_20_0_keep_their_rows_locations_and_tags() {
 		("Share", "//nas/share", "/mnt/share"),
 		("Export", "nas:/export", "/mnt/export"),
 		("Known", "nas:/a", "/srv/a"),
-		("Mac", "//ana@nas/share", "/Volumes/share"),
-	] {
+	]
+	.into_iter()
+	.chain(MAC_SHARES)
+	{
 		let share = row(name);
 		assert_eq!(
 			share.fingerprint,
@@ -680,6 +723,9 @@ async fn volumes_of_3_20_0_keep_their_rows_locations_and_tags() {
 	assert_eq!(row("Again").fingerprint, "older");
 	assert_eq!(row("Photos").fingerprint, bucket);
 	assert_eq!(row("Photos").volume_type.as_deref(), Some("Cloud"));
+	// A colon in the source is a share only where the old macOS code stored the row.
+	assert_eq!(row("Pool").fingerprint, by_place("/tank", here));
+	assert_eq!(row("Mac disk").fingerprint, by_place("/Volumes/NTFS", peer));
 	// Only the mounted disk can say its new name.
 	assert_eq!(row("Data").fingerprint, by_place("/mnt/data", here));
 	assert_eq!(row("Root").fingerprint, by_place("/", here));
