@@ -307,6 +307,7 @@ impl UpdateAppConfigAction {
 			if config.job_logging.enabled != job_logging_enabled {
 				config.job_logging.enabled = job_logging_enabled;
 				changes.push("job_logging_enabled");
+				context.set_job_logging(config.job_logging.clone());
 			}
 		}
 
@@ -314,6 +315,7 @@ impl UpdateAppConfigAction {
 			if config.job_logging.include_debug != job_logging_include_debug {
 				config.job_logging.include_debug = job_logging_include_debug;
 				changes.push("job_logging_include_debug");
+				context.set_job_logging(config.job_logging.clone());
 			}
 		}
 

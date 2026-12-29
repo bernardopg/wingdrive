@@ -448,7 +448,7 @@ impl JobManager {
 		if library.is_protected() {
 			return None;
 		}
-		self.context.job_logging_config.clone()
+		Some(self.context.job_logging()).filter(|config| config.enabled)
 	}
 
 	/// Dispatches a job whose type is known by name only.

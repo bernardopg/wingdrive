@@ -150,25 +150,15 @@ impl Core {
 		drop(config_read);
 
 		// Create the context that will be shared with services
-		let mut context_inner = CoreContext::new(
+		let context = Arc::new(CoreContext::new(
 			events.clone(),
 			device.clone(),
 			None, // Libraries will be set after context creation
 			volumes.clone(),
 			key_manager.clone(),
 			data_dir.clone(),
-		);
-
-		// Enable per-job file logging by default
-		let mut app_config = config.write().await;
-		if !app_config.job_logging.enabled {
-			app_config.job_logging.enabled = true;
-		}
-		context_inner.set_job_logging(app_config.job_logging.clone());
-		drop(app_config);
-
-		// Create the shared context
-		let context = Arc::new(context_inner);
+		));
+		context.set_job_logging(config.read().await.job_logging.clone());
 		{
 			let integrations = context.integrations.clone();
 			let hook_context = context.clone();

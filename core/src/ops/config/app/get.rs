@@ -98,7 +98,6 @@ pub struct PreferencesOutput {
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct JobLoggingConfigOutput {
 	pub enabled: bool,
-	pub log_directory: String,
 	pub max_file_size: u64,
 	pub include_debug: bool,
 	pub log_ephemeral_jobs: bool,
@@ -193,7 +192,6 @@ impl From<&AppConfig> for AppConfigOutput {
 			},
 			job_logging: JobLoggingConfigOutput {
 				enabled: config.job_logging.enabled,
-				log_directory: config.job_logging.log_directory.clone(),
 				max_file_size: config.job_logging.max_file_size,
 				include_debug: config.job_logging.include_debug,
 				log_ephemeral_jobs: config.job_logging.log_ephemeral_jobs,

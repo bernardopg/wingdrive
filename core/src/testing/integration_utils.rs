@@ -205,14 +205,13 @@ impl TestConfigBuilder {
 	/// Build the AppConfig
 	pub fn build(self) -> AppConfig {
 		AppConfig {
-			version: 6,
+			version: <AppConfig as crate::config::Migrate>::target_version(),
 			data_dir: self.data_dir,
 			log_level: self.log_level,
 			telemetry_enabled: self.telemetry_enabled,
 			preferences: Preferences::default(),
 			job_logging: JobLoggingConfig {
 				enabled: self.job_logging_enabled,
-				log_directory: "job_logs".to_string(),
 				max_file_size: 10 * 1024 * 1024, // 10MB
 				include_debug: false,
 				log_ephemeral_jobs: false,

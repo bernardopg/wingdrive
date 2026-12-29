@@ -452,6 +452,7 @@ A file never passes its limit, however long its job runs. When the next line wou
 
 A log that nothing wrote to for 7 days is deleted when its library opens, also that of a job that is still paused.
 
+| `enabled` | on | Off means that no job writes a log. A change counts for jobs that start after it. `wing settings set --job-logging false` turns it off. |
 <Danger>
 Never block the job executor thread. Use `tokio::task::spawn_blocking` for CPU-intensive work.
 </Danger>
