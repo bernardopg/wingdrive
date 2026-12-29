@@ -522,7 +522,8 @@ async fn run_client_command(
 	instance: Option<String>,
 	socket_addr: String,
 ) -> Result<()> {
-	// Initialize device ID and slug from device.json if it exists
+	// The ID names this device for certain. Its slug is left out: a library can have given it to
+	// another device, so the daemon has to say what an address with it means.
 	let device_config_path = instance_data_dir(&data_dir, instance.as_deref()).join("device.json");
 	if let Ok(device_config) = std::fs::read_to_string(device_config_path) {
 		if let Ok(device_json) = serde_json::from_str::<serde_json::Value>(&device_config) {
@@ -530,9 +531,6 @@ async fn run_client_command(
 				if let Ok(device_id) = uuid::Uuid::parse_str(device_id_str) {
 					wing_core::device::set_current_device_id(device_id);
 				}
-			}
-			if let Some(device_slug) = device_json.get("slug").and_then(|v| v.as_str()) {
-				wing_core::device::set_current_device_slug(device_slug.to_string());
 			}
 		}
 	}
