@@ -138,3 +138,53 @@ async fn an_address_with_the_slug_of_the_library_names_a_file_of_this_device() -
 
 	harness.shutdown().await
 }
+
+/// A client subscribes to a folder with the address that a list gave it.
+#[tokio::test]
+async fn the_folder_of_a_list_gets_the_events_of_its_files_in_a_renamed_library() -> Result<()> {
+	let harness = IndexingHarnessBuilder::new("rpc_library_slug_events")
+		.disable_watcher()
+		.build()
+		.await?;
+	let root = harness.temp_path().join("root");
+	write(&root.join("inner").join("note.txt"), "a note").await?;
+	harness
+		.add_and_index_location(&root, "Root", IndexMode::Deep)
+		.await?;
+	sea_orm::ConnectionTrait::execute_unprepared(
+		harness.library.db().conn(),
+		&format!("UPDATE devices SET slug = '{SLUG}'"),
+	)
+	.await?;
+	let only_child = async |folder: Value| -> Result<Value> {
+		let input = json!({"path": folder, "sort_by": "name"});
+		let listed = rpc(&harness, "query:files.directory_listing", input).await?;
+		assert_eq!(listed["total_count"], 1, "{listed}");
+		Ok(listed["files"][0].clone())
+	};
+	let inner = only_child(json!(WingPath::physical(SLUG.into(), &root))).await?;
+	let inner = inner["wing_path"].clone();
+	let note = only_child(inner.clone()).await?;
+
+	let mut events = harness.core.events.subscribe();
+	let input = json!({"entry_uuid": note["id"], "is_favorite": true});
+	rpc(&harness, "action:metadata.set_favorite.input", input).await?;
+	let scope: WingPath = serde_json::from_value(inner)?;
+	let told = async {
+		loop {
+			let event = events.recv().await?;
+			let paths = match &event {
+				Event::ResourceChanged { metadata, .. }
+				| Event::ResourceChangedBatch { metadata, .. } => metadata.as_ref(),
+				_ => None,
+			};
+			// Without a path an event goes to every folder.
+			if paths.is_some_and(|m| !m.affected_paths.is_empty()) {
+				anyhow::ensure!(event.affects_path(&scope, false), "{scope}: {event:?}");
+				return Ok(());
+			}
+		}
+	};
+	tokio::time::timeout(Duration::from_secs(20), told).await??;
+	harness.shutdown().await
+}
