@@ -7,6 +7,7 @@ import {
 	captureMenus,
 	cleanup,
 	click,
+	everyFormat,
 	fakeDaemon,
 	run,
 	waitFor,
@@ -302,7 +303,7 @@ describe('location inspector', () => {
 	test('a job can be run now, and switched off while keeping its other settings', async () => {
 		const {daemon} = await openDocuments(
 			{'action:locations.triggerJob.input': {}, 'action:locations.update.input': {}},
-			{job_policies: {thumbnail: {enabled: true, sizes: [256], quality: 90, regenerate: false}} as Location['job_policies']}
+			{job_policies: {thumbnail: {enabled: true, sizes: [256], regenerate: false}} as Location['job_policies']}
 		);
 		await click(button(/^Jobs/));
 		await waitForText('Generate Thumbnails');
@@ -319,9 +320,50 @@ describe('location inspector', () => {
 			{
 				id: 'location-documents',
 				name: null,
-				job_policies: {thumbnail: {enabled: false, sizes: [256], quality: 90, regenerate: false}}
+				job_policies: {thumbnail: {enabled: false, sizes: [256], regenerate: false}}
 			}
 		]);
+	});
+
+	test('a location makes its proxies, and offers nothing that the daemon cannot make', async () => {
+		const {daemon} = await openDocuments({
+			'query:media.formats': everyFormat,
+			'action:locations.triggerJob.input': {},
+			'action:locations.update.input': {}
+		});
+		await click(button(/^Jobs/));
+		await waitForText('Speech to Text');
+		const kinds = [
+			['Generate Thumbstrips', 'thumbstrip'],
+			['Generate Proxies', 'proxy'],
+			['Speech to Text', 'speech_to_text']
+		] as const;
+		for (const [label, kind] of kinds) {
+			const row = byText(label).closest('.rounded-lg')!;
+			const [toggle] = [...row.querySelectorAll('button')];
+			await click(toggle!);
+			const sent = daemon.callsTo('action:locations.update.input').at(-1) as {
+				job_policies: Record<string, {enabled: boolean}>;
+			};
+			expect(Object.keys(sent.job_policies)).toEqual([kind]);
+		}
+		cleanup();
+
+		const enabled = {proxy: {enabled: true, regenerate: false}} as Location['job_policies'];
+		const proxies = everyFormat.derivatives.filter((entry) => entry.kind === 'proxy');
+		const released = await openDocuments(
+			{'query:media.formats': {derivatives: proxies}, 'action:locations.triggerJob.input': {}},
+			{job_policies: enabled}
+		);
+		await click(button(/^Jobs/));
+		await waitForText('Generate Proxies');
+		const row = byText('Generate Proxies').closest('.rounded-lg')!;
+		await click([...row.querySelectorAll('button')][1]!);
+		expect(released.daemon.callsTo('action:locations.triggerJob.input')).toEqual([
+			{location_id: 'location-documents', job_type: 'proxy', force: false}
+		]);
+		expect(document.body.textContent).not.toContain('Speech to Text');
+		expect(document.body.textContent).not.toContain('Generate Thumbstrips');
 	});
 
 	test('removing a location asks first and then names the location', async () => {

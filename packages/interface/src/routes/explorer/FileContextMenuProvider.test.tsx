@@ -20,6 +20,13 @@ mock.module('./hooks/useFileContextMenu', () => ({
 		};
 	}
 }));
+let tables = 0;
+mock.module('../../hooks/useDerivatives', () => ({
+	useDerivatives: () => {
+		tables++;
+		return {canMake: () => true, makes: () => true};
+	}
+}));
 // Bun module mocks leak into other test files, so keep the real exports
 const actualSelection = await import('./SelectionContext');
 mock.module('./SelectionContext', () => ({
@@ -61,6 +68,8 @@ describe('FileContextMenuProvider', () => {
 			);
 		});
 		expect(built).toEqual([]);
+		// What the daemon can make is asked for before the first menu needs it.
+		expect(tables).toBeGreaterThan(0);
 
 		appsLoading = true;
 		await act(async () => show!(event(10, 20), {id: 'a'} as never, false));

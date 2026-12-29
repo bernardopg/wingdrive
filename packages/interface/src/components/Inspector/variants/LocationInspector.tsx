@@ -36,6 +36,7 @@ import type { Location, LogicalClass, ScanState } from "@wingdrive/ts-client";
 import { toast, Button, Dialog, dialogManager, useDialog, CircleButton, type UseDialogProps } from "@wingdrive/primitives";
 import { useLibraryMutation, useLibraryQuery } from "../../../contexts/WingDriveContext";
 import { useContextMenu } from "../../../hooks/useContextMenu";
+import { useDerivatives } from "../../../hooks/useDerivatives";
 import LocationIcon from "@wingdrive/assets/icons/Location.webp";
 import { useTranslation } from "../../../i18n";
 import { ThemedIcon } from "../../ThemedIcon";
@@ -395,6 +396,7 @@ function JobsTab({ location }: { location: Location }) {
 const { t } = useTranslation("inspector");
 	const updateLocation = useLibraryMutation("locations.update");
 	const triggerJob = useLibraryMutation("locations.triggerJob");
+	const { makes } = useDerivatives();
 
 	const updatePolicy = async (
 		updates: Partial<typeof location.job_policies>,
@@ -412,7 +414,6 @@ const { t } = useTranslation("inspector");
 	const thumbnails = location.job_policies?.thumbnail?.enabled ?? true;
 	const thumbstrips = location.job_policies?.thumbstrip?.enabled ?? true;
 	const proxies = location.job_policies?.proxy?.enabled ?? false;
-	const ocr = location.job_policies?.ocr?.enabled ?? false;
 	const speech = location.job_policies?.speech_to_text?.enabled ?? false;
 
 	return (
@@ -431,7 +432,6 @@ description={t("inspector.location.thumbnailsDescription")}
 							updatePolicy({
 								thumbnail: {
 									sizes: [],
-									quality: 80,
 									regenerate: false,
 									...location.job_policies?.thumbnail,
 									enabled,
@@ -447,6 +447,7 @@ description={t("inspector.location.thumbnailsDescription")}
 						}
 						isTriggering={triggerJob.isPending}
 					/>
+					{makes("thumbstrip") && (
 					<JobConfigRow
 label={t("inspector.location.generateThumbstrips")}
 description={t("inspector.location.thumbstripsDescription")}
@@ -470,6 +471,8 @@ description={t("inspector.location.thumbstripsDescription")}
 						isTriggering={triggerJob.isPending}
 						icon={FilmStrip}
 					/>
+					)}
+					{makes("proxy") && (
 					<JobConfigRow
 label={t("inspector.location.generateProxies")}
 description={t("inspector.location.proxiesDescription")}
@@ -486,42 +489,20 @@ description={t("inspector.location.proxiesDescription")}
 						onTrigger={() =>
 							triggerJob.mutate({
 								location_id: location.id,
-								job_type: "thumbnail" as const,
+								job_type: "proxy",
 								force: false,
 							})
 						}
 						isTriggering={triggerJob.isPending}
 						icon={VideoCamera}
 					/>
+					)}
 				</div>
 			</Section>
 
+{makes("transcript") && (
 <Section title={t("inspector.location.aiProcessing")} icon={Sparkle}>
 				<div className="space-y-2.5">
-					<JobConfigRow
-label={t("inspector.location.extractTextOcr")}
-description={t("inspector.location.ocrDescription")}
-						enabled={ocr}
-						onToggle={(enabled) =>
-							updatePolicy({
-								ocr: {
-									languages: ['eng'],
-									min_confidence: 0.5,
-									reprocess: false,
-									...location.job_policies?.ocr,
-									enabled,
-								},
-							})
-						}
-						onTrigger={() =>
-							triggerJob.mutate({
-								location_id: location.id,
-								job_type: "ocr",
-								force: false,
-							})
-						}
-						isTriggering={triggerJob.isPending}
-					/>
 					<JobConfigRow
 label={t("inspector.location.speechToText")}
 description={t("inspector.location.speechDescription")}
@@ -548,6 +529,7 @@ description={t("inspector.location.speechDescription")}
 					/>
 				</div>
 			</Section>
+)}
 		</div>
 	);
 }

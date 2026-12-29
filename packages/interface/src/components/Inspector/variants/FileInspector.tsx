@@ -43,6 +43,7 @@ import {
 	useWingDriveClient
 } from '../../../contexts/WingDriveContext';
 import {useContextMenu} from '../../../hooks/useContextMenu';
+import {useDerivatives} from '../../../hooks/useDerivatives';
 import {useRefetchTagQueries} from '../../../hooks/useRefetchTagQueries';
 import {useOptionalExplorer} from '../../../routes/explorer';
 import {File as FileComponent} from '../../../routes/explorer/File';
@@ -54,6 +55,9 @@ import {LocationMap} from '../LocationMap';
 import {revealLabel} from '../../../util/keybinds/platform';
 import {useTranslation} from '../../../i18n';
 import {uiLocale} from '../../../i18n';
+
+/** What the inspector offers to make of a file. */
+const PROCESSED: SidecarKind[] = ['thumb', 'thumbstrip', 'proxy', 'transcript', 'gaussian_splat'];
 
 interface FileInspectorProps {
 	file: File;
@@ -190,7 +194,6 @@ const {t} = useTranslation('inspector');
 	};
 
 	// AI Processing mutations
-	const extractText = useLibraryMutation('media.ocr.extract');
 	const transcribeAudio = useLibraryMutation('media.speech.transcribe');
 	const generateSplat = useLibraryMutation('media.splat.generate');
 	const regenerateThumbnail = useLibraryMutation(
@@ -199,13 +202,11 @@ const {t} = useTranslation('inspector');
 	const generateThumbstrip = useLibraryMutation('media.thumbstrip.generate');
 	const generateProxy = useLibraryMutation('media.proxy.generate');
 
-	// Check content kind for available actions
-	const isImage = getContentKind(file) === 'image';
-	const isVideo = getContentKind(file) === 'video';
-	const isAudio = getContentKind(file) === 'audio';
+	const {canMake} = useDerivatives();
+	const canProcess = PROCESSED.some((kind) => canMake(kind, file));
 	// Archive members are read-only copies: no metadata, sharing or processing.
 	const inArchive = !!file.archive;
-	const showJobsButton = !inArchive && (isImage || isVideo || isAudio);
+	const showJobsButton = !inArchive && canProcess;
 
 	// The share sheet takes a path on this machine. Another device's path
 	// would name a different file here, or none.
@@ -240,18 +241,6 @@ const {t} = useTranslation('inspector');
 		items: [
 			// Image actions
 			{
-				icon: TextAa,
-				label: t('inspector.file.extractTextOcr'),
-				onClick: () => {
-					extractText.mutate({
-						entry_uuid: file.id,
-						languages: ['eng'],
-						force: false
-					});
-				},
-				condition: () => isImage
-			},
-			{
 				icon: Cube,
 				label: t('inspector.file.generateSplat'),
 				onClick: () => {
@@ -260,7 +249,7 @@ const {t} = useTranslation('inspector');
 						model_path: null
 					});
 				},
-				condition: () => isImage
+				condition: () => canMake('gaussian_splat', file)
 			},
 			// Video/Audio actions
 			{
@@ -273,7 +262,7 @@ const {t} = useTranslation('inspector');
 						language: null
 					});
 				},
-				condition: () => isVideo || isAudio
+				condition: () => canMake('transcript', file)
 			},
 			// Video-only actions
 			{
@@ -286,7 +275,7 @@ const {t} = useTranslation('inspector');
 						force: false
 					});
 				},
-				condition: () => isVideo
+				condition: () => canMake('thumbstrip', file)
 			},
 			{
 				icon: VideoCamera,
@@ -299,7 +288,7 @@ const {t} = useTranslation('inspector');
 						use_hardware_accel: true
 					});
 				},
-				condition: () => isVideo
+				condition: () => canMake('proxy', file)
 			},
 			{type: 'separator' as const},
 			// Common actions
@@ -313,7 +302,7 @@ const {t} = useTranslation('inspector');
 						force: true
 					});
 				},
-				condition: () => isImage || isVideo
+				condition: () => canMake('thumb', file)
 			}
 		]
 	});
@@ -699,7 +688,6 @@ const {t} = useTranslation('inspector');
 	});
 
 	// AI Processing mutations
-	const extractText = useLibraryMutation('media.ocr.extract');
 	const transcribeAudio = useLibraryMutation('media.speech.transcribe');
 	const generateSplat = useLibraryMutation('media.splat.generate');
 	const regenerateThumbnail = useLibraryMutation(
@@ -716,10 +704,8 @@ const {t} = useTranslation('inspector');
 			(job.status === 'running' || job.status === 'queued')
 	);
 
-	// Check content kind for available actions
-	const isImage = getContentKind(file) === 'image';
-	const isVideo = getContentKind(file) === 'video';
-	const isAudio = getContentKind(file) === 'audio';
+	const {canMake} = useDerivatives();
+	const canProcess = PROCESSED.some((kind) => canMake(kind, file));
 	const hasText = file?.content_identity?.text_content;
 	// Folders never get a content identity but take tags as entries; the
 	// daemon refuses the ones it has not indexed.
@@ -763,7 +749,7 @@ const {t} = useTranslation('inspector');
 			</div>
 
 			{/* Media Metadata Card - iOS Photos style */}
-			{(isImage || isVideo) &&
+			{(getContentKind(file) === 'image' || getContentKind(file) === 'video') &&
 				(file.image_media_data || file.video_media_data) && (
 					<>
 						<Divider />
@@ -1056,58 +1042,10 @@ label={t('inspector.file.path')}
 			</Section>
 
 			{/* AI Processing reads the file on disk, so cloud files are left out. */}
-			{(isImage || isVideo || isAudio) && !('Cloud' in file.wing_path) && (
+			{canProcess && !('Cloud' in file.wing_path) && (
 <Section title={t('inspector.file.aiProcessing')} icon={Sparkle}>
 					<div className="flex flex-col gap-2">
-						{/* OCR for images */}
-						{isImage && (
-							<button
-								onClick={() => {
-									console.log(
-										'Extract text clicked for file:',
-										file.id
-									);
-									extractText.mutate(
-										{
-											entry_uuid: file.id,
-											languages: ['eng'],
-											force: false
-										},
-										{
-											onSuccess: (data) => {
-												console.log(
-													'OCR success:',
-													data
-												);
-											},
-											onError: (error) => {
-												console.error(
-													'OCR error:',
-													error
-												);
-											}
-										}
-									);
-								}}
-								disabled={extractText.isPending}
-								className={clsx(
-									'flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition-colors',
-									'bg-app-box hover:bg-app-hover border-app-line border',
-									extractText.isPending &&
-										'cursor-not-allowed opacity-50'
-								)}
-							>
-								<TextAa size={4} weight="bold" />
-								<span>
-									{extractText.isPending
-										? t('inspector.file.extracting')
-										: t('inspector.file.extractTextOcr')}
-								</span>
-							</button>
-						)}
-
-						{/* Gaussian Splat for images */}
-						{isImage && (
+						{canMake('gaussian_splat', file) && (
 							<button
 								onClick={() => {
 									console.log(
@@ -1152,8 +1090,7 @@ label={t('inspector.file.path')}
 							</button>
 						)}
 
-						{/* Speech-to-text for audio/video */}
-						{(isVideo || isAudio) && (
+						{canMake('transcript', file) && (
 							<button
 								onClick={() => {
 									console.log(
@@ -1228,8 +1165,7 @@ label={t('inspector.file.path')}
 							</button>
 						)}
 
-						{/* Regenerate thumbnails */}
-						{(isImage || isVideo) && (
+						{canMake('thumb', file) && (
 							<button
 								onClick={() => {
 									console.log(
@@ -1305,8 +1241,7 @@ label={t('inspector.file.path')}
 							</button>
 						)}
 
-						{/* Generate thumbstrip (for videos) */}
-						{isVideo && (
+						{canMake('thumbstrip', file) && (
 							<button
 								onClick={() => {
 									console.log(
@@ -1378,8 +1313,7 @@ label={t('inspector.file.path')}
 							</button>
 						)}
 
-						{/* Generate proxy (for videos) */}
-						{isVideo && (
+						{canMake('proxy', file) && (
 							<button
 								onClick={() => {
 									console.log(

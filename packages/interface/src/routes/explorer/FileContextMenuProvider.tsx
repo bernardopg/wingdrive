@@ -8,6 +8,7 @@ import {
 	useState,
 	type ReactNode
 } from 'react';
+import {useDerivatives} from '../../hooks/useDerivatives';
 import {useFileContextMenu} from './hooks/useFileContextMenu';
 import {useSelection} from './SelectionContext';
 
@@ -34,6 +35,9 @@ const FileContextMenuContext = createContext<ShowFileContextMenu | null>(null);
  */
 export function FileContextMenuProvider({children}: {children: ReactNode}) {
 	const [request, setRequest] = useState<MenuRequest | null>(null);
+	// The menu mounts at the first right click. Without this the first one would come before the
+	// daemon said what it can make, and offer no processing.
+	useDerivatives();
 
 	const show = useCallback<ShowFileContextMenu>((e, file, selected) => {
 		e.preventDefault();
