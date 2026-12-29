@@ -127,6 +127,34 @@ mod tests {
 		assert_eq!(job.dedup_key(), None);
 	}
 
+	/// Options that had no effect are gone, and MessagePack knows fields only by their place.
+	#[test]
+	fn jobs_paused_by_version_3_20_go_on() {
+		let (file, other) = (Uuid::from_u128(1), Uuid::from_u128(2));
+		let entries = [(5, "/videos/a.mp4", Some("mp4"))];
+
+		let config = (ProxyVariants::all(), true, false, "veryfast");
+		let state = ("Processing", entries, 1, 1, 0, 30);
+		let stored = rmp_serde::to_vec(&(config, state, [file, other])).unwrap();
+		let job: ProxyJob = rmp_serde::from_slice(&stored).unwrap();
+		let job = serde_json::to_value(job).unwrap();
+		assert_eq!(job["config"]["regenerate"], true);
+		assert_eq!(job["config"]["use_hardware_accel"], false);
+		assert_eq!(job["state"]["entries"][0][1], "/videos/a.mp4");
+		assert_eq!(job["state"]["total_encoding_time_secs"], 30);
+		assert_eq!(job["state"]["missing_count"], 0);
+		assert_eq!(job["entry_ids"][1], other.to_string());
+
+		let config = (None::<Uuid>, Some(file), Some("/models/sharp.pt"), false);
+		let state = ("Processing", entries, 0, 0, 0);
+		let stored = rmp_serde::to_vec(&(config, state)).unwrap();
+		let job: GaussianSplatJob = rmp_serde::from_slice(&stored).unwrap();
+		let job = serde_json::to_value(job).unwrap();
+		assert_eq!(job["config"]["model_path"], "/models/sharp.pt");
+		assert_eq!(job["state"]["entries"][0][0], 5);
+		assert_eq!(job["state"]["missing_count"], 0);
+	}
+
 	#[test]
 	fn only_equal_requests_for_one_file_share_a_key() {
 		let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));

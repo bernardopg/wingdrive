@@ -40,7 +40,7 @@ pub enum MediaCmd {
 	Thumbstrip(VariantArgs),
 	/// Generate a low resolution copy of a video for smooth playback
 	Proxy(ProxyArgs),
-	/// Read the text in an image
+	/// Read the text in an image (not available yet)
 	Ocr(OcrArgs),
 	/// Transcribe the speech in an audio or video file
 	Transcribe(TranscribeArgs),
@@ -76,9 +76,12 @@ pub struct ThumbnailsArgs {
 	/// Longest side in pixels
 	#[arg(long, default_value_t = 256)]
 	pub size: u32,
-	/// JPEG quality, 1 to 100
-	#[arg(long, default_value_t = 85, value_parser = clap::value_parser!(u8).range(1..=100))]
-	pub quality: u8,
+	/// Quality, 1 to 100 [default: the setting of the library]
+	#[arg(long, value_parser = clap::value_parser!(u8).range(1..=100))]
+	pub quality: Option<u8>,
+	/// Generate even when the output already exists
+	#[arg(long)]
+	pub force: bool,
 }
 
 impl From<ThumbnailsArgs> for ThumbnailInput {
@@ -87,6 +90,7 @@ impl From<ThumbnailsArgs> for ThumbnailInput {
 			paths: args.paths.into_iter().map(plain_path).collect(),
 			size: args.size,
 			quality: args.quality,
+			force: args.force,
 		}
 	}
 }
@@ -327,7 +331,15 @@ mod tests {
 		};
 		let input = ThumbnailInput::from(args);
 		assert!(input.paths[0].is_absolute());
-		assert_eq!((input.size, input.quality), (256, 85));
+		assert_eq!((input.size, input.quality), (256, None));
+		assert!(!input.force);
+		let Ok(MediaCmd::Thumbnails(args)) =
+			parse(&["thumbnails", "x.jpg", "--quality", "40", "--force"])
+		else {
+			panic!("thumbnails did not parse");
+		};
+		let input = ThumbnailInput::from(args);
+		assert_eq!((input.quality, input.force), (Some(40), true));
 		assert!(parse(&["thumbnails", "x", "--quality", "0"]).is_err());
 		assert!(parse(&["thumbnails"]).is_err());
 	}

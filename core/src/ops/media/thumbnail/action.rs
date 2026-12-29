@@ -1,25 +1,38 @@
 //! Thumbnail generation action handlers
 
 use super::{
+	config::{ThumbnailVariantConfig, ThumbnailVariants},
 	job::{ThumbnailJob, ThumbnailJobConfig},
 	processor::ThumbnailProcessor,
 };
 use crate::{
 	context::CoreContext,
+	domain::addressing::WingPath,
 	infra::action::{error::ActionError, LibraryAction},
-	ops::indexing::{path_resolver::PathResolver, processor::ProcessorEntry},
+	ops::{indexing::path_resolver::PathResolver, media::source, sidecar::SidecarKind},
 };
+use sea_orm::{DatabaseConnection, DbBackend, FromQueryResult, Statement};
 use specta::Type;
 use std::path::PathBuf;
 use std::sync::Arc;
 use uuid::Uuid;
 
+/// Asks for one size of thumbnails of some files.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Type)]
 pub struct ThumbnailInput {
+	/// Indexed files and folders of this device. A folder stands for every file below it, and an
+	/// empty list for the whole library.
 	pub paths: Vec<PathBuf>,
+	/// The longest side in pixels: 128, 256, 512, 1024 or 2048
 	pub size: u32,
-	pub quality: u8,
+	/// From 1 to 100, or `None` for the setting of the library. It counts for the thumbnails that
+	/// this request makes. One that exists already stays as it is without `force`.
+	pub quality: Option<u8>,
+	/// Makes thumbnails again that exist already
+	#[serde(default)]
+	pub force: bool,
 }
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ThumbnailAction {
 	input: ThumbnailInput,
@@ -44,8 +57,37 @@ impl LibraryAction for ThumbnailAction {
 		library: std::sync::Arc<crate::library::Library>,
 		_context: Arc<CoreContext>,
 	) -> Result<Self::Output, ActionError> {
-		let config = ThumbnailJobConfig::from_sizes(vec![self.input.size]);
-		let job = ThumbnailJob::new(config);
+		let ThumbnailInput {
+			paths,
+			size,
+			quality,
+			force,
+		} = self.input;
+		let Some(variant) = ThumbnailVariants::from_size(size) else {
+			let sizes = ThumbnailVariants::SIZES.map(|size| size.to_string());
+			return Err(ActionError::InvalidInput(format!(
+				"There are no thumbnails of {size} pixels. Choose one of {}",
+				sizes.join(", ")
+			)));
+		};
+		let variants = match quality {
+			Some(quality @ 1..=100) => vec![ThumbnailVariantConfig { quality, ..variant }],
+			Some(quality) => {
+				return Err(ActionError::InvalidInput(format!(
+					"The quality has to be from 1 to 100, not {quality}"
+				)))
+			}
+			None => library.thumbnail_variants(vec![variant]).await,
+		};
+		let config = ThumbnailJobConfig {
+			regenerate: force,
+			..ThumbnailJobConfig::with_variants(variants)
+		};
+		let job = if paths.is_empty() {
+			ThumbnailJob::new(config)
+		} else {
+			ThumbnailJob::for_entries(files_at(library.db().conn(), &paths).await?, config)
+		};
 		let job_handle = library
 			.jobs()
 			.dispatch(job)
@@ -60,6 +102,37 @@ impl LibraryAction for ThumbnailAction {
 }
 
 crate::register_library_action!(ThumbnailAction, "media.thumbnail");
+
+/// The indexed files at `paths` and below the folders among them, each one once.
+async fn files_at(db: &DatabaseConnection, paths: &[PathBuf]) -> Result<Vec<Uuid>, ActionError> {
+	#[derive(FromQueryResult)]
+	struct Row {
+		uuid: Uuid,
+	}
+
+	let mut files = std::collections::BTreeSet::new();
+	for path in paths {
+		let entry = PathResolver::resolve_to_entry(db, &WingPath::local(path))
+			.await
+			.map_err(ActionError::SeaOrm)?
+			.ok_or_else(|| {
+				ActionError::InvalidInput(format!("{} is not indexed", path.display()))
+			})?;
+		// The closure of a file is the file itself.
+		let rows = Row::find_by_statement(Statement::from_sql_and_values(
+			DbBackend::Sqlite,
+			"SELECT e.uuid FROM entry_closure c
+			 JOIN entries e ON e.id = c.descendant_id
+			 WHERE c.ancestor_id = ? AND e.kind = 0 AND e.uuid IS NOT NULL",
+			[entry.id.into()],
+		))
+		.all(db)
+		.await
+		.map_err(ActionError::SeaOrm)?;
+		files.extend(rows.into_iter().map(|row| row.uuid));
+	}
+	Ok(files.into_iter().collect())
+}
 
 // ============================================================================
 // Regenerate Thumbnail Action (for single file UI triggering)
@@ -105,76 +178,8 @@ impl LibraryAction for RegenerateThumbnailAction {
 		library: Arc<crate::library::Library>,
 		_context: Arc<CoreContext>,
 	) -> Result<Self::Output, ActionError> {
-		use crate::infra::db::entities;
-		use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
-
-		let db = library.db().conn();
-
-		// Load entry by UUID
-		let entry = entities::entry::Entity::find()
-			.filter(entities::entry::Column::Uuid.eq(self.input.entry_uuid))
-			.one(db)
-			.await
-			.map_err(|e| ActionError::Internal(format!("Failed to load entry: {}", e)))?
-			.ok_or_else(|| ActionError::Internal("Entry not found".to_string()))?;
-
-		// Get full path
-		let path = PathResolver::get_full_path(db, entry.id)
-			.await
-			.map_err(|e| ActionError::Internal(format!("Failed to resolve path: {}", e)))?;
-
-		// Get MIME type: try content_identity first, fall back to extension
-		let mime_type = if let Some(content_id) = entry.content_id {
-			match entities::content_identity::Entity::find_by_id(content_id)
-				.one(db)
-				.await
-			{
-				Ok(Some(ci)) => {
-					if let Some(mime_id) = ci.mime_type_id {
-						match entities::mime_type::Entity::find_by_id(mime_id)
-							.one(db)
-							.await
-						{
-							Ok(Some(m)) => Some(m.mime_type),
-							Ok(None) => mime_from_extension(&path),
-							Err(e) => {
-								return Err(ActionError::Internal(format!(
-									"Failed to load MIME type {mime_id}: {e}"
-								)))
-							}
-						}
-					} else {
-						mime_from_extension(&path)
-					}
-				}
-				Ok(None) => mime_from_extension(&path),
-				Err(e) => {
-					return Err(ActionError::Internal(format!(
-						"Failed to load content identity {content_id}: {e}"
-					)))
-				}
-			}
-		} else {
-			mime_from_extension(&path)
-		};
-
-		// Build processor entry
-		let kind = match entry.kind {
-			0 => crate::ops::indexing::state::EntryKind::File,
-			1 => crate::ops::indexing::state::EntryKind::Directory,
-			2 => crate::ops::indexing::state::EntryKind::Symlink,
-			_ => crate::ops::indexing::state::EntryKind::File,
-		};
-
-		let proc_entry = ProcessorEntry {
-			id: entry.id,
-			uuid: entry.uuid,
-			path: path.clone(),
-			kind,
-			size: entry.size as u64,
-			content_id: entry.content_id,
-			mime_type: mime_type.clone(),
-		};
+		let source =
+			source::for_request(&library, &SidecarKind::Thumb, self.input.entry_uuid).await?;
 
 		// Create thumbnail processor
 		let mut processor =
@@ -187,14 +192,8 @@ impl LibraryAction for RegenerateThumbnailAction {
 				.map_err(|e| ActionError::Internal(format!("Invalid settings: {}", e)))?;
 		}
 
-		if !processor.should_process(&proc_entry) {
-			return Err(ActionError::Internal(
-				"File type does not support thumbnails".to_string(),
-			));
-		}
-
 		let result = processor
-			.process(db, &proc_entry)
+			.process(library.db().conn(), &source)
 			.await
 			.map_err(|e| ActionError::Internal(format!("Thumbnail generation failed: {}", e)))?;
 
@@ -222,28 +221,3 @@ impl LibraryAction for RegenerateThumbnailAction {
 }
 
 crate::register_library_action!(RegenerateThumbnailAction, "media.thumbnail.regenerate");
-
-/// Infer MIME type from file extension
-fn mime_from_extension(path: &std::path::Path) -> Option<String> {
-	path.extension()
-		.and_then(|ext| ext.to_str())
-		.and_then(|ext| match ext.to_lowercase().as_str() {
-			"jpg" | "jpeg" => Some("image/jpeg"),
-			"png" => Some("image/png"),
-			"gif" => Some("image/gif"),
-			"webp" => Some("image/webp"),
-			"bmp" => Some("image/bmp"),
-			"svg" => Some("image/svg+xml"),
-			"tiff" | "tif" => Some("image/tiff"),
-			"avif" => Some("image/avif"),
-			"heic" | "heif" => Some("image/heif"),
-			"mp4" => Some("video/mp4"),
-			"mkv" => Some("video/x-matroska"),
-			"avi" => Some("video/x-msvideo"),
-			"mov" => Some("video/quicktime"),
-			"webm" => Some("video/webm"),
-			"pdf" => Some("application/pdf"),
-			_ => None,
-		})
-		.map(|s| s.to_string())
-}

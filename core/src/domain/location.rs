@@ -427,15 +427,13 @@ impl Default for JobPolicies {
 
 /// Thumbnail generation policy
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(default)]
 pub struct ThumbnailPolicy {
 	/// Whether to generate thumbnails for this location
 	pub enabled: bool,
 
 	/// Specific thumbnail sizes to generate (empty = use defaults)
 	pub sizes: Vec<u32>,
-
-	/// JPEG quality (0-100)
-	pub quality: u8,
 
 	/// Whether to regenerate existing thumbnails
 	pub regenerate: bool,
@@ -446,7 +444,6 @@ impl Default for ThumbnailPolicy {
 		Self {
 			enabled: true,
 			sizes: vec![], // Empty = use defaults from ThumbnailVariants
-			quality: 85,
 			regenerate: false,
 		}
 	}
@@ -481,6 +478,7 @@ impl ThumbnailPolicy {
 
 /// Thumbstrip generation policy
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(default)]
 pub struct ThumbstripPolicy {
 	/// Whether to generate thumbstrips for this location
 	pub enabled: bool,
@@ -512,6 +510,7 @@ impl ThumbstripPolicy {
 
 /// Proxy/sidecar generation policy (video scrubbing)
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(default)]
 pub struct ProxyPolicy {
 	/// Whether to generate proxy files for this location
 	pub enabled: bool,
@@ -541,6 +540,7 @@ impl ProxyPolicy {
 
 /// Speech-to-text transcription policy
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(default)]
 pub struct SpeechPolicy {
 	/// Whether to run speech-to-text on this location
 	pub enabled: bool,
@@ -587,6 +587,39 @@ impl SpeechPolicy {
 mod tests {
 	use super::*;
 	use crate::domain::addressing::WingPath;
+
+	/// The dialog that adds a location sends only what the person chose. One field that was
+	/// missing used to throw away the whole choice.
+	#[test]
+	fn a_policy_that_names_one_field_keeps_the_defaults_of_the_others() {
+		let chosen = r#"{"proxy":{"enabled":true},"thumbnail":{"enabled":false}}"#;
+		let policies: JobPolicies = serde_json::from_str(chosen).unwrap();
+		assert!(policies.proxy.enabled && !policies.proxy.regenerate);
+		assert!(!policies.thumbnail.enabled);
+		assert!(!policies.speech_to_text.enabled);
+		assert_eq!(policies.speech_to_text.model, "base");
+
+		// Versions up to 3.20 stored a quality, and policies for jobs that do not exist.
+		let stored = r#"{
+			"thumbnail":{"enabled":true,"sizes":[512],"quality":10,"regenerate":true},
+			"ocr":{"enabled":true,"languages":["eng"],"min_confidence":0.6,"reprocess":false}
+		}"#;
+		let policies: JobPolicies = serde_json::from_str(stored).unwrap();
+		assert_eq!(policies.thumbnail.sizes, [512]);
+		assert!(policies.thumbnail.regenerate);
+		#[cfg(feature = "ffmpeg")]
+		assert!(policies.thumbnail.to_job_config().regenerate);
+	}
+
+	#[test]
+	fn the_proxy_policy_reaches_the_job() {
+		let policy = ProxyPolicy {
+			enabled: true,
+			regenerate: true,
+		};
+		assert!(policy.to_job_config().regenerate);
+		assert!(!ProxyPolicy::default().to_job_config().regenerate);
+	}
 
 	#[test]
 	fn test_location_creation() {

@@ -80,7 +80,25 @@ impl ThumbnailVariants {
 		vec![Self::grid_1x(), Self::grid_2x(), Self::detail_1x()]
 	}
 
-	/// Map a size to the closest standard variant
+	/// The variants for a library whose setting for thumbnails is `quality`.
+	///
+	/// The setting is the quality of the grid. Icons and details keep their distance to it,
+	/// because a small picture needs less and a large one more.
+	pub fn for_quality(
+		mut variants: Vec<ThumbnailVariantConfig>,
+		quality: u8,
+	) -> Vec<ThumbnailVariantConfig> {
+		let change = i16::from(quality) - i16::from(Self::grid_1x().quality);
+		for variant in &mut variants {
+			variant.quality = (i16::from(variant.quality) + change).clamp(1, 100) as u8;
+		}
+		variants
+	}
+
+	/// The sizes that `from_size` knows
+	pub const SIZES: [u32; 5] = [128, 256, 512, 1024, 2048];
+
+	/// The standard variant of exactly this size
 	pub fn from_size(size: u32) -> Option<ThumbnailVariantConfig> {
 		match size {
 			128 => Some(Self::icon_1x()),
@@ -138,6 +156,21 @@ mod tests {
 	fn test_all_variants() {
 		let all = ThumbnailVariants::all();
 		assert_eq!(all.len(), 6);
+	}
+
+	#[test]
+	fn the_quality_of_a_library_moves_every_size() {
+		let of = |quality| {
+			ThumbnailVariants::for_quality(ThumbnailVariants::all(), quality)
+				.iter()
+				.map(|variant| variant.quality)
+				.collect::<Vec<_>>()
+		};
+		// The default of a library changes nothing: icons, grid, details.
+		assert_eq!(of(85), [80, 80, 85, 85, 90, 90]);
+		assert_eq!(of(40), [35, 35, 40, 40, 45, 45]);
+		assert_eq!(of(1), [1, 1, 1, 1, 6, 6]);
+		assert_eq!(of(100), [95, 95, 100, 100, 100, 100]);
 	}
 
 	#[test]

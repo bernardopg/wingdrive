@@ -118,7 +118,8 @@ impl LibraryAction for LocationTriggerJobAction {
 					.await
 					.map_err(ActionError::SeaOrm)?;
 
-				let config = job_policies.thumbnail.to_job_config();
+				let mut config = job_policies.thumbnail.to_job_config();
+				config.variants = library.thumbnail_variants(config.variants).await;
 				let job = if entry_uuids.is_empty() {
 					// No entries in location, but still dispatch job to log this
 					crate::ops::media::thumbnail::ThumbnailJob::new(config)
@@ -181,7 +182,6 @@ impl LibraryAction for LocationTriggerJobAction {
 				})?
 			}
 
-			#[cfg(feature = "speech-to-text")]
 			JobType::Ocr => {
 				return Err(ActionError::Validation {
 					field: "job_type".to_string(),
@@ -189,6 +189,7 @@ impl LibraryAction for LocationTriggerJobAction {
 				});
 			}
 
+			#[cfg(feature = "speech-to-text")]
 			JobType::SpeechToText => {
 				if !job_policies.speech_to_text.enabled && !self.input.force {
 					return Err(ActionError::Validation {
