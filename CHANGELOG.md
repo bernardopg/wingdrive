@@ -36,6 +36,11 @@ The Media view shows only what belongs to the open folder, and every folder open
 - A library that another WingDrive has open opens by itself when that one ends. It used to need a restart (#855).
 - Two WingDrives on one libraries folder never show half of a library that is being created or deleted. The next start removes what a crash left (#855).
 - After you delete a library, nothing works on it any more. The phone app used to fail its statistics every five seconds until you started it again (#855).
+- A rescan of a folder whose files were all deleted removes them from the index. An empty folder that a missing disk left behind never empties it, also in the check for changes made offline (#853).
+- Files without an extension, such as `Makefile`, no longer appear twice. The update merges existing copies and keeps their tags, notes and favorites (#853).
+- Changing a location from names only to content now hashes the files that were already there, and its first scan follows the rules of the library (#853).
+- A file that was deleted and created again on one device no longer stops the sync of the others (#853).
+- Tag, location and favorite filters work in folders outside the index, and views and searches sort by type (#853).
 
 ## 3.20.0 — 2026-12-28
 
