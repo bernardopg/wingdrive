@@ -109,9 +109,17 @@ export function searchSortField(sortBy: SortBy): SortField {
 			return 'ModifiedAt';
 		case 'created':
 			return 'CreatedAt';
+		case 'type':
+			return 'Type';
 		default:
 			return 'Relevance';
 	}
+}
+
+/** A filtered view has no query to rank by, so any other order lists the largest files first. */
+export function filteredSortField(sortBy: SortBy): SortField {
+	const field = searchSortField(sortBy);
+	return field === 'Relevance' ? 'Size' : field;
 }
 
 interface LocationLike {

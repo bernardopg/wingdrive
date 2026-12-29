@@ -1228,6 +1228,8 @@ async fn this_version_catches_up_with_a_device_on_3_20() {
 		hub.disconnect(&alice, &carol);
 		hub.disconnect(&bob, &carol);
 		carol.rename(newer, "late").await;
+		// In the same millisecond the IDs of the two would decide which one is later.
+		tokio::time::sleep(Duration::from_millis(5)).await;
 		let after = bob.create_tag("after the edit").await;
 		alice.catch_up(&bob).await;
 		assert!(alice.tag(after).await.is_some());
