@@ -104,9 +104,7 @@ export const ThumbstripScrubber = memo(function ThumbstripScrubber({
 
 	const thumbstripUrl = buildSidecarUrl(
 		file.content_identity.uuid,
-		thumbstripSidecar.kind,
-		thumbstripSidecar.variant,
-		thumbstripSidecar.format,
+		thumbstripSidecar,
 	);
 
 	if (!thumbstripUrl) {

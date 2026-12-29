@@ -27,7 +27,7 @@ import {
 } from '@phosphor-icons/react';
 import {getIcon} from '@wingdrive/assets/util';
 import {useThemedIcon} from '../../../hooks/useTheme';
-import type {CloudWebLinkOutput, File, WingPath} from '@wingdrive/ts-client';
+import type {CloudWebLinkOutput, File, Sidecar, SidecarKind, WingPath} from '@wingdrive/ts-client';
 import {WIRE_METHODS, fileDisplaySize, getContentKind} from '@wingdrive/ts-client';
 import {toast} from '@wingdrive/primitives';
 import clsx from 'clsx';
@@ -1456,15 +1456,10 @@ const {t} = useTranslation('inspector');
 	const {buildSidecarUrl, libraryId} = useServer();
 
 	// Helper to get sidecar URL
-	const getSidecarUrl = (sidecar: any) => {
+	const getSidecarUrl = (sidecar: Sidecar) => {
 		if (!file.content_identity) return null;
 
-		return buildSidecarUrl(
-			file.content_identity.uuid,
-			sidecar.kind,
-			sidecar.variant,
-			sidecar.format
-		);
+		return buildSidecarUrl(file.content_identity.uuid, sidecar);
 	};
 
 	return (
@@ -1502,7 +1497,7 @@ function SidecarItem({
 	platform,
 	libraryId
 }: {
-	sidecar: any;
+	sidecar: Sidecar;
 	file: File;
 	sidecarUrl: string | null;
 	platform: ReturnType<typeof usePlatform>;

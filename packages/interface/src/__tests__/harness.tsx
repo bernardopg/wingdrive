@@ -133,7 +133,7 @@ export const fakeServer: ServerContextValue = {
 	serverUrl: 'http://127.0.0.1:9420',
 	libraryId: 'library-1',
 	isReady: true,
-	buildSidecarUrl: (contentUuid, kind, variant, format) =>
+	buildSidecarUrl: (contentUuid, {kind, variant, format}) =>
 		`http://127.0.0.1:9420/sidecar/library-1/${contentUuid}/${kind}/${variant}.${format}`,
 	buildThumbUrl: (physicalPath, size) =>
 		`http://127.0.0.1:9420/thumb?path=${encodeURIComponent(physicalPath)}&size=${size}`

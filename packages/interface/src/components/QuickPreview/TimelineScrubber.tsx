@@ -53,9 +53,7 @@ export const TimelineScrubber = memo(function TimelineScrubber({
 
 	const thumbstripUrl = buildSidecarUrl(
 		file.content_identity.uuid,
-		thumbstripSidecar.kind,
-		thumbstripSidecar.variant,
-		thumbstripSidecar.format,
+		thumbstripSidecar,
 	);
 
 	if (!thumbstripUrl) {

@@ -261,6 +261,20 @@ fn plain_status(status: StatusCode, message: &'static str) -> Response {
 		.expect("static status response is well-formed")
 }
 
+#[derive(serde::Deserialize)]
+struct SidecarQuery {
+	/// Changes each time the file is made again. Clients take it from the sidecar's record.
+	v: Option<String>,
+}
+
+/// Names the bytes of a sidecar. A sidecar is replaced in one step by a new file, so its time and
+/// size change with them.
+fn entity_tag(file: &std::fs::Metadata) -> Option<String> {
+	let written = file.modified().ok()?;
+	let since = written.duration_since(std::time::UNIX_EPOCH).ok()?;
+	Some(format!("\"{:x}-{:x}\"", since.as_nanos(), file.len()))
+}
+
 /// Serve a sidecar file (thumbnail, thumbstrip, proxy, …) from the library's
 /// sidecars tree — the HTTP twin of the desktop app's local sidecar server,
 /// built on wing-core's canonical path scheme.
@@ -272,6 +286,8 @@ async fn serve_sidecar(
 		String,
 		String,
 	)>,
+	axum::extract::Query(query): axum::extract::Query<SidecarQuery>,
+	headers: axum::http::HeaderMap,
 ) -> Response {
 	use wing_core::ops::sidecar::{SidecarFormat, SidecarKind, SidecarPathBuilder, SidecarVariant};
 
@@ -305,7 +321,9 @@ async fn serve_sidecar(
 	let Ok(file) = tokio::fs::File::open(&path).await else {
 		return plain_status(StatusCode::NOT_FOUND, "sidecar not found");
 	};
-	let content_length = file.metadata().await.ok().map(|m| m.len());
+	let metadata = file.metadata().await.ok();
+	let content_length = metadata.as_ref().map(|m| m.len());
+	let etag = metadata.as_ref().and_then(entity_tag);
 
 	let content_type = match format {
 		SidecarFormat::Webp => "image/webp",
@@ -315,21 +333,33 @@ async fn serve_sidecar(
 		SidecarFormat::MessagePack | SidecarFormat::Ply => "application/octet-stream",
 	};
 
-	// Sidecar paths are content-addressed (uuid + variant), so clients may
-	// cache indefinitely; regenerated variants land at the same path only
-	// when the content itself is unchanged. `private`, because `public` lets a
-	// shared proxy keep the answer to one signed-in request and give it to anyone.
-	// A protected library asks again each time, or the cache would answer after
-	// the library is locked.
+	// The path stays the same when a sidecar is made again. Only an address with a version
+	// changes with the file, so only that one may be kept without asking. `private`, because
+	// `public` lets a shared proxy keep the answer to one signed-in request and give it to
+	// anyone. A protected library asks again each time, or the cache would answer after the
+	// library is locked.
 	let cache_control = match access {
-		PreviewAccess::Open => "private, max-age=31536000, immutable",
+		PreviewAccess::Open if query.v.is_some() => "private, max-age=31536000, immutable",
+		PreviewAccess::Open => "private, no-cache",
 		_ => "no-store",
 	};
 	let mut builder = Response::builder()
-		.status(StatusCode::OK)
-		.header(header::CONTENT_TYPE, content_type)
 		.header(header::CACHE_CONTROL, cache_control)
 		.header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
+	if let Some(etag) = etag.filter(|_| access == PreviewAccess::Open) {
+		let known = headers.get(header::IF_NONE_MATCH);
+		let is_known = known.is_some_and(|known| known.as_bytes() == etag.as_bytes());
+		builder = builder.header(header::ETAG, etag);
+		if is_known {
+			return builder
+				.status(StatusCode::NOT_MODIFIED)
+				.body(Body::empty())
+				.expect("sidecar response is well-formed");
+		}
+	}
+	builder = builder
+		.status(StatusCode::OK)
+		.header(header::CONTENT_TYPE, content_type);
 	if let Some(len) = content_length {
 		builder = builder.header(header::CONTENT_LENGTH, len);
 	}
@@ -1352,16 +1382,16 @@ mod tests {
 		};
 		let nobody = || "127.0.0.1:1".to_string();
 
-		// A readable database: no daemon is asked and the browser may cache.
+		// A readable database: no daemon is asked and the browser may keep a copy.
 		tokio::fs::write(folder.join("library.db"), b"SQLite format 3\0rest")
 			.await
 			.unwrap();
 		let response = ask(nobody()).await;
 		assert_eq!(response.status(), StatusCode::OK);
-		assert!(response.headers()[header::CACHE_CONTROL]
-			.to_str()
-			.unwrap()
-			.contains("immutable"));
+		assert_eq!(
+			response.headers()[header::CACHE_CONTROL],
+			"private, no-cache"
+		);
 
 		tokio::fs::write(folder.join("library.db"), b"salt of 16 bytes, then pages")
 			.await
@@ -1370,6 +1400,7 @@ mod tests {
 		let response = ask(unlocked.to_string()).await;
 		assert_eq!(response.status(), StatusCode::OK);
 		assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+		assert!(!response.headers().contains_key(header::ETAG));
 		assert_eq!(response_body_string(response).await, "preview");
 
 		let locked = spawn_protection_daemon(serde_json::json!([{ "unlocked": false }])).await;
@@ -1379,6 +1410,62 @@ mod tests {
 			assert_eq!(response.status(), StatusCode::LOCKED);
 			assert_eq!(response_body_string(response).await, "library is locked");
 		}
+	}
+
+	/// A sidecar is made again at the same path, for example after its recipe changed.
+	#[tokio::test]
+	async fn a_preview_that_was_made_again_is_not_answered_from_a_cache() {
+		let tmp = tempfile::tempdir().unwrap();
+		write_library(tmp.path(), "Lib.winglibrary", "lib-1").await;
+		let id = "00000000-0000-0000-0000-000000000001";
+		let previews = tmp.path().join(format!(
+			"libraries/Lib.winglibrary/sidecars/content/00/00/{id}/thumbs"
+		));
+		tokio::fs::create_dir_all(&previews).await.unwrap();
+		let file = previews.join("a.webp");
+		tokio::fs::write(&file, b"first").await.unwrap();
+		let state = test_state(
+			HashMap::new(),
+			tmp.path().to_path_buf(),
+			"127.0.0.1:1".into(),
+		);
+		let app = app_router(state);
+		let ask = |query: &str, known: Option<&str>| {
+			let mut request =
+				get_request(&format!("/sidecar/lib-1/{id}/thumb/a.webp{query}"), None);
+			if let Some(known) = known {
+				let headers = request.headers_mut();
+				headers.insert(header::IF_NONE_MATCH, known.parse().unwrap());
+			}
+			app.clone().oneshot(request)
+		};
+		let header =
+			|response: &Response, name| response.headers()[name].to_str().unwrap().to_owned();
+
+		// An address with a version belongs to one file, so it is never asked for again.
+		let versioned = ask("?v=1", None).await.unwrap();
+		assert_eq!(
+			header(&versioned, header::CACHE_CONTROL),
+			"private, max-age=31536000, immutable"
+		);
+		assert_eq!(response_body_string(versioned).await, "first");
+
+		// Any other one is asked for each time, and costs no transfer while the file is the same.
+		let plain = ask("", None).await.unwrap();
+		assert_eq!(header(&plain, header::CACHE_CONTROL), "private, no-cache");
+		let etag = header(&plain, header::ETAG);
+		let same = ask("", Some(&etag)).await.unwrap();
+		assert_eq!(same.status(), StatusCode::NOT_MODIFIED);
+		assert_eq!(header(&same, header::ETAG), etag);
+		assert_eq!(response_body_string(same).await, "");
+
+		let scratch = previews.join("new");
+		tokio::fs::write(&scratch, b"again").await.unwrap();
+		tokio::fs::rename(&scratch, &file).await.unwrap();
+		let changed = ask("", Some(&etag)).await.unwrap();
+		assert_eq!(changed.status(), StatusCode::OK);
+		assert_ne!(header(&changed, header::ETAG), etag);
+		assert_eq!(response_body_string(changed).await, "again");
 	}
 
 	#[tokio::test]
@@ -1435,7 +1522,7 @@ mod tests {
 		);
 		assert_eq!(
 			response.headers().get(header::CACHE_CONTROL).unwrap(),
-			"private, max-age=31536000, immutable"
+			"private, no-cache"
 		);
 		assert_eq!(
 			response
@@ -2055,7 +2142,7 @@ mod tests {
 			assert_eq!(response.status(), StatusCode::OK, "{uri}");
 			assert_eq!(
 				response.headers()[header::CACHE_CONTROL],
-				"private, max-age=31536000, immutable"
+				"private, no-cache"
 			);
 			assert_eq!(response_body_string(response).await, route);
 

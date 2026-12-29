@@ -82,6 +82,24 @@ describe("sidecar addresses shared with the Rust core", () => {
 		}
 	});
 
+	test("the address changes when the file is made again, and only then", () => {
+		const address = {
+			contentId: "c",
+			kind: "thumb",
+			variant: "grid@1x",
+			format: "webp",
+			updatedAt: "2026-12-29T10:20:30.123456789Z",
+		};
+		const first = sidecarUrl("http://host", "lib", address, "token");
+		expect(first).toBe(
+			"http://host/sidecar/lib/c/thumb/grid@1x.webp?v=20261229T102030123456789Z&token=token",
+		);
+		expect(sidecarUrl("http://host", "lib", { ...address }, "token")).toBe(first);
+		const updatedAt = "2026-12-29T10:20:30.123456790Z";
+		const second = sidecarUrl("http://host", "lib", { ...address, updatedAt });
+		expect(second).toContain("?v=20261229T102030123456790Z");
+	});
+
 	test("the desktop session token is added only when there is one", () => {
 		const address = {
 			contentId: "c",
