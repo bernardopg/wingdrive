@@ -3298,7 +3298,13 @@ export type ListRegistriesInput = Record<string, never>;
 export type ListSourceItemsInput = {
 	source_id: string,
 	limit: number,
+	/**  Items to skip, counted from the top or from `after`. */
 	offset: number,
+	/**
+	 *  The `position` of the last item shown, to read the ones below it. Items that arrive or go
+	 *  while a person scrolls do not move what comes next.
+	 */
+	after?: number | null,
 };
 
 export type ListSourcesInput = {
@@ -4987,6 +4993,8 @@ export type SourceInfo = {
 
 export type SourceItem = {
 	id: string,
+	/**  Where the item stands: larger for one that arrived later. It stays while the item exists. */
+	position: number,
 	external_id: string,
 	title: string,
 	preview?: string | null,
