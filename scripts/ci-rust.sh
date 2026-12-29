@@ -92,6 +92,8 @@ if [ "$(uname -s)" = Linux ]; then
 		copy_conflict_test
 		delete_strategy_test
 		copy_failure_test
+		# Mounts images of disks that ignore case, with sudo when the runner is not root.
+		folder_copy_test
 		file_ops_safety_test
 		path_diff_test
 		file_undo_test
@@ -108,6 +110,7 @@ if [ "$(uname -s)" = Linux ]; then
 		file_sync_simple_test
 		file_sync_mirror_e2e_test
 		sync_backfill_race_test
+		sync_catch_up_test
 		folder_rename_test
 		copy_progress_test
 		config_persistence_test
@@ -164,6 +167,7 @@ if [ "$(uname -s)" = Linux ]; then
 		volume_rpc_e2e_test
 		sync_rpc_e2e_test
 		network_rpc_test
+		peer_frame_limits_test
 		volume_cloud_add_test
 		files_cloud_delete_test
 		metadata_manager_test
@@ -192,6 +196,7 @@ core_serial_tests=(
 	file_undo_test
 	files_cloud_delete_test
 	files_rpc_e2e_test
+	folder_copy_test
 	google_integration_test
 	indexing_database_reconciliation_test
 	indexing_test
@@ -208,6 +213,7 @@ core_serial_tests=(
 	microsoft_integration_test
 	nested_locations_test
 	network_rpc_test
+	peer_frame_limits_test
 	public_share_test
 	redundancy_test
 	sidecar_address_contract_test
@@ -215,6 +221,7 @@ core_serial_tests=(
 	source_related_test
 	source_search_test
 	storage_class_test
+	sync_catch_up_test
 	typescript_bridge_test
 	volume_class_test
 	volume_cloud_add_test
@@ -242,8 +249,10 @@ non_linux_lib_tests=(
 	ops::files::query::vcs_status
 	ops::files::query::templates
 	ops::files::create_entry
+	ops::files::copy::landing
 	domain::content_identity::tests
 	library::lock::tests
+	library::folder::tests
 	recipe::
 )
 

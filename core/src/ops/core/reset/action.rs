@@ -54,6 +54,9 @@ impl CoreAction for ResetDataAction {
 
 		// Close all libraries
 		let library_manager = context.libraries().await;
+		if let Err(e) = library_manager.stop_watching().await {
+			warn!("Failed to stop the library watcher: {}", e);
+		}
 		let libraries = library_manager.list().await;
 		for library in libraries {
 			info!("Closing library: {}", library.id());

@@ -3,11 +3,8 @@
 //! Uses the Syncable trait registry for polymorphic dispatch - NO SWITCH STATEMENTS!
 
 use crate::{
-	infra::{
-		db::Database,
-		sync::{SharedChangeEntry, HLC},
-	},
-	service::network::protocol::sync::messages::{StateRecord, SyncMessage},
+	infra::{db::Database, sync::SharedChangeEntry},
+	service::network::protocol::sync::messages::SyncMessage,
 };
 use anyhow::Result;
 
@@ -60,82 +57,6 @@ impl LogSyncHandler {
 		}
 
 		Ok(())
-	}
-
-	/// Handle SharedChangeRequest message
-	pub async fn handle_shared_request(
-		&self,
-		since_hlc: Option<HLC>,
-		limit: usize,
-	) -> Result<SyncMessage> {
-		// Reject limit == 0 up front: with our `has_more = entries.len() > limit`
-		// rule it would return 0 rows with has_more = true and the caller would
-		// spin forever reissuing the same request.
-		if limit == 0 {
-			anyhow::bail!("SharedChangeRequest limit must be > 0");
-		}
-
-		// Get changes from our peer log, fetching one extra row so we can derive has_more
-		// without reloading the entire log on every batch request.
-		let fetch_limit = limit.saturating_add(1);
-		let mut entries = self
-			.peer_sync
-			.peer_log
-			.get_since(since_hlc, Some(fetch_limit))
-			.await?;
-
-		let has_more = entries.len() > limit;
-		entries.truncate(limit);
-		let limited = entries;
-
-		// For initial sync (no watermark), always include current state
-		// This ensures shared resources like content_identities are available
-		// even if they weren't recorded in peer_log (e.g., created before sync was enabled)
-		let current_state = if since_hlc.is_none() {
-			Some(self.get_current_shared_state().await?)
-		} else {
-			None
-		};
-
-		Ok(SyncMessage::SharedChangeResponse {
-			library_id: self.library_id,
-			entries: limited,
-			current_state,
-			has_more,
-		})
-	}
-
-	/// Get current state of all shared resources (fallback when logs pruned)
-	async fn get_current_shared_state(&self) -> Result<serde_json::Value> {
-		// Query all shared models via registry
-		let db = Arc::new(self.db.conn().clone());
-		let results = crate::infra::sync::registry::query_all_shared_models(
-			None,    // No watermark - get everything
-			100_000, // Large batch to get all records
-			db,
-		)
-		.await
-		.map_err(|e| anyhow::anyhow!("Failed to query shared models: {}", e))?;
-
-		// Convert to JSON format expected by backfill
-		// Format: { "model_type": [{ "uuid": "...", "data": {...} }, ...] }
-		let mut json_map = serde_json::Map::new();
-
-		for (model_type, records) in results {
-			let records_json: Vec<serde_json::Value> = records
-				.into_iter()
-				.map(|(uuid, data, _timestamp)| {
-					serde_json::json!({
-						"uuid": uuid.to_string(),
-						"data": data,
-					})
-				})
-				.collect();
-
-			json_map.insert(model_type, serde_json::Value::Array(records_json));
-		}
-
-		Ok(serde_json::Value::Object(json_map))
 	}
 
 	/// Handle EventLogRequest message

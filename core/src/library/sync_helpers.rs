@@ -468,7 +468,7 @@ impl Library {
 		};
 
 		let peer_log = sync_service.peer_sync().peer_log();
-		let mut hlc_gen = sync_service.peer_sync().hlc_generator().lock().await;
+		let hlc_gen = sync_service.peer_sync().hlc_generator().lock().await;
 
 		debug!(
 			"Batch syncing {} shared {} records",
@@ -480,29 +480,11 @@ impl Library {
 		let record_ids: Vec<_> = records.iter().map(|(id, _)| *id).collect();
 		let resources_for_event: Vec<_> = records.iter().map(|(_, data)| data.clone()).collect();
 
-		// Generate HLCs, append to peer log, AND emit real-time events (for instant sync)
-		let mut entries_to_broadcast = Vec::new();
-
-		for (record_uuid, data) in records {
-			let hlc = hlc_gen.next();
-
-			let entry = crate::infra::sync::SharedChangeEntry {
-				hlc,
-				model_type: model_type.to_string(),
-				record_uuid,
-				change_type,
-				data,
-			};
-
-			// Write to peer log (for durability and pruning)
-			peer_log
-				.append(entry.clone())
-				.await
-				.map_err(|e| anyhow::anyhow!("Failed to append to peer log: {}", e))?;
-
-			// Collect for real-time broadcast
-			entries_to_broadcast.push(entry);
-		}
+		// Write to peer log (for durability and pruning)
+		let entries_to_broadcast = peer_log
+			.append_local(&hlc_gen, model_type, change_type, records, None)
+			.await
+			.map_err(|e| anyhow::anyhow!("Failed to append to peer log: {}", e))?;
 
 		// Emit real-time broadcasts for instant sync (HLC dedup prevents double-processing)
 		for entry in entries_to_broadcast {

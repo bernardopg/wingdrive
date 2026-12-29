@@ -2,6 +2,7 @@
 //!
 //! Peer-to-peer sync protocol implementation
 
+pub(crate) mod frames;
 pub mod handler;
 pub mod messages;
 pub mod multiplexer;

@@ -36,11 +36,11 @@
 //! - `on_state_change_received()`: Applies incoming device state changes
 //! - `on_shared_change_received()`: Applies shared changes with HLC-based conflict resolution
 //! - Buffers changes during backfill/catch-up to maintain consistency
-//! - Sends ACKs back to originators for distributed log pruning
+//! - Keeps in the log what cannot be applied yet, and applies it later
 //!
 //! ### 5. Backfill Support
 //! - `get_device_state()`: Queries device-owned data for initial sync (domain-agnostic via registry)
-//! - `get_shared_changes()`: Retrieves shared changes from peer log since a given HLC
+//! - `answer_shared_request()`: Reads the log for a peer from where the peer stopped
 //! - `get_full_shared_state()`: Gets complete snapshot of shared resources for new devices
 //!
 //! ### 6. Background Tasks
@@ -64,11 +64,11 @@
 //! 2. Watermark exchange initiated → `trigger_watermark_exchange()`
 //! 3. Peer responds with its watermarks → `on_watermark_exchange_response()`
 //! 4. Watermarks compared to determine who needs catch-up
-//! 5. If behind, send catch-up requests (`SharedChangeRequest`)
-//! 6. Peer responds with missing changes
+//! 5. If behind, catch up (`SharedChangeRequest` with the position in the peer's log)
+//! 6. Peer responds with the changes after that position
 //! 7. Changes applied with conflict resolution (HLC comparison)
-//! 8. ACKs sent back to peer
-//! 9. Both devices prune acknowledged log entries
+//! 8. The next request confirms them with the new position
+//! 9. The peer prunes the log entries that all its readers confirmed
 //!
 //! ## Conflict Resolution
 //!
@@ -81,12 +81,13 @@ use crate::{
 	infra::{
 		event::{Event, EventBus},
 		sync::{
-			transport::GatedTransport, ApplyError, HLCGenerator, NetworkTransport, PeerLog,
-			PeerLogError, ResourceWatermarkStore, SharedChangeEntry, SystemTimeSource, HLC,
+			registry, transport::GatedTransport, ApplyError, ChangeType, HLCGenerator, LogCursor,
+			LogPosition, NetworkTransport, PeerLog, PeerLogError, ResourceWatermarkStore,
+			SharedChangeEntry, SystemTimeSource, HLC,
 		},
 	},
 	library::{public_share, Library, SharingGate},
-	service::network::protocol::sync::messages::SyncMessage,
+	service::network::protocol::sync::{frames, messages::SyncMessage},
 };
 use anyhow::Result;
 
@@ -175,6 +176,20 @@ pub struct PeerSync {
 
 	/// Metrics collector for observability
 	metrics: Arc<super::metrics::SyncMetricsCollector>,
+
+	/// When the changes that wait in the log were last tried
+	last_retry: tokio::sync::Mutex<Option<std::time::Instant>>,
+}
+
+/// Shortest time between two rounds over the changes that wait in the log.
+const RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// What became of a row of the full state of a peer
+pub(super) enum StateRow {
+	/// This device has the same or a newer version, or the row waits for another record
+	Known,
+	/// The row is in the library now. With `remember`, its clock is not in the log.
+	Applied { remember: bool },
 }
 
 impl PeerSync {
@@ -206,6 +221,8 @@ impl PeerSync {
 		// A library that already finished its backfill starts Ready; the metrics would
 		// otherwise report Uninitialized until the next full backfill.
 		*metrics.metrics().state.current_state.write().await = initial_state;
+		let hlc_generator = HLCGenerator::new(device_id, Arc::new(SystemTimeSource));
+		peer_log.resume_clock(&hlc_generator).await?;
 		let sharing = library.sharing_gate();
 		let network: Arc<dyn NetworkTransport> =
 			Arc::new(GatedTransport::new(network, sharing.clone()));
@@ -222,10 +239,7 @@ impl PeerSync {
 			state: Arc::new(RwLock::new(initial_state)),
 			buffer: Arc::new(BufferQueue::new()),
 			last_realtime_activity: Arc::new(RwLock::new(None)),
-			hlc_generator: Arc::new(tokio::sync::Mutex::new(HLCGenerator::new(
-				device_id,
-				Arc::new(SystemTimeSource),
-			))),
+			hlc_generator: Arc::new(tokio::sync::Mutex::new(hlc_generator)),
 			peer_log,
 			watermark_store,
 			backfill_manager: Arc::new(RwLock::new(None)),
@@ -237,6 +251,7 @@ impl PeerSync {
 			is_running: Arc::new(AtomicBool::new(false)),
 			network_events: Arc::new(tokio::sync::Mutex::new(None)),
 			metrics,
+			last_retry: tokio::sync::Mutex::new(None),
 		})
 	}
 
@@ -430,22 +445,6 @@ impl PeerSync {
 		Self::query_device_watermarks(self.device_id, &self.peer_log).await
 	}
 
-	/// Update shared watermark for this device after processing shared changes
-	///
-	/// Note: Shared watermark is now tracked automatically in the peer log.
-	/// This method ensures the HLC generator is updated for causality.
-	async fn update_shared_watermark(&self, hlc: HLC) -> Result<()> {
-		// Update HLC generator to maintain causality
-		self.hlc_generator.lock().await.update(hlc);
-
-		debug!(
-			hlc = %hlc,
-			"Updated shared watermark (HLC generator updated for causality)"
-		);
-
-		Ok(())
-	}
-
 	/// Mark backfill complete by persisting shared watermark
 	///
 	/// Note: Per-resource watermarks are now tracked automatically as data is received.
@@ -604,9 +603,9 @@ impl PeerSync {
 			}
 		}
 
-		// Trigger catch-up if needed
-		if we_need_state_catchup {
-			info!(peer = %peer_id, "Triggering incremental state catch-up");
+		// Trigger catch-up if needed. One catch-up fetches both kinds.
+		if we_need_state_catchup || we_need_shared_catchup {
+			info!(peer = %peer_id, "Triggering incremental catch-up");
 
 			// Get backfill manager if available
 			let backfill_mgr = self.backfill_manager.read().await;
@@ -614,11 +613,7 @@ impl PeerSync {
 				if let Some(manager) = weak_ref.upgrade() {
 					// Trigger incremental catch-up from this peer
 					if let Err(e) = manager
-						.catch_up_from_peer(
-							peer_id,
-							my_state_watermark,
-							my_shared_watermark.map(|hlc| hlc.to_string()),
-						)
+						.catch_up_from_peer(peer_id, my_state_watermark)
 						.await
 					{
 						warn!(
@@ -633,29 +628,6 @@ impl PeerSync {
 			} else {
 				warn!("BackfillManager not set on PeerSync, cannot trigger catch-up");
 			}
-		}
-
-		if we_need_shared_catchup {
-			info!(
-				peer = %peer_id,
-				since_hlc = ?my_shared_watermark,
-				"Requesting incremental shared changes catch-up"
-			);
-			// Request shared changes since our watermark
-			let request = SyncMessage::SharedChangeRequest {
-				library_id: self.library_id,
-				since_hlc: my_shared_watermark,
-				limit: self.config.batching.backfill_batch_size,
-			};
-
-			self.network
-				.send_sync_message(peer_id, request)
-				.await
-				.map_err(|e| {
-					anyhow::anyhow!("Failed to request shared changes for catch-up: {}", e)
-				})?;
-
-			info!(peer = %peer_id, "Shared changes catch-up request sent");
 		}
 
 		// If peer needs our data, send it
@@ -726,6 +698,11 @@ impl PeerSync {
 		);
 
 		self.is_running.store(true, Ordering::SeqCst);
+
+		// An update may have brought the model that a kept change waits for.
+		if let Err(error) = self.retry_pending(true).await {
+			warn!(%error, "Could not apply the changes that wait in the log");
+		}
 
 		// Start event listener for TransactionManager events
 		self.start_event_listener();
@@ -887,6 +864,7 @@ impl PeerSync {
 		let is_running = self.is_running.clone();
 		let config = self.config.clone();
 		let metrics = self.metrics.clone();
+		let peer_log = self.peer_log.clone();
 
 		tokio::spawn(async move {
 			info!(
@@ -981,6 +959,7 @@ impl PeerSync {
 										&db,
 										&config,
 										&metrics,
+										&peer_log,
 									)
 									.await
 									{
@@ -1728,6 +1707,7 @@ impl PeerSync {
 		db: &Arc<sea_orm::DatabaseConnection>,
 		config: &Arc<crate::infra::sync::SyncConfig>,
 		metrics: &Arc<super::metrics::SyncMetricsCollector>,
+		peer_log: &PeerLog,
 	) -> Result<()> {
 		let entry: SharedChangeEntry = serde_json::from_value(
 			data.get("entry")
@@ -1751,6 +1731,7 @@ impl PeerSync {
 		// Broadcast to peers (entry is already in peer_log via TransactionManager)
 		let message = SyncMessage::SharedChange {
 			library_id,
+			position: peer_log.position_of(entry.hlc).await?,
 			entry: entry.clone(),
 		};
 
@@ -2047,23 +2028,24 @@ impl PeerSync {
 		change_type: crate::infra::sync::ChangeType,
 		data: serde_json::Value,
 	) -> Result<()> {
-		// Generate HLC
-		let hlc = self.hlc_generator.lock().await.next();
-
-		// Create entry
-		let entry = SharedChangeEntry {
-			hlc,
-			model_type: model_type.clone(),
-			record_uuid,
-			change_type,
-			data,
+		// Write to our peer log, which gives the change its clock
+		let entries = {
+			let clock = self.hlc_generator.lock().await;
+			self.peer_log
+				.append_local(
+					&clock,
+					&model_type,
+					change_type,
+					vec![(record_uuid, data)],
+					None,
+				)
+				.await
+				.map_err(|e| anyhow::anyhow!("Failed to append to peer log: {}", e))?
 		};
-
-		// Write to our peer log
-		self.peer_log
-			.append(entry.clone())
-			.await
-			.map_err(|e| anyhow::anyhow!("Failed to append to peer log: {}", e))?;
+		let Some(entry) = entries.into_iter().next() else {
+			return Ok(());
+		};
+		let hlc = entry.hlc;
 
 		// Broadcast right away, even during backfill: a buffered own change was dropped as a
 		// duplicate when the buffer drained (see handle_shared_change_event_static).
@@ -2071,7 +2053,8 @@ impl PeerSync {
 		// Create sync message
 		let message = SyncMessage::SharedChange {
 			library_id: self.library_id,
-			entry: entry.clone(),
+			position: self.peer_log.position_of(hlc).await?,
+			entry,
 		};
 
 		// Get all connected sync partners
@@ -2217,6 +2200,9 @@ impl PeerSync {
 	}
 
 	/// Handle received shared change
+	///
+	/// Ok means that the change is on the disk of this device, applied or waiting, so that
+	/// it counts as received.
 	pub async fn on_shared_change_received(&self, entry: SharedChangeEntry) -> Result<()> {
 		// Record metrics
 		self.metrics.record_changes_received(1);
@@ -2226,8 +2212,10 @@ impl PeerSync {
 
 		let state = self.state().await;
 
-		if state.should_buffer() {
-			// Buffer during backfill/catch-up
+		if state.should_buffer() && registry::is_shared(&entry.model_type).await {
+			// Buffer during backfill/catch-up. The buffer is lost with the daemon, the log
+			// is not.
+			self.peer_log.append_pending(&entry).await?;
 			let hlc = entry.hlc;
 			self.buffer
 				.push(super::state::BufferedUpdate::SharedChange(entry))
@@ -2241,6 +2229,13 @@ impl PeerSync {
 
 		// Apply immediately
 		self.apply_shared_change(entry).await
+	}
+
+	/// Notes the place of a change that `peer` sent as it happened, after it was received.
+	///
+	/// The next catch-up with the peer then does not fetch it again.
+	pub async fn on_live_position(&self, peer: Uuid, position: LogPosition) -> Result<()> {
+		Ok(self.peer_log.advance_cursor(peer, position).await?)
 	}
 
 	/// Apply state change to database (internal version without retry trigger to prevent recursion)
@@ -2384,44 +2379,7 @@ impl PeerSync {
 		);
 
 		// Event-driven dependency resolution: check if any updates were waiting for THIS UUID
-		let waiting_updates = self.dependency_tracker.resolve(change.record_uuid).await;
-
-		if !waiting_updates.is_empty() {
-			debug!(
-				resolved_uuid = %change.record_uuid,
-				waiting_count = waiting_updates.len(),
-				"Resolving dependencies - retrying waiting updates"
-			);
-
-			// Retry ONLY the updates that were waiting for this specific dependency
-			for update in waiting_updates {
-				match update {
-					super::state::BufferedUpdate::StateChange(dependent_change) => {
-						// Box the recursive call to avoid infinite type size
-						if let Err(e) =
-							Box::pin(self.apply_state_change(dependent_change.clone())).await
-						{
-							warn!(
-								error = %e,
-								record_uuid = %dependent_change.record_uuid,
-								"Failed to apply dependent state change after resolving dependency"
-							);
-						}
-					}
-					super::state::BufferedUpdate::SharedChange(dependent_shared) => {
-						if let Err(e) =
-							Box::pin(self.apply_shared_change(dependent_shared.clone())).await
-						{
-							warn!(
-								error = %e,
-								record_uuid = %dependent_shared.record_uuid,
-								"Failed to apply dependent shared change after resolving dependency"
-							);
-						}
-					}
-				}
-			}
-		}
+		self.resolve_waiting(change.record_uuid).await;
 
 		// A deletion leaves nothing to fetch: tell the UI the record is gone.
 		if crate::infra::sync::is_deletion_state(&change.data) {
@@ -2474,8 +2432,61 @@ impl PeerSync {
 		Ok(())
 	}
 
+	/// Applies the updates that waited for the record `uuid`, and only those.
+	///
+	/// Works for both cross-type (entry → content_identity) and same-type dependencies.
+	/// Boxed, because applying one of them can resolve the next.
+	pub(super) fn resolve_waiting(&self, uuid: Uuid) -> futures::future::BoxFuture<'_, ()> {
+		Box::pin(async move {
+			for update in self.dependency_tracker.resolve(uuid).await {
+				let (record_uuid, result) = match update {
+					super::state::BufferedUpdate::StateChange(change) => {
+						(change.record_uuid, self.apply_state_change(change).await)
+					}
+					super::state::BufferedUpdate::SharedChange(entry) => {
+						(entry.record_uuid, self.apply_shared_change(entry).await)
+					}
+				};
+				if let Err(e) = result {
+					warn!(
+						error = %e,
+						record_uuid = %record_uuid,
+						resolved_uuid = %uuid,
+						"Failed to apply dependent change after resolving dependency"
+					);
+				}
+			}
+		})
+	}
+
+	/// Whether `entry` changes the record it is about: last write wins, except for a model
+	/// that joins versions itself.
+	async fn is_news(&self, entry: &SharedChangeEntry) -> Result<bool> {
+		if registry::joins_versions(&entry.model_type).await {
+			return Ok(true);
+		}
+		let applied = self
+			.peer_log
+			.get_latest_hlc_for_record(entry.record_uuid)
+			.await?;
+		Ok(applied.is_none_or(|applied| entry.hlc > applied))
+	}
+
 	/// Apply shared change to database with conflict resolution
+	///
+	/// A change that cannot be applied now stays in the log and is tried again, so it does
+	/// not hold up the changes after it. An error means that not even the log took it.
 	pub(super) async fn apply_shared_change(&self, entry: SharedChangeEntry) -> Result<()> {
+		self.apply_shared_change_or_wait(entry, false).await
+	}
+
+	/// With `track`, a change that already waits in the log is also registered for the
+	/// record it misses, which only the memory of the daemon knows.
+	async fn apply_shared_change_or_wait(
+		&self,
+		entry: SharedChangeEntry,
+		track: bool,
+	) -> Result<()> {
 		// Record start time for latency tracking
 		let start_time = std::time::Instant::now();
 
@@ -2486,46 +2497,40 @@ impl PeerSync {
 			"Applying shared change"
 		);
 
-		// HLC conflict resolution: check if we already have a more recent change for this record
-		let joins = crate::infra::sync::registry::joins_versions(&entry.model_type).await;
-		if let Some(existing_hlc) = self
-			.peer_log
-			.get_latest_hlc_for_record(entry.record_uuid)
-			.await?
-			.filter(|_| !joins)
-		{
-			if entry.hlc <= existing_hlc {
-				debug!(
-					incoming_hlc = %entry.hlc,
-					existing_hlc = %existing_hlc,
-					record_uuid = %entry.record_uuid,
-					"Ignoring incoming change with older or equal HLC"
-				);
-				return Ok(());
+		if !registry::is_shared(&entry.model_type).await {
+			if self.peer_log.keep_unknown(&entry).await? {
+				debug!(model_type = %entry.model_type, hlc = %entry.hlc, "Kept a change of an unknown model for a later version");
+			} else {
+				debug!(model_type = %entry.model_type, hlc = %entry.hlc, "No room for a change of an unknown model, a later version will fetch its state");
 			}
+			return Ok(());
 		}
 
-		self.apply_to_model(entry.clone()).await.map_err(|e| {
-			// Record error metrics (spawn async task)
-			let metrics = self.metrics.clone();
-			let model_type = entry.model_type.clone();
-			let error_msg = format!("Failed to apply shared change: {}", e);
-			tokio::spawn(async move {
-				let _ = metrics
-					.record_error(
-						super::metrics::ErrorEvent::new("apply".to_string(), error_msg)
-							.with_model_type(model_type),
-					)
-					.await;
-			});
-			anyhow::anyhow!("Failed to apply shared change: {}", e)
-		})?;
+		// HLC conflict resolution: check if we already have a more recent change for this record
+		if !self.is_news(&entry).await? {
+			debug!(
+				incoming_hlc = %entry.hlc,
+				record_uuid = %entry.record_uuid,
+				"Ignoring incoming change with older or equal HLC"
+			);
+			self.peer_log.settle(entry.hlc).await?;
+			self.resolve_waiting(entry.record_uuid).await;
+			return Ok(());
+		}
 
-		// Record this change in our peer log (track what we've applied)
-		self.peer_log
-			.append(entry.clone())
-			.await
-			.map_err(|e| anyhow::anyhow!("Failed to append to peer log: {}", e))?;
+		if let Err(error) = self.apply_to_model(entry.clone()).await {
+			return self.wait_in_log(entry, error, track).await;
+		}
+
+		// Record this change in our peer log (track what we've applied). A row of a full
+		// state can come without a clock, and then there is nothing to record.
+		if entry.hlc != HLC::ZERO {
+			self.peer_log
+				.append(entry.clone())
+				.await
+				.map_err(|e| anyhow::anyhow!("Failed to append to peer log: {}", e))?;
+			self.hlc_generator.lock().await.update(entry.hlc);
+		}
 
 		// Record metrics
 		self.metrics.record_changes_applied(1);
@@ -2534,46 +2539,7 @@ impl PeerSync {
 			.await;
 
 		// Event-driven dependency resolution: check if any updates were waiting for THIS UUID
-		// Works for both cross-type (entry → content_identity) and same-type dependencies
-		let waiting_updates = self.dependency_tracker.resolve(entry.record_uuid).await;
-
-		if !waiting_updates.is_empty() {
-			debug!(
-				resolved_uuid = %entry.record_uuid,
-				waiting_count = waiting_updates.len(),
-				"Resolving dependencies - retrying waiting updates"
-			);
-
-			// Retry ONLY the updates that were waiting for this specific dependency
-			for update in waiting_updates {
-				match update {
-					super::state::BufferedUpdate::StateChange(dependent_change) => {
-						// Box the recursive call to avoid infinite type size
-						if let Err(e) =
-							Box::pin(self.apply_state_change(dependent_change.clone())).await
-						{
-							warn!(
-								error = %e,
-								record_uuid = %dependent_change.record_uuid,
-								"Failed to apply dependent state change after resolving shared dependency"
-							);
-						}
-					}
-					super::state::BufferedUpdate::SharedChange(dependent_shared) => {
-						// Box the recursive call to avoid infinite type size
-						if let Err(e) =
-							Box::pin(self.apply_shared_change(dependent_shared.clone())).await
-						{
-							warn!(
-								error = %e,
-								record_uuid = %dependent_shared.record_uuid,
-								"Failed to apply dependent shared change after resolving shared dependency"
-							);
-						}
-					}
-				}
-			}
-		}
+		self.resolve_waiting(entry.record_uuid).await;
 
 		// Record latency
 		let latency_ms = start_time.elapsed().as_millis() as u64;
@@ -2586,51 +2552,8 @@ impl PeerSync {
 			"Shared change applied successfully"
 		);
 
-		// Update shared watermark
-		self.update_shared_watermark(entry.hlc).await?;
-
-		// Send ACK to sender for pruning
-		let sender_device_id = entry.hlc.device_id;
-		let up_to_hlc = entry.hlc;
-
-		// Don't send ACK to ourselves
-		if sender_device_id != self.device_id {
-			let ack_message = SyncMessage::AckSharedChanges {
-				library_id: self.library_id,
-				from_device: self.device_id,
-				up_to_hlc,
-			};
-
-			debug!(
-				sender = %sender_device_id,
-				hlc = %up_to_hlc,
-				"Sending ACK for shared change"
-			);
-
-			// Send ACK (don't fail the whole operation if ACK send fails)
-			if let Err(e) = self
-				.network
-				.send_sync_message(sender_device_id, ack_message)
-				.await
-			{
-				warn!(
-					sender = %sender_device_id,
-					hlc = %up_to_hlc,
-					error = %e,
-					"Failed to send ACK to sender (non-fatal)"
-				);
-			} else {
-				debug!(
-					sender = %sender_device_id,
-					hlc = %up_to_hlc,
-					"ACK sent successfully"
-				);
-			}
-		}
-
 		// Emit resource event for UI reactivity using ResourceManager
 		// This ensures proper resource format (Location, etc.) instead of raw DB model
-		use crate::infra::sync::peer_log::ChangeType;
 		match entry.change_type {
 			ChangeType::Delete => {
 				self.event_bus.emit(Event::ResourceDeleted {
@@ -2658,6 +2581,157 @@ impl PeerSync {
 		}
 
 		Ok(())
+	}
+
+	/// Keeps a change that could not be applied in the log until it can.
+	async fn wait_in_log(
+		&self,
+		entry: SharedChangeEntry,
+		error: ApplyError,
+		track: bool,
+	) -> Result<()> {
+		// Without a clock it cannot be logged. The next full state has it again.
+		let new = entry.hlc == HLC::ZERO || self.peer_log.append_pending(&entry).await?;
+		let error = error.to_string();
+		let missing = super::dependency::extract_missing_dependency_uuid(&error);
+		if error.contains("Sync dependency missing") || error.contains("FOREIGN KEY constraint") {
+			debug!(
+				record_uuid = %entry.record_uuid,
+				model_type = %entry.model_type,
+				missing_uuid = ?missing,
+				%error,
+				"Shared change waits for a record that is not here yet"
+			);
+			if let Some(missing) = missing.filter(|_| new || track) {
+				self.dependency_tracker
+					.add_dependency(missing, super::state::BufferedUpdate::SharedChange(entry))
+					.await;
+			}
+			return Ok(());
+		}
+
+		warn!(
+			record_uuid = %entry.record_uuid,
+			model_type = %entry.model_type,
+			hlc = %entry.hlc,
+			%error,
+			"Could not apply a shared change, it stays in the log and is tried again"
+		);
+		let _ = self
+			.metrics
+			.record_error(
+				super::metrics::ErrorEvent::new(
+					"apply".to_string(),
+					format!("Failed to apply shared change: {error}"),
+				)
+				.with_model_type(entry.model_type),
+			)
+			.await;
+		Ok(())
+	}
+
+	/// Applies the changes that wait in the log, parents before children.
+	///
+	/// The dependency tracker already applies a change as soon as the record it misses
+	/// arrives, but it forgets everything with the daemon. So this runs at the start, with
+	/// `now`, and as a safety net after a catch-up, at most every [`RETRY_INTERVAL`].
+	pub(super) async fn retry_pending(&self, now: bool) -> Result<()> {
+		let mut last = self.last_retry.lock().await;
+		if !now && last.is_some_and(|last| last.elapsed() < RETRY_INTERVAL) {
+			return Ok(());
+		}
+
+		let waiting = self.peer_log.pending_models().await?;
+		let mut models = registry::compute_registry_sync_order()
+			.await
+			.unwrap_or_default();
+		models.retain(|model| waiting.contains(model));
+		let unordered = waiting.into_iter().filter(|model| !models.contains(model));
+		let unordered: Vec<_> = unordered.collect();
+		for model in models.into_iter().chain(unordered) {
+			let mut after = None;
+			while registry::is_shared(&model).await {
+				let page = self.peer_log.pending(&model, after, 500).await?;
+				let Some(end) = page.last() else { break };
+				after = Some(end.hlc);
+				for entry in page {
+					self.apply_shared_change_or_wait(entry, now).await?;
+				}
+			}
+		}
+
+		for model in self.peer_log.unknown_models().await? {
+			if registry::is_shared(&model).await {
+				let incomplete = self.peer_log.adopt_model(&model).await?;
+				info!(
+					model_type = %model,
+					fetch_state = incomplete,
+					"This version knows a model that was unknown before"
+				);
+			}
+		}
+		*last = Some(std::time::Instant::now());
+		Ok(())
+	}
+
+	/// Applies a row of the full state of a peer.
+	///
+	/// The state shows the last version of a record, so its clock is that of the change
+	/// which made that version. A peer on 3.20 or older sends no clock, and a record that
+	/// was never logged has none: the row is then only taken if the record is not here.
+	pub(super) async fn apply_state_row(
+		&self,
+		entry: SharedChangeEntry,
+	) -> Result<StateRow, PeerLogError> {
+		let applied = self.peer_log.record_clock(entry.record_uuid).await?;
+		let joins = registry::joins_versions(&entry.model_type).await;
+		let deletes = entry.change_type == ChangeType::Delete;
+		if let Some(applied) = applied.filter(|_| !joins) {
+			let clocked = entry.hlc != HLC::ZERO;
+			let older = entry.hlc < applied.hlc && clocked;
+			let same = entry.hlc <= applied.hlc;
+			// The same version can still be missing: records were lost before 3.8.1.
+			if older
+				|| same
+					&& (deletes
+						|| applied.deleted
+						|| self.has_record(&entry.model_type, entry.record_uuid).await)
+			{
+				return Ok(StateRow::Known);
+			}
+		}
+
+		// What is new here must also reach the devices that only follow our log.
+		let newer = applied.is_none_or(|applied| entry.hlc > applied.hlc);
+		let logged = newer
+			&& entry.hlc != HLC::ZERO
+			&& (applied.is_some()
+				|| !deletes && !self.has_record(&entry.model_type, entry.record_uuid).await)
+			&& self.peer_log.is_read().await?;
+
+		if let Err(error) = self.apply_to_model(entry.clone()).await {
+			self.wait_in_log(entry, error, false)
+				.await
+				.map_err(|e| PeerLogError::QueryError(e.to_string()))?;
+			return Ok(StateRow::Known);
+		}
+		if logged {
+			self.peer_log.append(entry.clone()).await?;
+		}
+		self.resolve_waiting(entry.record_uuid).await;
+		Ok(StateRow::Applied {
+			remember: newer && !logged && entry.hlc != HLC::ZERO,
+		})
+	}
+
+	/// Whether a shared record is in the library. False for a model that is never looked up
+	/// by its UUID, so its rows are written again.
+	async fn has_record(&self, model_type: &str, uuid: Uuid) -> bool {
+		// The registry is keyed by model type, despite the lookup's parameter name.
+		!matches!(
+			registry::lookup_id_by_uuid(model_type, uuid, self.db.clone()).await,
+			Ok(None)
+		)
 	}
 
 	/// Hands a shared change to its model through the registry.
@@ -2699,28 +2773,29 @@ impl PeerSync {
 		data: serde_json::Value,
 		after: HLC,
 	) -> Result<()> {
-		let hlc = {
-			let generator = self.hlc_generator.lock().await;
-			generator.update(after);
-			generator.next()
+		let entries = {
+			let clock = self.hlc_generator.lock().await;
+			self.peer_log
+				.append_local(
+					&clock,
+					model_type,
+					ChangeType::Update,
+					vec![(record_uuid, data)],
+					Some(after),
+				)
+				.await?
 		};
-		let entry = SharedChangeEntry {
-			hlc,
-			model_type: model_type.to_string(),
-			record_uuid,
-			change_type: crate::infra::sync::ChangeType::Update,
-			data,
-		};
-		self.peer_log.append(entry.clone()).await?;
-		self.sync_events
-			.emit(crate::infra::sync::SyncEvent::SharedChange {
-				library_id: self.library_id,
-				entry,
-			});
+		for entry in entries {
+			self.sync_events
+				.emit(crate::infra::sync::SyncEvent::SharedChange {
+					library_id: self.library_id,
+					entry,
+				});
+		}
 		Ok(())
 	}
 
-	/// Record ACK from peer and prune
+	/// Record ACK from a peer on 3.20 or older and prune
 	pub async fn on_ack_received(&self, peer_id: Uuid, up_to_hlc: HLC) -> Result<()> {
 		// Don't record ACKs from ourselves (defense in depth)
 		if peer_id == self.device_id {
@@ -2955,7 +3030,92 @@ impl PeerSync {
 		Ok(tombstones.into_iter().map(|t| t.record_uuid).collect())
 	}
 
-	/// Get shared changes from peer log (SharedChangeRequest)
+	/// Answers a `SharedChangeRequest` of `peer`
+	///
+	/// With a cursor the peer gets what it has not received from this device, and the
+	/// cursor confirms the rest, so the log can drop it. Without one it runs 3.20 or older
+	/// and gets what is newer than its clock.
+	///
+	/// An answer to a cursor is filled within its frame, never cut to it afterwards: its
+	/// position confirms everything it holds.
+	pub async fn answer_shared_request(
+		&self,
+		peer: Uuid,
+		since_hlc: Option<HLC>,
+		cursor: Option<LogCursor>,
+		limit: usize,
+	) -> Result<SyncMessage> {
+		let Some(cursor) = cursor else {
+			self.peer_log.drop_receipt_by_position(peer).await?;
+			let (entries, has_more) = self.get_shared_changes(since_hlc, limit).await?;
+			let current_state = match since_hlc {
+				Some(_) => None,
+				None => Some(self.get_full_shared_state().await?),
+			};
+			return Ok(SyncMessage::SharedChangeResponse {
+				library_id: self.library_id,
+				entries,
+				current_state,
+				has_more,
+				position: None,
+				deleted: Vec::new(),
+				start_over: false,
+			});
+		};
+
+		if limit == 0 {
+			return Err(anyhow::anyhow!("shared changes limit must be > 0"));
+		}
+		// The start comes before the state: a change in between is then in the state and is
+		// sent again later, not left out.
+		let start = self.peer_log.start_page(peer, cursor).await?;
+		let mut current_state = None;
+		if start.needs_state {
+			info!(%peer, "A peer needs the full shared state");
+			if since_hlc.is_some() {
+				// The peer reads no more than a page now, and the state can be larger.
+				return Ok(SyncMessage::SharedChangeResponse {
+					library_id: self.library_id,
+					entries: Vec::new(),
+					current_state: None,
+					has_more: true,
+					position: None,
+					deleted: Vec::new(),
+					start_over: true,
+				});
+			}
+			current_state = Some(self.get_full_shared_state().await?);
+		}
+		let room = frames::shared_room(since_hlc, current_state.as_ref())?;
+		let page = self.peer_log.fill_page(start, limit, room).await?;
+		// The model decides itself what a deletion means, and never drops a row.
+		let mut deleted = Vec::with_capacity(page.deleted.len());
+		for record in page.deleted {
+			if !registry::joins_versions(&record.model_type).await {
+				deleted.push(record);
+			}
+		}
+		let pruned = self.peer_log.prune_acked().await?;
+		debug!(
+			%peer,
+			entries = page.entries.len(),
+			deleted = deleted.len(),
+			has_more = page.has_more,
+			pruned,
+			"Read the log for a peer"
+		);
+		Ok(SyncMessage::SharedChangeResponse {
+			library_id: self.library_id,
+			entries: page.entries,
+			current_state,
+			has_more: page.has_more,
+			position: Some(page.position),
+			deleted,
+			start_over: false,
+		})
+	}
+
+	/// Get shared changes from peer log by clock, for a peer on 3.20 or older
 	pub async fn get_shared_changes(
 		&self,
 		since_hlc: Option<HLC>,
@@ -3002,8 +3162,15 @@ impl PeerSync {
 	/// to a new device during initial sync. This ensures pre-sync data is included.
 	///
 	/// This is fully generic - uses the registry to discover and query all shared models.
+	///
+	/// Each row has the clock of its last change, if there is one, so that the receiver can
+	/// tell which of two versions is newer.
 	pub async fn get_full_shared_state(&self) -> Result<serde_json::Value> {
 		debug!("Querying full shared resource state for backfill");
+
+		// Before the rows: a row can be newer than its clock says, which the next change in
+		// the log corrects, but it must never be older.
+		let clocks = self.peer_log.record_clocks().await?;
 
 		// Query all shared models through the registry (fully generic)
 		// Use large limit for full state snapshot (no pagination here since it's a fallback)
@@ -3029,10 +3196,15 @@ impl PeerSync {
 			let records_json: Vec<serde_json::Value> = records
 				.into_iter()
 				.map(|(uuid, data, _ts)| {
-					serde_json::json!({
+					let mut row = serde_json::json!({
 						"uuid": uuid,
 						"data": data
-					})
+					});
+					if let Some(hlc) = clocks.get(&uuid) {
+						// As text: one more object in each row costs far more memory.
+						row["hlc"] = serde_json::json!(hlc.to_string());
+					}
+					row
 				})
 				.collect();
 
@@ -3212,6 +3384,7 @@ impl PeerSync {
 				&self.db,
 				&self.config,
 				&self.metrics,
+				&self.peer_log,
 			)
 			.await
 			{
