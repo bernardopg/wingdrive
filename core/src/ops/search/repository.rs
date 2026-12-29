@@ -243,7 +243,7 @@ impl<'a> VectorRepository<'a> {
 				locations = locations.filter(location::Column::Uuid.eq(*location_id));
 			}
 			SearchScope::Path { path } => {
-				if !path.is_local() && path.device_slug() != Some(local.slug.as_str()) {
+				if !path.is_local() {
 					return Ok(HashMap::new());
 				}
 				let Some(path) = path.path() else {

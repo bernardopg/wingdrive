@@ -1548,6 +1548,7 @@ fn an_address_from_the_list_works_when_the_library_renamed_this_device() {
 	let mut device: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
 	assert_ne!(device["slug"], "renamed-here");
 	device["library_slug_overrides"] = serde_json::json!({ library: "renamed-here" });
+	let this_device = device["id"].as_str().expect("a device ID").to_string();
 	fs::write(&file, device.to_string()).unwrap();
 	let _daemon = Daemon::start_in(base.path(), instance.clone(), test_tempdir());
 
@@ -1564,13 +1565,16 @@ fn an_address_from_the_list_works_when_the_library_renamed_this_device() {
 		.iter()
 		.map(|location| {
 			let place = &location["wing_path"]["Physical"];
-			assert_eq!(place["device_slug"], "renamed-here", "{location}");
-			format!("local://renamed-here/{}", place["path"].as_str().unwrap())
+			// Another device has the slug that this one would have.
+			assert_eq!(place["device_slug"], this_device, "{location}");
+			format!("local://{this_device}/{}", place["path"].as_str().unwrap())
 		})
 		.filter(|address| address.contains(files.path().to_str().unwrap()))
 		.collect();
 	addresses.sort();
 	let [left, right] = addresses.try_into().unwrap();
+	// The slug that the library gave this device means it too.
+	let right = right.replacen(&this_device, "renamed-here", 1);
 
 	let compared = json(&["file", "compare", &left, &right]);
 	assert_eq!(compared["identical"], 1, "{compared}");

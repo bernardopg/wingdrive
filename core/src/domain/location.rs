@@ -306,7 +306,8 @@ impl Identifiable for Location {
 			// context when needed, here we use Uuid::nil as a placeholder.
 			let library_id = Uuid::nil();
 
-			let wing_path = WingPath::from_stored_location(&device_model.slug, &dir_path.path);
+			let wing_path =
+				WingPath::from_stored_location(&device_model.path_name(), &dir_path.path);
 
 			results.push(Location {
 				is_available: crate::service::stale::is_available(db, loc.uuid).await?,

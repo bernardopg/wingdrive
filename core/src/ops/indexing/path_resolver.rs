@@ -19,6 +19,7 @@ use crate::{
 		entry::{self, EntryKind},
 		location, DirectoryPaths, Entry,
 	},
+	library::DeviceNames,
 };
 
 /// How many ids go into one `IN` list; SQLite limits the variables of a statement.
@@ -452,15 +453,16 @@ impl PathResolver {
 			.to_str()
 			.filter(|path| path.contains("://"))
 			.and_then(|path| WingPath::from_uri(path).ok());
-		Ok(match parsed {
-			Some(WingPath::Physical { device_slug, path })
-				if Self::is_slug_of_this_device(db, &device_slug).await? =>
-			{
-				WingPath::local(path)
-			}
-			Some(address) => address,
-			None => WingPath::local(path),
-		})
+		let Some(mut address) = parsed else {
+			return Ok(WingPath::local(path));
+		};
+		if let WingPath::Physical { device_slug, .. } = &mut address {
+			*device_slug = DeviceNames::load(db)
+				.await?
+				.resolve(device_slug)
+				.map_err(|ambiguous| DbErr::Custom(ambiguous.to_string()))?;
+		}
+		Ok(address)
 	}
 
 	/// The path on this device that `path` names, or the reason why there is none.
@@ -468,25 +470,6 @@ impl PathResolver {
 		let address = Self::address(db, path).await.map_err(|e| e.to_string())?;
 		let local = address.as_local_path().map(Path::to_path_buf);
 		local.ok_or_else(|| format!("{address} is not on this device"))
-	}
-
-	/// Whether `slug` means this device in the library of `db`.
-	///
-	/// A library can know this device by a slug of its own, when another member already had the
-	/// same one. `WingPath::is_local` has no library to ask, so it does not know that slug.
-	pub async fn is_slug_of_this_device<C: ConnectionTrait>(
-		db: &C,
-		slug: &str,
-	) -> Result<bool, DbErr> {
-		if WingPath::physical(slug.to_string(), "").is_local() {
-			return Ok(true);
-		}
-		let named_so = device::Entity::find()
-			.filter(device::Column::Uuid.eq(crate::device::get_current_device_id()))
-			.filter(device::Column::Slug.eq(slug))
-			.count(db)
-			.await?;
-		Ok(named_so > 0)
 	}
 
 	/// Resolve an WingPath to its entry in the database (reverse lookup)

@@ -19,7 +19,7 @@ use crate::infra::extension::WasmJob;
 use crate::{
 	context::CoreContext,
 	infra::event::{Event, EventBus},
-	library::Library,
+	library::{DeviceNames, Library},
 };
 use async_trait::async_trait;
 
@@ -106,13 +106,17 @@ fn row_resumable(job_name: &str, state: &[u8]) -> Option<bool> {
 	REGISTRY.resumable(job_name)
 }
 
-/// Restores the job of a stored row.
-fn job_from_row(job_name: &str, state: &[u8]) -> JobResult<Box<dyn ErasedJob>> {
+/// Restores the job of a stored row. `names` are those of its library.
+fn job_from_row(
+	job_name: &str,
+	state: &[u8],
+	names: &DeviceNames,
+) -> JobResult<Box<dyn ErasedJob>> {
 	#[cfg(feature = "wasm")]
 	if let Some(job) = WasmJob::from_row(job_name, state) {
 		return Ok(Box::new(job));
 	}
-	REGISTRY.deserialize_job(job_name, state)
+	names.read_saved(|| REGISTRY.deserialize_job(job_name, state))
 }
 
 /// Job logs untouched for this long are deleted when the library opens. Every
@@ -1605,6 +1609,7 @@ impl JobManager {
 		if !interrupted.is_empty() {
 			info!("{} interrupted job rows to reconcile", interrupted.len());
 		}
+		let names = DeviceNames::of_library(&self.context, Some(self.library_id)).await?;
 		for job_record in interrupted {
 			if let Ok(job_id) = job_record.id.parse::<Uuid>().map(JobId) {
 				match row_resumable(&job_record.name, &job_record.state) {
@@ -1625,7 +1630,7 @@ impl JobManager {
 				}
 
 				info!("Resuming job {}: {}", job_id, job_record.name);
-				match job_from_row(&job_record.name, &job_record.state) {
+				match job_from_row(&job_record.name, &job_record.state, &names) {
 					Ok(erased_job) => {
 						debug!("Successfully deserialized job {}", job_id);
 						info!(
@@ -2286,7 +2291,8 @@ impl JobManager {
 				job_id,
 				job_state.len()
 			);
-			let erased_job = job_from_row(&job_name, &job_state)?;
+			let names = DeviceNames::of_library(&self.context, Some(self.library_id)).await?;
+			let erased_job = job_from_row(&job_name, &job_state, &names)?;
 			info!("RESUME_STATE_LOAD: Job {} successfully deserialized {} bytes of state (manual resume)",
 				job_id, job_state.len());
 

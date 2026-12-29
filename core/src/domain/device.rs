@@ -1316,7 +1316,8 @@ impl TryFrom<entities::device::Model> for Device {
 		Ok(Device {
 			id: model.uuid,
 			name: model.name,
-			slug: model.slug,
+			// The name in paths, so that a client finds the device of a path in the list.
+			slug: crate::domain::WingPath::device_name(model.uuid, &model.slug),
 			os: parse_operating_system(&model.os),
 			os_version: model.os_version,
 			hardware_model: model.hardware_model,

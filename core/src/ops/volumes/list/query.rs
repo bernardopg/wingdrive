@@ -174,7 +174,7 @@ impl LibraryQuery for VolumeListQuery {
 		// Fetch all devices to get slugs
 		let devices = entities::device::Entity::find().all(db).await?;
 		let device_slug_map: HashMap<Uuid, String> =
-			devices.into_iter().map(|d| (d.uuid, d.slug)).collect();
+			devices.iter().map(|d| (d.uuid, d.path_name())).collect();
 
 		// Create a map of tracked volumes by fingerprint
 		let mut tracked_map: HashMap<String, entities::volume::Model> = tracked_volumes

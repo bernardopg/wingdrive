@@ -56,6 +56,13 @@ impl Related<super::location::Entity> for Entity {
 
 impl ActiveModelBehavior for ActiveModel {}
 
+impl Model {
+	/// What paths call this device.
+	pub fn path_name(&self) -> String {
+		crate::domain::WingPath::device_name(self.uuid, &self.slug)
+	}
+}
+
 // Syncable Implementation
 impl crate::infra::sync::Syncable for Model {
 	const SYNC_MODEL: &'static str = "device";

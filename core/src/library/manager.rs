@@ -1301,6 +1301,12 @@ impl LibraryManager {
 					library.id(),
 					existing_device.slug
 				);
+				// The next start then knows from the beginning that the slug is ambiguous.
+				self.device_manager
+					.set_library_slug(library.id(), existing_device.slug.clone())
+					.map_err(|e| {
+						LibraryError::Other(format!("Failed to set library-specific slug: {}", e))
+					})?;
 				None
 			} else {
 				info!(
@@ -1797,7 +1803,7 @@ impl LibraryManager {
 			}
 		};
 
-		let device_slug = device.slug.clone();
+		let device_slug = device.path_name();
 		let device_id = device.id;
 
 		// Create location manager

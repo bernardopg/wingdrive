@@ -509,14 +509,14 @@ impl LocationManager {
 		Ok(())
 	}
 
-	/// Get device slug from device ID
+	/// What paths call the device with this ID
 	async fn get_device_slug(&self, library: &Library, device_id: i32) -> LocationResult<String> {
 		let device = entities::device::Entity::find_by_id(device_id)
 			.one(library.db().conn())
 			.await?
 			.ok_or_else(|| LocationError::Other(format!("Device {} not found", device_id)))?;
 
-		Ok(device.slug)
+		Ok(device.path_name())
 	}
 
 	/// Validate a physical filesystem path before creating a location
