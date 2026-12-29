@@ -35,7 +35,7 @@ mod platform;
 #[path = "lock/windows.rs"]
 mod platform;
 
-const LOCK_FILENAME: &str = ".winglibrary.lock";
+pub(super) const LOCK_FILENAME: &str = ".winglibrary.lock";
 
 /// How long a lock that is taken is tried again before the library counts as in use.
 ///
@@ -117,7 +117,31 @@ impl LibraryLock {
 	/// It waits up to `PATIENCE`, and for as long as a network filesystem does not
 	/// answer, so async code calls it through `spawn_blocking`.
 	pub fn acquire(library_path: &Path) -> Result<Self> {
-		Self::acquire_with(library_path, platform::attempt)
+		let acquired = Self::acquire_with(library_path, platform::attempt);
+		if matches!(acquired, Err(LibraryError::AlreadyInUse)) {
+			let owner = Self::read_lock_info(library_path).ok().flatten();
+			warn!(
+				process_id = owner.map(|owner| owner.process_id),
+				"{} is in use",
+				library_path.display()
+			);
+		}
+		acquired
+	}
+
+	/// Takes the lock if nobody has it, and logs nothing if somebody does.
+	///
+	/// For a caller that asks again and again. Like `acquire`, it can wait for a network
+	/// filesystem.
+	pub(super) fn acquire_if_free(library_path: &Path) -> Result<Option<Self>> {
+		if Self::is_locked(library_path) {
+			return Ok(None);
+		}
+		match Self::acquire_with(library_path, platform::attempt) {
+			Ok(lock) => Ok(Some(lock)),
+			Err(LibraryError::AlreadyInUse) => Ok(None),
+			Err(e) => Err(e),
+		}
 	}
 
 	/// `attempt` returns `None` while someone else has the file. Its flag marks the
@@ -142,16 +166,17 @@ impl LibraryLock {
 
 			let owner = Self::read_lock_info(library_path).ok().flatten();
 			// This process keeps its libraries open, so waiting for itself is pointless.
-			if last || owner.as_ref().is_some_and(LockInfo::is_of_this_run) {
-				warn!(
-					process_id = owner.as_ref().map(|owner| owner.process_id),
-					"{} is in use",
-					library_path.display()
-				);
+			if last || owner.is_some_and(|owner| owner.is_of_this_run()) {
 				return Err(LibraryError::AlreadyInUse);
 			}
 			std::thread::sleep(RETRY_INTERVAL);
 		}
+	}
+
+	/// The library stays where it is, but the path to it that the lock was taken with goes
+	/// away. Without this, `release` would not find its file.
+	pub(super) fn moved_to(&mut self, library_path: &Path) {
+		self.path = library_path.join(LOCK_FILENAME);
 	}
 
 	/// Whether a process has the library open, this one included.

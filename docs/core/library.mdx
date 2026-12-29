@@ -17,7 +17,7 @@ The **LibraryManager** creates, opens, and discovers libraries on your system. E
 
 ## Working with Libraries
 
-Create a library with `create_library("My Photos", None)`. Omit the path to use your default libraries directory. Open an existing library with `open_library()` by providing its path. The manager takes the library lock and loads configuration before returning the instance.
+Create a library with `create_library("My Photos", None)`. Omit the path to use your default libraries directory. The manager takes the library lock before it writes the first file. Open an existing library with `open_library()` by providing its path. The manager takes the library lock and loads configuration before returning the instance.
 
 Scan your system for libraries with `scan_for_libraries()`. This searches common locations and returns metadata without opening each library.
 
@@ -27,11 +27,36 @@ Only one process can have a library open. A second daemon, server or app that tr
 
 The operating system keeps this lock, on the file `.winglibrary.lock` in the library folder: `flock` on Linux, macOS, Android and iOS, and a share mode on Windows. The system releases the lock when the process ends, also after a crash, `kill -9` or `docker kill`. The library then opens again at once. A lock file that stays behind after a crash locks nothing, and you do not have to delete it.
 
+A daemon that finds a library of its libraries folder in use opens it by itself when the other process lets go of it. That is when the process ends, crashes or closes the library. The daemon asks again after one second, and then after longer pauses of up to 30 seconds. The log says once that the library is in use. When it opens, clients get the `LibraryOpened` event and the app shows it. If you restart the first daemon, the one that waits can be faster, and then the first one waits. These libraries do not open by themselves:
+
+- One with a password. You enter the password when the library is free.
+- One that you opened and closed again on this daemon in the meantime.
+- One outside the libraries folder. You get the message that it is in use, and open it again later.
+
 <Warning>
 Do not delete the lock file of a library in use. On Linux and macOS that lets a second process in, and the two overwrite each other's work. Windows refuses to delete it.
 </Warning>
 
 The file names the process, the device and the time, so you can find out who has the library.
+
+### Creating and Deleting
+
+Two daemons can watch the same libraries folder, so neither may show a library that the other one has half created or half deleted. A folder counts as a library only while it has a `library.json`. A new library gets that file last, and a deleted one loses it first. In between, a marker file stands in its place. The lock is there before the first file of a new library and stays until the last file of a deleted one is gone.
+
+A crash can cut a creation or a deletion. The next daemon that finds the folder decides by what is in it:
+
+| In the library folder | What it is | What WingDrive does |
+| --- | --- | --- |
+| `library.json` | A library | Opens it. No cleanup touches a folder that has this file |
+| `.winglibrary.creating` | A library that was never finished | Removes the folder |
+| `.winglibrary.deleting` | A library that you deleted | Finishes the deletion |
+| Only `.winglibrary.lock` | The first or the last moment of the two above | Removes the folder |
+| Nothing | The same, or the mount point of a disk that is not there | Leaves it alone |
+| Other files, but no `library.json` and no marker | A damaged library | Reports it and changes nothing |
+
+It removes a folder only when it can take the lock, so never one that another process still works on.
+
+If the library folder is a symbolic link, a deletion removes the link and leaves the files behind it where they are. If a disk is mounted on the library folder, a deletion removes the files on that disk and leaves the empty folder.
 
 ### Libraries on Network Folders and Other Filesystems
 
@@ -40,7 +65,7 @@ The file names the process, the device and the time, so you can find out who has
 | Local disk, Docker volume or bind mount | Every other process on the computer, in containers too |
 | NFS mount whose server keeps locks | Every other process, on other computers too |
 | SMB mount with the option `nobrl` | Processes on the same computer. Another computer is **not** noticed, and both open the library at the same time |
-| SMB mount with the default options of Linux | The library does not open. SQLite answers "database is locked", and a new library leaves a half created folder behind |
+| SMB mount with the default options of Linux | The library does not open. SQLite answers "database is locked". Version 3.19.0 also left the half created folder of a new library behind |
 | Mount that keeps locks on one computer only, such as `sshfs`, NFS with `nolock` or a folder that Docker Desktop shares with its virtual machine | Processes on the same computer or virtual machine. Another one is **not** noticed |
 | Filesystem that refuses `flock` | Processes on the same computer outside containers, by the content of the lock file, also when the owner got a lock that this process cannot test. Another computer or container is **not** noticed |
 | Filesystem that refuses every lock, such as NFS without a lock service | The library does not open. SQLite needs locks too and answers "database is locked" |
@@ -51,9 +76,16 @@ Do not keep a library on an SMB share. This was measured on 27 December 2026 wit
 
 After a computer loses its connection or power, a file server can keep its lock for a while. NFS version 4 servers usually wait about 90 seconds.
 
-### Next to an Older Version
+### Update Every Computer That Shares the Folder
 
-Versions up to 3.18 only wrote the file. They take over a library whose file is more than an hour old, and one container can take it from another at any time. This version still recognizes a running older daemon on the same computer and leaves its library alone, but not one in another container. An older daemon that starts second can still take the library from this version in the same way, except on Windows. Do not run two versions on one library.
+If several computers, servers or containers use one libraries folder, stop WingDrive on all of them, update all of them, and only then start the first one again. One that keeps an older version can still damage the work of the others:
+
+| Version of the other one | What can go wrong |
+| --- | --- |
+| Up to 3.18 | It takes over a library that is in use when the lock file is more than an hour old, and one container can take it from another at any time. Two processes then write to one library. Windows is the exception: it does not let the older version delete the file |
+| 3.19 and 3.20 | It respects the lock of a library in use. But it creates the folder of a new library before it takes the lock, and gives the lock back before it deletes one. A newer daemon can then find half a library. It also does not open a library by itself when the other process ends, and it reports a folder with one of the two markers as damaged |
+
+This version recognizes a running older daemon on the same computer and leaves its library alone, but not one of version 3.18 or older in another container.
 
 ## Password-protected libraries
 

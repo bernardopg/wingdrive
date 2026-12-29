@@ -15,10 +15,6 @@ pub enum LibraryError {
 	#[error("Library is already in use by another process")]
 	AlreadyInUse,
 
-	/// Stale lock file detected
-	#[error("Stale lock file detected - library may have crashed previously")]
-	StaleLock,
-
 	/// Not a valid library directory
 	#[error("Not a valid library directory: {0}")]
 	NotALibrary(PathBuf),
