@@ -13,6 +13,8 @@ use serde::{de::VariantAccess, Deserialize, Serialize};
 use specta::Type;
 use thiserror::Error;
 
+use crate::ops::files::copy::strategy::PARTIAL_PREFIX;
+
 #[derive(Error, Debug)]
 pub enum Error {
 	#[error("invalid indexer rule kind integer: {0}")]
@@ -641,6 +643,19 @@ pub static NO_UNDO_STASHES: Lazy<SystemIndexerRule> = Lazy::new(|| SystemIndexer
 	.expect("valid")],
 });
 
+/// The file of a copy that is still written (`.wing-part-<id>`, `ops::files::copy`). It is not a
+/// file yet: nobody verified it, and counting it would show a second copy of its source that the
+/// next failure takes away.
+pub static NO_UNFINISHED_COPIES: Lazy<SystemIndexerRule> = Lazy::new(|| SystemIndexerRule {
+	name: "No unfinished copies",
+	default: true,
+	rules: vec![RulePerKind::new_reject_files_by_globs_str([format!(
+		"**/{PARTIAL_PREFIX}{}",
+		"[0-9a-f]".repeat(32)
+	)])
+	.expect("valid")],
+});
+
 pub static NO_HIDDEN: Lazy<SystemIndexerRule> = Lazy::new(|| SystemIndexerRule {
 	name: "No Hidden files",
 	default: false,
@@ -751,7 +766,8 @@ impl RuleToggles {
 	/// All rules disabled, so the indexer sees every file on disk.
 	///
 	/// File sync and smart copy need this: a file filtered by a browsing rule is
-	/// indistinguishable from a missing one. `NEVER_INDEX` and `NO_UNDO_STASHES` still apply.
+	/// indistinguishable from a missing one. `NEVER_INDEX`, `NO_UNDO_STASHES` and
+	/// `NO_UNFINISHED_COPIES` still apply.
 	pub fn complete() -> Self {
 		Self {
 			exclude_globs: Vec::new(),
@@ -877,6 +893,7 @@ pub async fn build_default_ruler(
 	#[cfg(target_family = "unix")]
 	base.push((&*NEVER_INDEX).into());
 	base.push((&*NO_UNDO_STASHES).into());
+	base.push((&*NO_UNFINISHED_COPIES).into());
 	if toggles.no_system_files {
 		base.push((&*NO_SYSTEM_FILES).into());
 	}
@@ -958,6 +975,23 @@ mod tests {
 		}
 		assert!(matches!(
 			decision(RuleToggles::complete(), "/project/photos/.wing-undone").await,
+			RulerDecision::Accept
+		));
+	}
+
+	#[tokio::test]
+	async fn an_unfinished_copy_is_not_a_file_yet() {
+		let partial = crate::ops::files::copy::strategy::partial_path(Path::new("/project/a.jpg"));
+		let partial = partial.to_str().unwrap();
+		for toggles in [RuleToggles::default(), RuleToggles::complete()] {
+			assert!(matches!(
+				decision(toggles, partial).await,
+				RulerDecision::Reject
+			));
+		}
+		// Only the names that a copy makes up. This one belongs to the user.
+		assert!(matches!(
+			decision(RuleToggles::complete(), "/project/.wing-part-list").await,
 			RulerDecision::Accept
 		));
 	}
