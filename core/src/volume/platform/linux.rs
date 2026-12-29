@@ -195,8 +195,7 @@ fn volume_of(mount: MountInfo, device_id: Uuid, mounts: &MountTable) -> Volume {
 /// A mount point is a place. Another internal disk mounted there used to become the volume of the
 /// first one, and took its row, its locations and its index. The filesystem on the disk has a name
 /// of its own, see [`MountTable::filesystem_id`], so the mount point counts only where nothing
-/// better is known. The root folder is the exception: the running system cannot be swapped, and a
-/// computer that is installed again is still the same place for the user.
+/// better is known, and for the root folder.
 fn identify(
 	volume_type: VolumeType,
 	device: &str,
@@ -206,9 +205,7 @@ fn identify(
 	read_marker: impl FnOnce() -> Option<Uuid>,
 ) -> (VolumeFingerprint, Vec<VolumeFingerprint>) {
 	let by_place = VolumeFingerprint::from_primary_volume(mount_point, device_id);
-	let by_filesystem = filesystem
-		.filter(|_| mount_point != Path::new("/"))
-		.map(|id| VolumeFingerprint::from_filesystem(id, device_id));
+	let by_filesystem = filesystem.map(|id| VolumeFingerprint::from_filesystem(id, device_id));
 	match volume_type {
 		VolumeType::Network => {
 			let share =
@@ -934,6 +931,37 @@ mod tests {
 		assert!(unknown.former.fingerprints.is_empty());
 	}
 
+	/// The volume and the index ask for the name of the same mounts, and must hear the same.
+	#[test]
+	fn the_root_folder_stays_one_volume_after_a_rollback_and_a_home_does_not() {
+		let system = tempfile::tempdir().unwrap();
+		udev::write_record(system.path(), "8:1", "E:ID_FS_UUID=pool\n");
+		let device_id = Uuid::new_v4();
+		let volume = |folder: &str, place: &str| {
+			let table = format!("28 1 8:1 {folder} {place} rw - btrfs /dev/wing-test-a1 rw\n");
+			let mounts = MountTable::recorded(&table, system.path());
+			let line = format!("/dev/wing-test-a1 btrfs 916G 1G 915G 1% {place}");
+			let volume = parse_df_line(&line, device_id, &config(false, false), &mounts);
+			(
+				volume.unwrap().unwrap(),
+				mounts.filesystem_id(mounts.at(Path::new(place)).unwrap()),
+			)
+		};
+		let by_place = |place| VolumeFingerprint::from_primary_volume(Path::new(place), device_id);
+		for folder in ["/", "/@", "/@/.snapshots/42/snapshot"] {
+			let (root, name) = volume(folder, "/");
+			assert_eq!((root.fingerprint, name), (by_place("/"), None), "{folder}");
+			assert!(root.former.fingerprints.is_empty());
+		}
+		let (home, name) = volume("/@home", "/home");
+		assert_eq!(
+			home.fingerprint,
+			VolumeFingerprint::from_filesystem(&name.unwrap(), device_id)
+		);
+		let (other, _) = volume("/@home-restored", "/home");
+		assert_ne!(other.fingerprint, home.fingerprint);
+	}
+
 	#[test]
 	fn each_kind_of_volume_is_named_by_what_stays_with_it() {
 		let device_id = Uuid::new_v4();
@@ -964,11 +992,6 @@ mod tests {
 		assert_eq!(
 			name(VolumeType::UserData, home, Some("uuid"), None),
 			(by_filesystem, vec![by_place(home)])
-		);
-		let root = Path::new("/");
-		assert_eq!(
-			name(VolumeType::Primary, root, Some("uuid"), None),
-			(by_place(root), vec![])
 		);
 	}
 

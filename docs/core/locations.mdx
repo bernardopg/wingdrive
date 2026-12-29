@@ -364,7 +364,9 @@ to your other devices.
 indexed names are available. Another disk at the same mount point counts as away too. WingDrive tells
 disks apart by the identity file on external ones, and on Linux by the UUID of the filesystem, which
 internal disks have as well. The index and the tags of the first disk wait until it returns, at this
-mount point or at another one. If you moved the files to a new disk, remove the location and add it
+mount point or at another one. The root folder `/` is an exception: a system that starts from a
+snapshot keeps its locations, see [Volume Identification](/docs/core/volumes#volume-identification).
+If you moved the files to a new disk, remove the location and add it
 again.
 
 On macOS the mount table shows that a disk left, and only the identity file tells two disks apart.

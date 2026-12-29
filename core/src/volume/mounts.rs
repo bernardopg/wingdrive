@@ -14,6 +14,16 @@ use std::path::{Path, PathBuf};
 
 use super::{udev, utils};
 
+/// Whether this mount point is known by its place, whatever is mounted there.
+///
+/// Nobody swaps the disk of the running system for another one, but the system can start from
+/// another subvolume: `snapper rollback` and transactional updates do that. A computer that was
+/// installed again or got a larger disk is still the same place for its user, too. Volumes and
+/// the record of an index both ask here, so that they never disagree about it.
+pub fn is_system_root(point: &Path) -> bool {
+	point == Path::new("/")
+}
+
 /// One mounted filesystem: a line of `/proc/self/mountinfo`, or an entry of `getfsstat`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mount {
@@ -69,9 +79,9 @@ impl MountTable {
 	/// It stays the same at another mount point and on another computer, and another disk at the
 	/// same mount point has another one. The name is the UUID that the filesystem got when it was
 	/// created, with the mounted folder when that is not the top: subvolumes of one btrfs disk
-	/// share the UUID and hold different files.
+	/// share the UUID and hold different files. The root folder has none, see [`is_system_root`].
 	pub fn filesystem_id(&self, mount: &Mount) -> Option<String> {
-		if !mount.is_local_disk {
+		if !mount.is_local_disk || is_system_root(&mount.point) {
 			return None;
 		}
 		// The kernel answers for what is mounted now. udev answers for the device, a moment late when
@@ -472,6 +482,7 @@ not a mount
 41 28 0:50 /@data /wing-test/data rw - btrfs /dev/wing-test1 rw
 42 28 0:50 /@data /wing-test/copy rw - btrfs /dev/wing-test1 rw
 43 28 0:51 / /wing-test/nas rw - nfs4 nas:/export rw
+28 1 0:50 /@/.snapshots/42/snapshot / rw - btrfs /dev/wing-test1 rw
 ",
 			system.path(),
 		);
@@ -480,6 +491,7 @@ not a mount
 		assert_eq!(name("/wing-test/home").as_deref(), Some("pool:/@home"));
 		assert_eq!(name("/wing-test/data").as_deref(), Some("pool:/@data"));
 		assert_eq!(name("/wing-test/nas"), None);
+		assert_eq!(name("/"), None, "the running system is a place");
 		let aliases = |point: &str| {
 			let found = table.aliases(at(point)).map(|mount| mount.point.clone());
 			found.collect::<Vec<_>>()
