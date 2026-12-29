@@ -25,45 +25,101 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
 /// - Stops recalculating after 10 seconds of no events
 /// - Automatically restarts when new events arrive
 ///
+/// It ends when the library closes, whoever closes it and whether or not an event
+/// says so. Until then it keeps the library in memory.
+///
 /// Returns a JoinHandle that can be used to abort the listener
 pub fn spawn_statistics_listener(
 	library: Arc<Library>,
 	event_bus: Arc<EventBus>,
 ) -> tokio::task::JoinHandle<()> {
 	let library_id = library.id();
+	let closed = library.closed().clone();
 
 	tokio::spawn(async move {
-		let library_name = library.name().await;
+		let listening = listen(library, event_bus);
+		if closed.run_until_cancelled(listening).await.is_none() {
+			info!(library_id = %library_id, "Library closed, statistics listener stopped");
+		}
+	})
+}
 
-		info!(
+async fn listen(library: Arc<Library>, event_bus: Arc<EventBus>) {
+	let library_id = library.id();
+	let library_name = library.name().await;
+
+	info!(
+		library_id = %library_id,
+		library_name = %library_name,
+		"Spawning statistics recalculation listener"
+	);
+
+	let mut subscriber = event_bus.subscribe();
+
+	// Wait for first ResourceChanged event to start
+	loop {
+		match subscriber.recv().await {
+			Ok(event) => {
+				if is_resource_changed_event(&event) {
+					debug!(
+						library_id = %library_id,
+						library_name = %library_name,
+						"First ResourceChanged event detected, starting active recalculation mode"
+					);
+					break;
+				}
+			}
+			Err(RecvError::Lagged(skipped)) => {
+				warn!(
+					library_id = %library_id,
+					library_name = %library_name,
+					skipped = skipped,
+					"Event subscriber lagged, some events were skipped"
+				);
+				// Continue listening
+			}
+			Err(RecvError::Closed) => {
+				info!(
+					library_id = %library_id,
+					library_name = %library_name,
+					"Event bus closed, statistics listener shutting down"
+				);
+				return;
+			}
+		}
+	}
+
+	// Main loop: active recalculation while events are flowing
+	loop {
+		if let Err(e) =
+			run_active_recalculation_cycle(&library, &mut subscriber, library_id, &library_name)
+				.await
+		{
+			error!(
+				library_id = %library_id,
+				library_name = %library_name,
+				error = %e,
+				"Error in statistics recalculation cycle"
+			);
+		}
+
+		// After an active cycle ends (idle timeout), wait for next ResourceChanged event
+		debug!(
 			library_id = %library_id,
 			library_name = %library_name,
-			"Spawning statistics recalculation listener"
+			"Active recalculation cycle ended, waiting for next ResourceChanged event"
 		);
 
-		let mut subscriber = event_bus.subscribe();
-
-		// Wait for first ResourceChanged event to start
 		loop {
 			match subscriber.recv().await {
 				Ok(event) => {
-					// Check if this library was closed
-					if is_library_closed_event(&event, library_id) {
-						info!(
-							library_id = %library_id,
-							library_name = %library_name,
-							"Library closed, statistics listener shutting down"
-						);
-						return;
-					}
-
 					if is_resource_changed_event(&event) {
 						debug!(
 							library_id = %library_id,
 							library_name = %library_name,
-							"First ResourceChanged event detected, starting active recalculation mode"
+							"New ResourceChanged event detected, restarting active recalculation"
 						);
-						break;
+						break; // Restart active recalculation
 					}
 				}
 				Err(RecvError::Lagged(skipped)) => {
@@ -71,9 +127,8 @@ pub fn spawn_statistics_listener(
 						library_id = %library_id,
 						library_name = %library_name,
 						skipped = skipped,
-						"Event subscriber lagged, some events were skipped"
+						"Event subscriber lagged during idle wait"
 					);
-					// Continue listening
 				}
 				Err(RecvError::Closed) => {
 					info!(
@@ -85,70 +140,7 @@ pub fn spawn_statistics_listener(
 				}
 			}
 		}
-
-		// Main loop: active recalculation while events are flowing
-		loop {
-			if let Err(e) =
-				run_active_recalculation_cycle(&library, &mut subscriber, library_id, &library_name)
-					.await
-			{
-				error!(
-					library_id = %library_id,
-					library_name = %library_name,
-					error = %e,
-					"Error in statistics recalculation cycle"
-				);
-			}
-
-			// After an active cycle ends (idle timeout), wait for next ResourceChanged event
-			debug!(
-				library_id = %library_id,
-				library_name = %library_name,
-				"Active recalculation cycle ended, waiting for next ResourceChanged event"
-			);
-
-			loop {
-				match subscriber.recv().await {
-					Ok(event) => {
-						// Check if this library was closed
-						if is_library_closed_event(&event, library_id) {
-							info!(
-								library_id = %library_id,
-								library_name = %library_name,
-								"Library closed, statistics listener shutting down"
-							);
-							return;
-						}
-
-						if is_resource_changed_event(&event) {
-							debug!(
-								library_id = %library_id,
-								library_name = %library_name,
-								"New ResourceChanged event detected, restarting active recalculation"
-							);
-							break; // Restart active recalculation
-						}
-					}
-					Err(RecvError::Lagged(skipped)) => {
-						warn!(
-							library_id = %library_id,
-							library_name = %library_name,
-							skipped = skipped,
-							"Event subscriber lagged during idle wait"
-						);
-					}
-					Err(RecvError::Closed) => {
-						info!(
-							library_id = %library_id,
-							library_name = %library_name,
-							"Event bus closed, statistics listener shutting down"
-						);
-						return;
-					}
-				}
-			}
-		}
-	})
+	}
 }
 
 /// Run one active recalculation cycle while events are flowing
@@ -223,16 +215,6 @@ async fn run_active_recalculation_cycle(
 			result = subscriber.recv() => {
 				match result {
 					Ok(event) => {
-						// Check if this library was closed
-						if is_library_closed_event(&event, library_id) {
-							info!(
-								library_id = %library_id,
-								library_name = %library_name,
-								"Library closed during active recalculation"
-							);
-							return Err("Library closed".into());
-						}
-
 						if is_resource_changed_event(&event) {
 							last_event_time = tokio::time::Instant::now();
 							event_count += 1;
@@ -280,9 +262,4 @@ fn is_resource_changed_event(event: &Event) -> bool {
 		event,
 		Event::ResourceChanged { .. } | Event::ResourceChangedBatch { .. }
 	)
-}
-
-/// Check if an event is a LibraryClosed event for the specified library
-fn is_library_closed_event(event: &Event, library_id: uuid::Uuid) -> bool {
-	matches!(event, Event::LibraryClosed { id, .. } if *id == library_id)
 }

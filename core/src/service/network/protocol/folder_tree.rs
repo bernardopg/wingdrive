@@ -50,14 +50,36 @@ impl FolderTree {
 		Ok(tree)
 	}
 
-	/// Whether two names differ only in case. Windows and macOS keep one of them.
-	pub(crate) fn has_names_that_differ_only_in_case(&self) -> bool {
+	/// Whether two paths may be one on another disk, see [`fold_key`].
+	pub(crate) fn has_names_that_may_be_one(&self) -> bool {
 		let mut seen = std::collections::HashSet::new();
 		self.folders
 			.iter()
 			.chain(&self.files)
-			.any(|path| !seen.insert(portable(path).to_lowercase()))
+			.any(|path| !seen.insert(fold_key(&portable(path))))
 	}
+}
+
+/// The same text for all names that some disk may treat as one: in another case, in another
+/// Unicode form, or with dots and spaces at the end.
+///
+/// No disk has exactly this rule. It serves where the disk cannot be asked, and only to be
+/// careful with more names than needed.
+pub(crate) fn fold_key(path: &str) -> String {
+	use unicode_normalization::UnicodeNormalization;
+
+	let parts: Vec<String> = path
+		.split('/')
+		.map(|name| {
+			name.nfkd()
+				.flat_map(char::to_uppercase)
+				.flat_map(char::to_lowercase)
+				.collect::<String>()
+				.trim_end_matches(['.', ' '])
+				.to_string()
+		})
+		.collect();
+	parts.join("/")
 }
 
 /// A relative path as every system reads it.
@@ -112,11 +134,28 @@ mod tests {
 		let tree = FolderTree::read(root).await.unwrap();
 		assert_eq!(tree.files, [PathBuf::from("plain.txt")]);
 		assert_eq!(tree.left_out, 2);
-		assert!(!tree.has_names_that_differ_only_in_case());
+		assert!(!tree.has_names_that_may_be_one());
 
 		std::fs::write(root.join("Plain.txt"), "y").unwrap();
 		let tree = FolderTree::read(root).await.unwrap();
-		assert!(tree.has_names_that_differ_only_in_case());
+		assert!(tree.has_names_that_may_be_one());
+	}
+
+	#[test]
+	fn names_that_a_disk_may_treat_as_one_share_a_key() {
+		for (a, b) in [
+			("a.txt", "A.txt"),
+			("Docs/x", "docs/X"),
+			("caf\u{e9}", "cafe\u{301}"),
+			("STRASSE", "stra\u{df}e"),
+			("\u{130}", "i\u{307}"),
+			("name.", "name"),
+		] {
+			assert_eq!(fold_key(a), fold_key(b), "{a} and {b}");
+		}
+		for (a, b) in [("a.txt", "b.txt"), ("a/b", "ab"), ("cafe", "caf\u{e9}")] {
+			assert_ne!(fold_key(a), fold_key(b), "{a} and {b}");
+		}
 	}
 
 	#[test]

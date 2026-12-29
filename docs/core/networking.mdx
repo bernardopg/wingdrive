@@ -434,6 +434,32 @@ async fn send_message(
 }
 ```
 
+### Frame limits
+
+Every message is a frame: a 4-byte big-endian length and that many bytes. The length comes from the other
+device, so WingDrive checks it before it allocates memory. The buffer then grows with the bytes that arrive.
+A device that announces a frame and never sends it costs no memory.
+
+| Frame | Limit | Largest valid message |
+|---|---|---|
+| Pairing | 1 MiB | A device description and its vouchers |
+| Job subscription | 64 KiB | One library ID |
+| Any other message that nobody asked for: sync batches, messages, Wingdrop, file chunks | 16 MiB | A sync batch of 200 records, or a request with 2,000 paths |
+| Job event, after a subscription | 64 MiB | The report of a duplicate search |
+| Page of sync records, as an answer | 256 MiB | 25,000 records |
+| Contents of a folder, as the answer to a pull | 256 MiB, 4 million files and 4 million folders | About 2.5 million paths of 100 bytes |
+| First answer about shared resources | 2 GiB | 100,000 rows of every shared table, 1.2 GB when each is full |
+
+- A larger frame ends its stream with an error. The connection stays open and serves other streams.
+- A frame that began and goes 60 seconds without a byte ends its stream too.
+- A peer that asks for more than 25,000 records gets 25,000 and `has_more`.
+- JSON that would take far more memory than its own size, such as millions of empty objects, is refused.
+
+The sender keeps to the same limits. It moves the records that do not fit to the next page or message, and
+reports an error when an answer cannot be cut. A page of the shared log is filled within its limit from the
+start, see [Size of an Answer](/docs/core/library-sync#size-of-an-answer). The limits are in `core/src/service/network/protocol/frame.rs`
+and `sync/frames.rs`.
+
 ### Reliability
 
 QUIC provides reliable delivery, but the application layer adds:
