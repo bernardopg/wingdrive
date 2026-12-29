@@ -379,12 +379,13 @@ impl Syncable for Model {
 					content_hash: Set(content_hash),
 					mime_type_id: Set(mime_type_id),
 					kind_id: Set(kind_id),
-					text_content: Set(serde_json::from_value(
+					text_content: Set(serde_json::from_value::<Option<String>>(
 						data.get("text_content")
 							.cloned()
 							.unwrap_or(serde_json::Value::Null),
 					)
-					.unwrap()),
+					.unwrap()
+					.filter(|text| !crate::ops::media::ocr::is_placeholder(text))),
 					total_size: Set(serde_json::from_value(
 						data.get("total_size")
 							.cloned()

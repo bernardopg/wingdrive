@@ -59,6 +59,7 @@ mod m20261226_000002_add_volume_physical_disk;
 mod m20261227_000001_location_disk_presence;
 mod m20261228_000002_add_volume_class_evidence;
 mod m20261228_000003_create_public_shares;
+mod m20261229_000008_forget_ocr_placeholders;
 
 pub struct Migrator;
 
@@ -123,6 +124,7 @@ impl MigratorTrait for Migrator {
 			Box::new(m20261227_000001_location_disk_presence::Migration),
 			Box::new(m20261228_000002_add_volume_class_evidence::Migration),
 			Box::new(m20261228_000003_create_public_shares::Migration),
+			Box::new(m20261229_000008_forget_ocr_placeholders::Migration),
 		]
 	}
 }

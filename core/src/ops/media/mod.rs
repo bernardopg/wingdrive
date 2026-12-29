@@ -2,7 +2,7 @@
 //!
 //! This module contains jobs for processing media files including:
 //! - Thumbnail generation
-//! - OCR (text extraction from images/PDFs)
+//! - OCR (text extraction from images, without an engine so far)
 //! - Speech-to-text (audio/video transcription)
 //! - Gaussian splat generation (3D view synthesis from images)
 //! - Video transcoding
@@ -26,7 +26,6 @@ pub use metadata_extractor::{extract_image_metadata, extract_image_metadata_with
 pub use metadata_extractor::{
 	extract_audio_metadata, extract_video_metadata, extract_video_metadata_with_blurhash,
 };
-pub use ocr::{OcrJob, OcrProcessor};
 pub use proxy::{ProxyJob, ProxyProcessor};
 pub use splat::{GaussianSplatJob, GaussianSplatProcessor};
 
@@ -106,7 +105,7 @@ mod tests {
 		}
 
 		let mut names = vec!["thumbnail_generation", "proxy_generation"];
-		names.extend(["gaussian_splat", "ocr"]);
+		names.push("gaussian_splat");
 		#[cfg(feature = "ffmpeg")]
 		names.push("thumbstrip_generation");
 		#[cfg(feature = "speech-to-text")]

@@ -264,7 +264,7 @@ enum Commands {
 	/// Compress and extract archives
 	#[command(subcommand)]
 	Archive(ArchiveCmd),
-	/// Thumbnails, OCR, transcription and the other media processors
+	/// Thumbnails, proxies, transcription and the other media processors
 	#[command(subcommand)]
 	Media(MediaCmd),
 	/// Interactive cloud storage setup

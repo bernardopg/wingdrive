@@ -11,8 +11,8 @@ use uuid::Uuid;
 
 use wing_core::infra::{
 	db::entities::{
-		audit_log, device, entry, location, tag, user_metadata, user_metadata_tag, wing,
-		wing_group, wing_item,
+		audit_log, content_identity, device, entry, location, tag, user_metadata,
+		user_metadata_tag, wing, wing_group, wing_item,
 	},
 	sync::{
 		apply_shared_change,
@@ -1318,4 +1318,36 @@ async fn entry_state_with_a_field_of_the_wrong_type_is_rejected() {
 		(stored.name.as_str(), stored.size, stored.inode),
 		("report", 2048, Some(77))
 	);
+}
+
+/// A device that was not updated yet still sends the text that its OCR made up.
+#[tokio::test]
+async fn the_placeholder_of_an_older_peer_does_not_come_back() {
+	let dir = TempDir::new().unwrap();
+	let db = create_library(&dir).await;
+	let conn = Arc::new(db.conn().clone());
+	let placeholder = "[OCR placeholder - tesseract integration needed for a.png]";
+	for (id, text, kept) in [
+		(1, json!(placeholder), None),
+		(2, json!("Total: 12.40"), Some("Total: 12.40")),
+		(3, Value::Null, None),
+	] {
+		let uuid = Uuid::from_u128(id);
+		let payload = json!({
+			"uuid": uuid, "content_hash": format!("hash {id}"), "kind_id": 1, "total_size": 5,
+			"text_content": text,
+		});
+		for _ in 0..2 {
+			apply::<content_identity::Model>(&conn, uuid, ChangeType::Insert, payload.clone())
+				.await
+				.unwrap();
+		}
+		let row = content_identity::Entity::find()
+			.filter(content_identity::Column::Uuid.eq(uuid))
+			.one(conn.as_ref())
+			.await
+			.unwrap()
+			.unwrap();
+		assert_eq!(row.text_content.as_deref(), kept);
+	}
 }

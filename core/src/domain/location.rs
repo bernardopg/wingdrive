@@ -384,7 +384,7 @@ impl Location {
 /// Job execution policies for a location
 ///
 /// Controls which automated jobs run on this location and their configuration.
-/// This allows per-location customization of thumbnail generation, OCR, speech-to-text, etc.
+/// This allows per-location customization of thumbnail generation, speech-to-text, etc.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct JobPolicies {
 	/// An absent override keeps the library defaults.
@@ -402,17 +402,9 @@ pub struct JobPolicies {
 	#[serde(default)]
 	pub proxy: ProxyPolicy,
 
-	/// OCR (text extraction) policy
-	#[serde(default)]
-	pub ocr: OcrPolicy,
-
 	/// Speech-to-text transcription policy
 	#[serde(default)]
 	pub speech_to_text: SpeechPolicy,
-
-	/// Object detection policy (future)
-	#[serde(default)]
-	pub object_detection: ObjectDetectionPolicy,
 }
 
 impl JobPolicies {
@@ -428,9 +420,7 @@ impl Default for JobPolicies {
 			thumbnail: ThumbnailPolicy::default(),
 			thumbstrip: ThumbstripPolicy::default(),
 			proxy: ProxyPolicy::default(),
-			ocr: OcrPolicy::default(),
 			speech_to_text: SpeechPolicy::default(),
-			object_detection: ObjectDetectionPolicy::default(),
 		}
 	}
 }
@@ -539,42 +529,12 @@ impl Default for ProxyPolicy {
 	}
 }
 
-/// OCR (text extraction) policy
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
-pub struct OcrPolicy {
-	/// Whether to run OCR on this location
-	pub enabled: bool,
-
-	/// Languages to use for OCR (e.g., ["eng", "spa"])
-	pub languages: Vec<String>,
-
-	/// Minimum confidence threshold (0.0 - 1.0)
-	pub min_confidence: f32,
-
-	/// Whether to reprocess files that already have text
-	pub reprocess: bool,
-}
-
-impl Default for OcrPolicy {
-	fn default() -> Self {
-		Self {
-			enabled: false,
-			languages: vec!["eng".to_string()],
-			min_confidence: 0.6,
-			reprocess: false,
-		}
-	}
-}
-
-impl OcrPolicy {
-	/// Convert this policy to an OcrJobConfig for job dispatch
-	pub fn to_job_config(&self, location_id: Option<Uuid>) -> crate::ops::media::ocr::OcrJobConfig {
-		crate::ops::media::ocr::OcrJobConfig {
-			location_id,
-			entry_uuid: None,
-			languages: self.languages.clone(),
-			min_confidence: self.min_confidence,
-			reprocess: self.reprocess,
+impl ProxyPolicy {
+	/// Convert this policy to a ProxyJobConfig for job dispatch
+	pub fn to_job_config(&self) -> crate::ops::media::proxy::ProxyJobConfig {
+		crate::ops::media::proxy::ProxyJobConfig {
+			regenerate: self.regenerate,
+			..Default::default()
 		}
 	}
 }
@@ -619,33 +579,6 @@ impl SpeechPolicy {
 			language: self.language.clone(),
 			model: self.model.clone(),
 			reprocess: self.reprocess,
-		}
-	}
-}
-
-/// Object detection policy (for future AI features)
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
-pub struct ObjectDetectionPolicy {
-	/// Whether to run object detection on this location
-	pub enabled: bool,
-
-	/// Minimum confidence threshold (0.0 - 1.0)
-	pub min_confidence: f32,
-
-	/// Categories to detect (empty = all)
-	pub categories: Vec<String>,
-
-	/// Whether to reprocess files that already have object data
-	pub reprocess: bool,
-}
-
-impl Default for ObjectDetectionPolicy {
-	fn default() -> Self {
-		Self {
-			enabled: false,
-			min_confidence: 0.7,
-			categories: vec![],
-			reprocess: false,
 		}
 	}
 }

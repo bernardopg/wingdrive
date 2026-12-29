@@ -1,67 +1,23 @@
-//! OCR (Optical Character Recognition) system
+//! OCR (Optical Character Recognition)
 //!
-//! Extracts text from images and PDFs using tesseract-rs.
-//! Text is stored in content_identity.text_content field.
+//! Nothing here can read text yet, so nothing is stored and every request is refused. Versions
+//! up to 3.20 stored a placeholder with the name of the file instead, which then came up in
+//! searches as if it were the text of the picture.
+//!
+//! Whoever adds an engine keeps the text in `content_identities.text_content`, gives
+//! `SidecarRecipe::for_kind` a recipe and `media::formats` the files that the engine reads. The
+//! interface offers what `media.formats` lists.
 
 pub mod action;
-pub mod job;
-pub mod processor;
 
 pub use action::{ExtractTextAction, ExtractTextInput, ExtractTextOutput};
-pub use job::{OcrJob, OcrJobConfig};
-pub use processor::OcrProcessor;
 
-use anyhow::Result;
-use std::path::Path;
+/// Why a request for text is refused.
+pub(crate) const NO_ENGINE: &str = "WingDrive cannot read text in pictures yet: OCR has no engine";
 
-/// Extract text from an image or PDF using tesseract
-pub async fn extract_text_from_file(source_path: &Path, languages: &[String]) -> Result<String> {
-	use tokio::task::spawn_blocking;
-
-	let source = source_path.to_path_buf();
-	let langs = languages.to_vec();
-
-	// Run OCR in blocking task (CPU intensive)
-	spawn_blocking(move || {
-		// TODO: Integrate tesseract-rs
-		// Add to Cargo.toml:
-		// tesseract = { version = "0.14", optional = true }
-		//
-		// Then implement:
-		// #[cfg(feature = "tesseract")]
-		// {
-		//     let tesseract = tesseract::Tesseract::new(None, Some(&langs.join("+")))?;
-		//     tesseract.set_image(&source.to_string_lossy())?;
-		//     let text = tesseract.get_text()?;
-		//     Ok(text)
-		// }
-		// #[cfg(not(feature = "tesseract"))]
-		// {
-		//     Err(anyhow::anyhow!("Tesseract feature not enabled"))
-		// }
-
-		// Placeholder implementation
-		Ok(format!(
-			"[OCR placeholder - tesseract integration needed for {}]",
-			source.file_name().unwrap().to_string_lossy()
-		))
-	})
-	.await?
-}
-
-/// Check if a file type supports OCR based on content kind
-pub fn is_ocr_supported(mime_type: &str, registry: &crate::filetype::FileTypeRegistry) -> bool {
-	use crate::domain::ContentKind;
-
-	// Get file type by MIME
-	if let Some(file_type) = registry.get_by_mime(mime_type) {
-		// OCR supported for images and documents
-		matches!(
-			file_type.category,
-			ContentKind::Image | ContentKind::Document
-		)
-	} else {
-		// Fallback to direct MIME check for unknown types
-		mime_type.starts_with("image/") || mime_type == "application/pdf"
-	}
+/// Whether this is what versions up to 3.20 stored instead of the text of a picture.
+///
+/// A migration deleted it here. A paired device that was not updated yet still sends it.
+pub(crate) fn is_placeholder(text: &str) -> bool {
+	text.starts_with("[OCR placeholder - ") && text.ends_with(']')
 }
