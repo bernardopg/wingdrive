@@ -18,7 +18,7 @@ use crate::{
 	ops::indexing::{
 		change_detection::{is_missing, should_filter_path, Change, ChangeDetector},
 		database_storage::DatabaseStorage,
-		presence::{is_on_away_disk, Presence},
+		presence::{is_on_away_disk, Presence, Recorded},
 		rules::RuleToggles,
 		state::{DirEntry, EntryKind, IndexError, IndexPhase, IndexerProgress, IndexerState},
 		IndexMode,
@@ -134,6 +134,59 @@ async fn correct_location_volume(
 	Ok(volume_id)
 }
 
+/// Whether an empty folder is the one that was indexed, so that its files were deleted.
+///
+/// A missing disk leaves an empty folder too, and [`Presence`] only notices when the disk is on
+/// record. The identity file of its disk settles it for the root of the location. Otherwise the
+/// folder must have the inode that was indexed, on the volume of the location: the folder below a
+/// mount point has another one.
+async fn is_indexed_folder(
+	ctx: &JobContext<'_>,
+	location: &entities::location::Model,
+	presence: &Presence,
+	folder: &Path,
+	entry_id: i32,
+) -> Result<bool, JobError> {
+	if presence.recorded() == Recorded::Identity && location.entry_id == Some(entry_id) {
+		return Ok(true);
+	}
+	let entry = entities::entry::Entity::find_by_id(entry_id)
+		.one(ctx.library_db())
+		.await?;
+	let recorded = entry
+		.and_then(|entry| entry.inode)
+		.filter(|inode| *inode != 0);
+	let inode = tokio::fs::symlink_metadata(folder)
+		.await
+		.ok()
+		.and_then(|metadata| DatabaseStorage::get_inode(folder, &metadata));
+	if recorded.is_none() || inode.map(|inode| inode as i64) != recorded {
+		return Ok(false);
+	}
+	// All disks of one format can give their top folder the same number.
+	let stored = match location.volume_id {
+		Some(id) => {
+			entities::volume::Entity::find_by_id(id)
+				.one(ctx.library_db())
+				.await?
+		}
+		None => None,
+	};
+	let holder = match ctx.volume_manager() {
+		Some(volumes) => {
+			if let Err(error) = volumes.refresh_volumes().await {
+				ctx.log(format!("Could not look for volumes: {error}"));
+			}
+			volumes.volume_for_path(folder).await
+		}
+		None => None,
+	};
+	Ok(match (stored, holder) {
+		(Some(stored), Some(holder)) => stored.fingerprint == holder.fingerprint.0,
+		_ => presence.recorded() != Recorded::No,
+	})
+}
+
 /// Loads the folders of nested locations below a scan.
 async fn load_boundaries(
 	ctx: &JobContext<'_>,
@@ -145,15 +198,18 @@ async fn load_boundaries(
 		.map_err(|e| JobError::execution(format!("Failed to load nested locations: {}", e)))
 }
 
-/// Queues the files another location indexed without looking at their content.
+/// Queues the files that are indexed and have no content identity.
 ///
-/// A location that takes over a folder finds its entries in place and unchanged,
-/// so change detection alone would leave them at the depth of the other location.
+/// They did not change, so change detection leaves them out: another location indexed them
+/// before this one took the folder over, or this one only looked at names until its mode
+/// changed. A file that could not be read gets another chance with each scan, unless its disk
+/// is away.
 async fn queue_unidentified_files(
 	state: &mut IndexerState,
 	ctx: &JobContext<'_>,
 	location_id: Uuid,
 	scan_root: &Path,
+	presence: Option<&Presence>,
 ) -> Result<(), JobError> {
 	let queued: std::collections::HashSet<i32> = state
 		.entries_for_content
@@ -167,6 +223,7 @@ async fn queue_unidentified_files(
 		if !queued.contains(&entry_id)
 			&& path.starts_with(scan_root)
 			&& !state.boundaries.hide(&path)
+			&& !presence.is_some_and(|presence| presence.is_away(&path))
 		{
 			state.entries_for_content.push((entry_id, path));
 		}
@@ -358,9 +415,16 @@ pub async fn run_processing_phase(
 		));
 	}
 
-	// A rule can exclude every entry. The deletion sweep must still run after a complete walk.
-	if total_batches == 0 && !recovery && !reconcile_exclusions {
-		ctx.log("No batches to process - transitioning to Aggregation phase");
+	// Finding nothing says nothing when a folder could not be read, or without a disk to look at,
+	// as for a cloud folder. Otherwise the deletion sweep must run: every file can be gone.
+	let found_nothing =
+		total_batches == 0 && state.stats.files + state.stats.dirs + state.stats.symlinks == 0;
+	if found_nothing
+		&& !recovery
+		&& !reconcile_exclusions
+		&& (presence.is_none() || !state.errors.is_empty())
+	{
+		ctx.log("Nothing was found, and the index stays as it is");
 		state.phase = crate::ops::indexing::state::Phase::Aggregation;
 		return Ok(());
 	}
@@ -372,28 +436,10 @@ pub async fn run_processing_phase(
 		.map_err(|e| JobError::execution(format!("Failed to find location: {}", e)))?
 		.ok_or_else(|| JobError::execution("Location not found in database".to_string()))?;
 
-	let volume_id = match location_record.volume_id {
-		Some(volume_id) => {
-			correct_location_volume(ctx, &location_record, location_root_path, volume_id).await?
-		}
-		// Locations created without volume detection resolve it on first index.
-		None => resolve_location_volume(ctx, &location_record, location_root_path)
-			.await?
-			.ok_or_else(|| {
-				JobError::execution(
-					"Location volume_id not set - volume must be detected before indexing can proceed",
-				)
-			})?,
-	};
 	let location_id_i32 = location_record.id;
 	let location_entry_id = location_record
 		.entry_id
 		.ok_or_else(|| JobError::execution("Location entry_id not set (not yet synced)"))?;
-
-	ctx.log(format!(
-		"Found location record: volume_id={}, location_id={}, entry_id={}",
-		volume_id, location_id_i32, location_entry_id
-	));
 
 	// SAFETY: Validate indexing path is within location boundaries to prevent catastrophic
 	// cross-location deletion if watcher routing bugs send events for /home/user/photos to a
@@ -435,14 +481,61 @@ pub async fn run_processing_phase(
 	// Seed entry ID cache with all ancestors between location root and indexing path.
 	// Without this, re-indexing /home/user/docs/photos would fail to find /home/user/docs
 	// in the cache and create a duplicate "docs" folder with wrong parent_id.
-	let _ = state
+	state
 		.seed_ancestor_cache(
 			ctx.library_db(),
 			&location_actual_path,
 			location_entry_id,
 			location_root_path,
 		)
-		.await;
+		.await
+		.map_err(|e| JobError::execution(format!("Failed to find the folder to scan: {}", e)))?;
+	// The walk lists what is in this folder, and never the folder itself.
+	let scanned_entry_id = state.entry_id_cache.get(location_root_path).copied();
+	if scanned_entry_id.is_none() && !is_cloud_path && total_batches > 0 {
+		return Err(JobError::execution(format!(
+			"{} is not indexed yet. Scan the location or a folder above it",
+			location_root_path.display()
+		)));
+	}
+
+	if let (true, Some(presence), Some(entry_id)) =
+		(found_nothing, presence.as_deref(), scanned_entry_id)
+	{
+		if nesting::has_children(ctx.library_db(), entry_id).await?
+			&& !is_indexed_folder(
+				ctx,
+				&location_record,
+				presence,
+				location_root_path,
+				entry_id,
+			)
+			.await?
+		{
+			return Err(JobError::execution(format!(
+				"{} is empty and may not be the folder that was indexed. Its index was kept",
+				location_root_path.display()
+			)));
+		}
+	}
+
+	let volume_id = match location_record.volume_id {
+		Some(volume_id) => {
+			correct_location_volume(ctx, &location_record, location_root_path, volume_id).await?
+		}
+		// Locations created without volume detection resolve it on first index.
+		None => resolve_location_volume(ctx, &location_record, location_root_path)
+			.await?
+			.ok_or_else(|| {
+				JobError::execution(
+					"Location volume_id not set - volume must be detected before indexing can proceed",
+				)
+			})?,
+	};
+	ctx.log(format!(
+		"Found location record: volume_id={}, location_id={}, entry_id={}",
+		volume_id, location_id_i32, location_entry_id
+	));
 
 	let mut change_detector = ChangeDetector::new();
 	if recovery {
@@ -880,62 +973,29 @@ pub async fn run_processing_phase(
 		// Note: State will be automatically saved during job serialization on shutdown
 	}
 
-	// Explicitly update the root entry metadata (including inode).
-	// The root entry is loaded from the database but never "discovered" during the directory walk,
-	// so it never goes through the normal processing loop. This ensures the root entry gets
-	// updated with current filesystem metadata, especially important for updating null inodes
-	// from older WingDrive versions.
-	ctx.log("Checking root entry for updates...");
+	// Explicitly update the metadata (including inode) of the scanned folder, which is the root
+	// of the location or a folder inside it. Its entry is loaded from the database but never
+	// "discovered" during the directory walk, so it never goes through the normal processing
+	// loop. Null inodes from older WingDrive versions are filled in here.
+	ctx.log("Checking the entry of the scanned folder for updates...");
 	if let Ok(metadata) = std::fs::symlink_metadata(location_root_path) {
-		// Get the root entry from the database
-		if let Ok(Some(root_entry)) = entities::entry::Entity::find_by_id(location_entry_id)
-			.one(ctx.library_db())
-			.await
-		{
-			#[cfg(unix)]
-			let inode = {
-				use std::os::unix::fs::MetadataExt;
-				Some(metadata.ino())
-			};
+		let entry = match scanned_entry_id {
+			Some(entry_id) => {
+				entities::entry::Entity::find_by_id(entry_id)
+					.one(ctx.library_db())
+					.await?
+			}
+			None => None,
+		};
+		if let Some(folder_entry) = entry {
+			let inode = DatabaseStorage::get_inode(location_root_path, &metadata);
 
-			#[cfg(windows)]
-			let inode: Option<u64> = {
-				use std::os::windows::fs::OpenOptionsExt;
-				use std::os::windows::io::AsRawHandle;
-				use windows_sys::Win32::Foundation::HANDLE;
-				use windows_sys::Win32::Storage::FileSystem::{
-					GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
-					FILE_FLAG_BACKUP_SEMANTICS,
-				};
-
-				// Open directory to get handle for GetFileInformationByHandle
-				std::fs::OpenOptions::new()
-					.read(true)
-					.custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
-					.open(location_root_path)
-					.ok()
-					.and_then(|file| {
-						let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
-						let success = unsafe {
-							GetFileInformationByHandle(file.as_raw_handle() as HANDLE, &mut info)
-						};
-						if success != 0 {
-							Some(((info.nFileIndexHigh as u64) << 32) | (info.nFileIndexLow as u64))
-						} else {
-							None
-						}
-					})
-			};
-
-			#[cfg(not(any(unix, windows)))]
-			let inode = None;
-
-			// Check if the root entry needs updating
-			let needs_update = root_entry.inode.is_none()
+			// Check if the entry needs updating
+			let needs_update = folder_entry.inode.is_none()
 				|| inode
-					.map(|i| i != root_entry.inode.unwrap_or(-1) as u64)
+					.map(|i| i != folder_entry.inode.unwrap_or(-1) as u64)
 					.unwrap_or(false)
-				|| root_entry.size != metadata.len() as i64
+				|| folder_entry.size != metadata.len() as i64
 				|| {
 					if let Ok(modified) = metadata.modified() {
 						if let Ok(duration) = modified.duration_since(std::time::UNIX_EPOCH) {
@@ -943,7 +1003,7 @@ pub async fn run_processing_phase(
 								duration.as_secs() as i64,
 								duration.subsec_nanos(),
 							) {
-								root_entry.modified_at != timestamp
+								folder_entry.modified_at != timestamp
 							} else {
 								false
 							}
@@ -957,8 +1017,8 @@ pub async fn run_processing_phase(
 
 			if needs_update {
 				ctx.log(format!(
-					"Updating root entry (id: {}, inode: {:?} -> {:?})",
-					location_entry_id, root_entry.inode, inode
+					"Updating the scanned folder (id: {}, inode: {:?} -> {:?})",
+					folder_entry.id, folder_entry.inode, inode
 				));
 
 				let kind = if metadata.is_dir() {
@@ -969,7 +1029,7 @@ pub async fn run_processing_phase(
 					crate::ops::indexing::state::EntryKind::File
 				};
 
-				let root_dir_entry = crate::ops::indexing::state::DirEntry {
+				let folder = crate::ops::indexing::state::DirEntry {
 					path: location_root_path.to_path_buf(),
 					kind,
 					size: metadata.len(),
@@ -985,22 +1045,18 @@ pub async fn run_processing_phase(
 				loop {
 					let txn = begin_write(ctx.library_db()).await.map_err(|e| {
 						JobError::execution(format!(
-							"Failed to begin root update transaction: {}",
+							"Failed to begin folder update transaction: {}",
 							e
 						))
 					})?;
-					let result = DatabaseStorage::update_entry_in_conn(
-						location_entry_id,
-						&root_dir_entry,
-						&txn,
-					)
-					.await;
+					let result =
+						DatabaseStorage::update_entry_in_conn(folder_entry.id, &folder, &txn).await;
 					let result = match result {
 						Ok(()) => txn.commit().await.map_err(|e| e.to_string()),
 						Err(e) => {
 							if let Err(rollback_err) = txn.rollback().await {
 								warn!(
-									"Failed to rollback root update transaction: {}",
+									"Failed to rollback folder update transaction: {}",
 									rollback_err
 								);
 							}
@@ -1015,13 +1071,13 @@ pub async fn run_processing_phase(
 						}
 						Err(e) => {
 							ctx.add_non_critical_error(format!(
-								"Failed to update root entry: {}",
+								"Failed to update the scanned folder: {}",
 								e
 							));
 							break;
 						}
 						Ok(()) => {
-							ctx.log("Root entry updated successfully");
+							ctx.log("Scanned folder updated successfully");
 							break;
 						}
 					}
@@ -1109,10 +1165,9 @@ pub async fn run_processing_phase(
 		}
 	}
 
-	if *mode >= IndexMode::Content
-		&& (location_record.last_scan_at.is_none() || location_root_path != location_actual_path)
-	{
-		queue_unidentified_files(state, ctx, location_id, location_root_path).await?;
+	if *mode >= IndexMode::Content {
+		let presence = presence.as_deref();
+		queue_unidentified_files(state, ctx, location_id, location_root_path, presence).await?;
 	}
 
 	ctx.log(format!(
