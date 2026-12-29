@@ -222,6 +222,7 @@ async fn an_import_that_hangs_keeps_what_it_stored() {
 }
 
 /// Whether a process whose arguments name a file in `dir` runs.
+#[cfg(target_os = "linux")]
 fn adapter_runs(dir: &Path) -> bool {
 	let dir = dir.to_str().unwrap().as_bytes();
 	let processes = std::fs::read_dir("/proc").unwrap().flatten();
