@@ -34,7 +34,7 @@ use wing_core::{
 		network::{
 			device::{DeviceInfo, DeviceType, PairingType, SessionKeys},
 			protocol::{
-				sync::{messages::SyncMessage, SyncProtocolHandler},
+				sync::{messages::SyncMessage, SyncMultiplexer, SyncProtocolHandler},
 				ProtocolHandler,
 			},
 			utils::identity::NetworkFingerprint,
@@ -995,13 +995,8 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 
 	let registry_dir = tempfile::tempdir()?;
 	let registry = device_registry(registry_dir.path())?;
-	let mut handler = SyncProtocolHandler::new(library_id, registry.clone());
+	let mut handler = SyncProtocolHandler::new(library_id);
 	assert_eq!(handler.library_id(), library_id);
-	assert_eq!(handler.protocol_name(), "sync");
-	assert!(handler
-		.as_any()
-		.downcast_ref::<SyncProtocolHandler>()
-		.is_some());
 
 	// Nothing is handled before the handler knows Bob's peer sync.
 	let error = heartbeat_reply(&handler, alice).await.unwrap_err();
@@ -1461,7 +1456,11 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 	};
 	assert_eq!(responding_device, bob);
 
-	// The byte-level entry points decode, answer and reject what they cannot read.
+	// The entry of the network decodes, answers and rejects what it cannot read. It hands a
+	// message on after it asked who may use the library.
+	let handler = helpers::sync_entry(&harness.library_bob, registry.clone()).await;
+	assert_eq!(handler.protocol_name(), "sync");
+	assert!(handler.as_any().downcast_ref::<SyncMultiplexer>().is_some());
 	let heartbeat = serde_json::to_vec(&SyncMessage::Heartbeat {
 		library_id,
 		device_id: alice,
@@ -1469,6 +1468,11 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 		state_watermark: None,
 		shared_watermark: None,
 	})?;
+	// Streams from unknown nodes are closed without an answer.
+	let node = iroh::SecretKey::generate().public();
+	let (reply, _) = stream_exchange(&handler, node, Some(&heartbeat)).await;
+	assert!(reply.is_none());
+	complete_pairing(&registry, alice, node).await?;
 	let reply: SyncMessage =
 		serde_json::from_slice(&handler.handle_request(alice, heartbeat.clone()).await?)?;
 	assert!(matches!(reply, SyncMessage::Heartbeat { device_id, .. } if device_id == bob));
@@ -1481,7 +1485,6 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 		.await?
 		.is_empty());
 	assert!(handler.handle_request(alice, b"{".to_vec()).await.is_err());
-	let node = iroh::SecretKey::generate().public();
 	handler.handle_response(alice, node, Vec::new()).await?;
 	handler.handle_response(alice, node, silent).await?;
 	assert!(handler
@@ -1489,10 +1492,6 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 		.await
 		.is_err());
 
-	// Streams from unknown nodes are closed without an answer.
-	let (reply, _) = stream_exchange(&handler, node, Some(&heartbeat)).await;
-	assert!(reply.is_none());
-	complete_pairing(&registry, alice, node).await?;
 	let (reply, _) = stream_exchange(&handler, node, Some(&heartbeat)).await;
 	let reply: SyncMessage = serde_json::from_slice(&reply.ok_or_else(|| anyhow!("no reply"))?)?;
 	assert!(matches!(reply, SyncMessage::Heartbeat { device_id, .. } if device_id == bob));
@@ -1521,7 +1520,7 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 
 /// Sends `request` (length-prefixed) on a fresh stream and returns the reply, if any.
 async fn stream_exchange(
-	handler: &SyncProtocolHandler,
+	handler: &SyncMultiplexer,
 	node: iroh::EndpointId,
 	request: Option<&[u8]>,
 ) -> (Option<Vec<u8>>, ()) {
@@ -1534,7 +1533,7 @@ async fn stream_exchange(
 }
 
 async fn stream_exchange_raw(
-	handler: &SyncProtocolHandler,
+	handler: &SyncMultiplexer,
 	node: iroh::EndpointId,
 	bytes: &[u8],
 ) -> Option<Vec<u8>> {
@@ -1557,7 +1556,7 @@ async fn stream_exchange_raw(
 /// Sends `request` on a fresh stream and reads the answer while it is written, as one that
 /// is larger than the stream holds would block the handler otherwise.
 async fn ask(
-	handler: &SyncProtocolHandler,
+	handler: &SyncMultiplexer,
 	node: iroh::EndpointId,
 	request: &SyncMessage,
 ) -> Result<SyncMessage> {
@@ -1644,8 +1643,7 @@ async fn a_peer_that_asks_for_everything_gets_it_in_pages() -> Result<()> {
 	let registry = device_registry(registry_dir.path())?;
 	let node = iroh::SecretKey::generate().public();
 	complete_pairing(&registry, bob, node).await?;
-	let mut handler = SyncProtocolHandler::new(library.id(), registry);
-	handler.set_peer_sync(sync.peer_sync().clone());
+	let handler = helpers::sync_entry(library, registry).await;
 
 	let entries = entities::entry::Entity::find()
 		.count(library.db().conn())
@@ -1803,11 +1801,7 @@ async fn backfill_and_catch_up_through_the_peer_handler() -> Result<()> {
 		.library_alice
 		.sync_service()
 		.ok_or_else(|| anyhow!("alice has no sync service"))?;
-	let registry_dir = tempfile::tempdir()?;
-	let mut handler = SyncProtocolHandler::new(
-		harness.library_alice.id(),
-		device_registry(registry_dir.path())?,
-	);
+	let mut handler = SyncProtocolHandler::new(harness.library_alice.id());
 	handler.set_peer_sync(alice_sync.peer_sync().clone());
 	handler.set_backfill_manager(alice_sync.backfill_manager().clone());
 	handler.set_metrics(alice_sync.metrics().clone());

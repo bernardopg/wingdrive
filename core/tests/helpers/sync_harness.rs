@@ -1207,3 +1207,30 @@ fn start_sync_event_collector(library: &Arc<Library>, sync_event_log: Arc<Mutex<
 		}
 	});
 }
+
+/// The entry of the network for one library of a device. It lets every device that
+/// `registry` has as paired read and change the library.
+pub async fn sync_entry(
+	library: &Arc<Library>,
+	registry: Arc<tokio::sync::RwLock<wing_core::service::network::DeviceRegistry>>,
+) -> wing_core::service::network::protocol::sync::SyncMultiplexer {
+	use wing_core::library::access::{record::Subject, Role};
+	let context = library.core_context();
+	let access = &context.access;
+	access.manage(library, false).await.unwrap();
+	access
+		.set_role(library, Subject::EveryPaired, "", Some(Role::Editor))
+		.await
+		.unwrap();
+	let sync = library.sync_service().expect("the library syncs");
+	let entry = wing_core::service::network::protocol::sync::SyncMultiplexer::new(registry);
+	entry.set_context(context.clone());
+	entry
+		.register_library(
+			library.id(),
+			sync.peer_sync().clone(),
+			sync.backfill_manager().clone(),
+		)
+		.await;
+	entry
+}

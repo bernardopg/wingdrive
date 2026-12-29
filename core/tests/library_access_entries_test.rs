@@ -1108,10 +1108,10 @@ async fn a_copy_stops_when_the_access_ends() {
 		folder: text(&f.folder),
 		landed: Vec::new(),
 	};
-	let replace = |item: u64, path: &Path| CopyStep::Begin {
+	let replace = |item: u64, path: &Path, folder: bool| CopyStep::Begin {
 		item,
 		path: text(path),
-		folder: false,
+		folder,
 		replace: true,
 	};
 	let end = |item: u64| CopyStep::End {
@@ -1122,21 +1122,20 @@ async fn a_copy_stops_when_the_access_ends() {
 	let report = f.folder.join("report.txt");
 
 	assert!(matches!(step(open()).await, CopyAnswer::Ready { .. }));
-	assert!(
-		refused(step(replace(1, &f.folder)).await),
-		"a whole location"
-	);
-	assert!(matches!(
-		step(replace(2, &report)).await,
-		CopyAnswer::Ready { .. }
-	));
-	assert!(!report.exists(), "set aside");
+	let whole = step(replace(1, &f.folder, false)).await;
+	assert!(refused(whole), "nothing replaces a location");
+	// For a folder, the file that is in its place goes aside at once.
+	let answer = step(replace(2, &report, true)).await;
+	assert!(matches!(answer, CopyAnswer::Ready { .. }), "{answer:?}");
+	assert!(!report.exists(), "the file was set aside");
 	// The access ends in the middle. What was set aside still comes back, and the
 	// copy that is open does nothing new.
 	f.give(friend, "viewer").await;
 	assert_eq!(step(end(2)).await, CopyAnswer::PutBack);
 	assert!(f.can_read(friend).await);
-	assert!(refused(step(replace(3, &report)).await));
+	for (item, folder) in [(3, false), (4, true)] {
+		assert!(refused(step(replace(item, &report, folder)).await));
+	}
 	let names = vec!["report.txt".into()];
 	assert!(refused(step(CopyStep::Landed { names }).await));
 	assert!(refused(step(open()).await));
@@ -1203,16 +1202,23 @@ async fn both_forms_of_the_messages_about_shared_changes_ask() {
 	let [old, start, after, over] = requests(id);
 	let (answer, _) = ask(stranger, &old).await;
 	assert!(answer.contains("deductible"), "{answer}");
-	assert!(!answer.contains("position"), "only for those who asked");
+	let later = |answer: &str| {
+		let json = &answer[answer.find('{').unwrap()..];
+		let answer: Value = serde_json::from_str(json).unwrap();
+		let answer = answer["SharedChangeResponse"].as_object().unwrap().clone();
+		["position", "deleted", "start_over"]
+			.into_iter()
+			.filter(|field| answer.contains_key(*field))
+			.collect::<Vec<_>>()
+	};
+	assert!(later(&answer).is_empty(), "an old one knows none of them");
 	for message in [start, after] {
 		let (answer, _) = ask(stranger, &message).await;
-		assert!(
-			answer.contains("deductible") && answer.contains("position"),
-			"{answer}"
-		);
+		assert!(answer.contains("deductible"), "{answer}");
+		assert!(later(&answer).contains(&"position"), "{answer}");
 	}
 	let (answer, _) = ask(stranger, &over).await;
-	assert!(answer.contains("start_over"), "{answer}");
+	assert_eq!(later(&answer), ["start_over"], "{answer}");
 
 	// A viewer changes nothing, whatever form its change has.
 	let planted = |name: &str| {
