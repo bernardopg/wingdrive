@@ -76,6 +76,13 @@ impl LibraryAction for CreateFolderAction {
 
 		// Validate parent is a physical or cloud path (not Content/Sidecar)
 		match &self.parent {
+			// The other device can have a folder at this path too, and it is the one that is meant.
+			WingPath::Physical { .. } if !self.parent.is_local() => {
+				return Err(ActionError::Validation {
+					field: "parent".to_string(),
+					message: format!("{} is not on this device", self.parent.display()),
+				});
+			}
 			WingPath::Physical { .. } | WingPath::Cloud { .. } => {}
 			WingPath::Content { .. } => {
 				return Err(ActionError::Validation {
