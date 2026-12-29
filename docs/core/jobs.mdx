@@ -33,7 +33,7 @@ These are all the ways from one state to another. A transition writes the row fi
 
 | From | To | Who causes it | Event | Line in the log |
 |---|---|---|---|---|
-| | New | An action, an extension or the core dispatches the job | none | none |
+| | New | An action, an extension or the core dispatches the job | `JobQueued` | none |
 | New | Running | A worker takes the job | `JobStarted` | `Started <type>` |
 | Running | Running | The job reports progress | `JobProgress` | `PROGRESS` line |
 | New | Paused | A person, or the shutdown of the daemon | `JobPaused` | `Paused` |

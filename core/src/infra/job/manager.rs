@@ -598,6 +598,8 @@ impl JobManager {
 			networking: self.context.get_networking().await,
 			volume_manager: Some(self.context.volume_manager.clone()),
 		});
+		} else {
+			life.report_queued();
 		let task = self
 			.dispatcher
 			.get_dispatcher()

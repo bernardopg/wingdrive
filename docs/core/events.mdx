@@ -66,9 +66,9 @@ Specialized events for system operations:
 - `Refresh` - Invalidate all frontend caches
 
 **Jobs**:
-- `JobStarted`, `JobProgress`, `JobPaused`, `JobResumed`, `JobCompleted`, `JobFailed`, `JobCancelled`
+- `JobQueued`, `JobStarted`, `JobProgress`, `JobPaused`, `JobResumed`, `JobCompleted`, `JobFailed`, `JobCancelled`
 - [The Life of a Job](/core/jobs#the-life-of-a-job) says when each one comes, and how often `JobProgress` does
-- `JobQueued` - Reserved. Nothing sends it, so clients learn of a new job from `JobStarted` or from the list
+- A new job sends `JobQueued` at once and `JobStarted` when a worker takes it
 
 **Sync**:
 - `SyncStateChanged` - Sync state transitions

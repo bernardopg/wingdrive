@@ -338,6 +338,15 @@ impl Lifecycle {
 		Ok(())
 	}
 
+	/// Tells the clients of a new job, so that their lists have it while it waits for a worker.
+	pub(super) fn report_queued(&self) {
+		self.emit(|job_id, job_type, device_id| Event::JobQueued {
+			job_id,
+			job_type,
+			device_id,
+		});
+	}
+
 	/// Paused to new, for a job whose row says so already.
 	pub(super) fn report_resume(&self) {
 		info!(job = %self.id, name = %self.name, "Job resumed");
