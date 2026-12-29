@@ -480,6 +480,8 @@
 		"updateFailed": "Update failed: {{error}}",
 		"syncFailed": "Sync failed: {{error}}",
 		"loadingItems": "Loading items...",
+		"showNewItems": "Show new items",
+		"itemsLoadFailed": "Failed to load items: {{error}}",
 		"noMatchingItems": "No matching items",
 		"noItems": "No items yet. Run a sync to populate.",
 		"deleteTitle": "Delete source",
