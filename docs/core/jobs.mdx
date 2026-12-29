@@ -64,7 +64,7 @@ A shutdown pauses every job and waits 30 seconds for all of them together, becau
 
 ### How Fast a Cancel Is
 
-A job is interrupted where it calls `ctx.check_interrupt()`. A job that encodes a video would get there once per file, so the jobs that make thumbnails, thumbstrips, proxies, splats, transcripts and recognized text set `CANCEL_BY_DROP`. A cancel drops them at once, wherever they are:
+A job is interrupted where it calls `ctx.check_interrupt()`. A job that encodes a video would get there once per file, so the jobs that make thumbnails, thumbstrips, proxies, splats and transcripts set `CANCEL_BY_DROP`. A cancel drops them at once, wherever they are:
 
 - **A program that the job started**, FFmpeg for proxies and SHARP for splats, is killed together with the programs that it started itself. It gets no request to stop first, because its unfinished file is deleted anyway.
 - **Work on a thread of the daemon** cannot be killed. The thread of a thumbstrip stops at its next frame and the thread of a transcript at the next step of the model. A thread that decodes one picture runs to its end. In each case its result is thrown away.
@@ -452,6 +452,7 @@ Every job with a row writes a plain-text log to `<library>/logs/<job id>.log`: i
 
 | Setting | Default | Effect |
 |---|---|---|
+| `enabled` | on | Off means that no job writes a log. A change counts for jobs that start after it. `wing settings set --job-logging false` turns it off. |
 | `max_file_size` | 10 MiB | The limit of one file in bytes. 0 means none, and anything below 2 KiB means 2 KiB. |
 | `include_debug` | off | Writes what a job says with `ctx.log_debug` too. |
 | `log_ephemeral_jobs` | off | Gives jobs without a row a log. |
@@ -460,7 +461,6 @@ A file never passes its limit, however long its job runs. When the next line wou
 
 A log that nothing wrote to for 7 days is deleted when its library opens, also that of a job that is still paused.
 
-| `enabled` | on | Off means that no job writes a log. A change counts for jobs that start after it. `wing settings set --job-logging false` turns it off. |
 <Danger>
 Never block the job executor thread. Use `tokio::task::spawn_blocking` for CPU-intensive work.
 </Danger>
