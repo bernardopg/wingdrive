@@ -449,7 +449,7 @@ File Sync excels at personal file management workflows:
 The index-based design ensures these workflows remain fast and reliable while respecting your organization preferences.
 ## Receiving a peer copy
 
-The receiver writes incoming bytes to a hidden sibling of the destination. The destination keeps its previous contents while the transfer runs. On completion the receiver checks the advertised size, checks the final BLAKE3 digest when checksum verification is enabled, flushes the staged file, and renames it into place. An interrupted transfer must be sent again. The daemon records pending receives in its data directory so startup can remove abandoned partial files after a crash.
+The receiver writes incoming bytes to a hidden sibling of the destination, which on Linux and macOS only its owner can read. The destination keeps its previous contents while the transfer runs. On completion the receiver checks the advertised size, checks the final BLAKE3 digest when checksum verification is enabled, flushes the staged file, and renames it into place. An interrupted transfer must be sent again. The daemon records pending receives in its data directory so startup can remove abandoned partial files after a crash.
 
 This applies to both pushing a file to a peer and pulling a file from one. Library metadata synchronization is independent of these file transfers.
 

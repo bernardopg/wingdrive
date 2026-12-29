@@ -347,6 +347,9 @@ to your other devices.
   (`location_watcher_state.mounts`). This covers an unmount, a lazy unmount that the watcher never
   hears about, a pulled disk whose mount fails to read, and a share that stops answering. An empty
   mount point left behind, with or without stray files in it, is not taken for the location.
+- **Another disk that takes the same place during a scan** is noticed too. Linux gives the mount ID
+  and the device number of a disk that left to the next one, so WingDrive compares a number that is
+  never given twice: the one of the mount since Linux 6.8, the one of the disk since Linux 5.15.
 - **A rescan fails** with "is not available" and changes nothing. An unreadable folder keeps its
   entries, and the rest of the scan goes on.
 - **A location on a disk inside another location** has a check of its own. The outer location knows
