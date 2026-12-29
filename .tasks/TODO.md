@@ -43,19 +43,15 @@ Use the [device matrix](../docs/ci/wingdrop-device-matrix.md).
 
 - [CLI-014](core/CLI-014-keep-each-instance-apart-in-every-command.md) Keep each instance apart in every command
 - [CORE-039](core/CORE-039-address-the-right-device-when-two-share-a-slug.md) Address the right device when two of them share a slug
-- [FILE-013](core/FILE-013-report-names-that-differ-only-in-case-when-a-folder-is-copied.md) Report names that differ only in case when a folder is copied
 - [FILE-016](core/FILE-016-keep-every-file-of-a-cloud-folder.md) Keep every file of a cloud folder that is copied to a disk
 - [FILE-014](core/FILE-014-never-replace-a-version-nobody-saw.md) Never replace a version that nobody saw
 - [LSYNC-028](core/LSYNC-028-merge-changes-of-one-record-field-by-field.md) Merge changes of one record field by field
 - [INDEX-017](core/INDEX-017-keep-folders-and-inner-disks-right-in-the-index.md) Keep folders and inner disks right in the index
 - [CORE-036](core/CORE-036-make-a-library-on-an-smb-share-safe-or-refuse-it.md) Make a library on an SMB share safe, or refuse it
 - [VOL-010](core/VOL-010-keep-a-location-and-its-disk-together.md) Keep a location and its disk together when a path changes
-- [CORE-035](core/CORE-035-close-the-gaps-around-opening-and-deleting-a-library.md) Close the gaps around opening and deleting a library
 - [CORE-038](core/CORE-038-stop-needless-statistics-and-protect-libraries-from-a-reset.md) Stop needless statistics and protect shared libraries from a reset
-- [FILE-012](core/FILE-012-count-every-file-of-a-folder-from-another-device.md) Count every file of a folder that comes from another device
 - [FILE-017](core/FILE-017-finish-a-move-to-an-unknown-disk-and-stop-a-pull-at-once.md) Finish a move to an unknown disk and stop a pull at once
 - [FILE-018](core/FILE-018-keep-unfinished-copies-private-and-out-of-the-index.md) Keep unfinished copies private and out of the index
-- [FILE-011](core/FILE-011-replace-a-file-with-a-folder-on-another-device.md) Replace a file with a folder on another device
 - [CORE-040](core/CORE-040-look-up-entries-by-path-on-one-device-only.md) Look up entries by path on one device only
 - [CLI-015](core/CLI-015-finish-the-details-of-named-instances.md) Finish the details of named instances and small CLI defects
 

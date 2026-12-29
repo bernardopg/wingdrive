@@ -1,7 +1,7 @@
 ---
 id: FILE-011
 title: "Replace a file with a folder on another device"
-status: To Do
+status: Done
 assignee: bernardopg
 parent: FILE-000
 priority: Low
@@ -9,7 +9,7 @@ milestone: M3
 sprint: S11
 tags: [files, copy, networking, bug]
 related_tasks: [FILE-010]
-last_updated: 2026-12-27
+last_updated: 2026-12-28
 ---
 
 ## Description
@@ -22,13 +22,21 @@ The code is `decide_on_any_device` and the stash in `core/src/ops/files/copy/job
 
 ## Implementation Steps
 
-- [ ] Reproduce it with two daemons, and also the opposite case: a file that replaces a folder
-- [ ] Let the receiver set the old item aside when Replace was chosen, and put it back if the copy fails
-- [ ] When the other device runs a version that cannot do this, say so before the job starts
+- [x] Reproduce it with two daemons, and also the opposite case: a file that replaces a folder
+- [x] Let the receiver set the old item aside when Replace was chosen, and put it back if the copy fails
+- [x] When the other device runs a version that cannot do this, say so before the job starts
 
 ## Acceptance Criteria
 
-- [ ] A folder replaces a file of the same name on another device, and every file has the right checksum
-- [ ] A copy that is interrupted leaves the old file in place, or in the undo history
-- [ ] Skip and Keep both still leave the old file alone
-- [ ] Two versions: a 3.20 device gets a message that names the reason, not "Could not make the folder"
+- [x] A folder replaces a file of the same name on another device, and every file has the right checksum
+- [x] A copy that is interrupted leaves the old file in place, or in the undo history
+- [x] Skip and Keep both still leave the old file alone
+- [x] Two versions: a 3.20 device gets a message that names the reason, not "Could not make the folder"
+
+## Evidence
+
+#856, merged on 2026-12-28 as `10b180ac0`. With Replace, the device that writes sets the old item aside and puts it back when the copy fails or is cancelled, in both directions.
+
+- `core/tests/folder_copy_test.rs` replaces a file with a folder and a folder with a file, as a push and as a pull, and undo brings the old item back. Skip and Keep both leave it alone.
+- When an answer gets lost or a begin comes after its end, the old item returns to its place (`an_item_without_an_answer_is_taken_back` with two devices).
+- A device with 3.20.0 gets the reason before the copy starts.

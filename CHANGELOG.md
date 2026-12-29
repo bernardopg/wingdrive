@@ -14,6 +14,7 @@ The Media view shows only what belongs to the open folder, and every folder open
 ### Changed
 
 - `wing` ends with exit code 141 and no message when the reader of its output stops, as in `wing location list | head -1` (#854).
+- If several computers, servers or containers share one libraries folder, stop WingDrive on all of them, update all of them, and only then start the first one again. An older version can still take over a library in use (up to 3.18) or leave half a library behind (3.19 and 3.20) (#855).
 
 ### Fixed
 
@@ -28,6 +29,13 @@ The Media view shows only what belongs to the open folder, and every folder open
 - `wing` finds the daemon of the desktop app when another installation has port 6969 (#854).
 - `wing file info` and the other file commands accept the addresses that `wing location list` prints (#854).
 - A location that was added with an empty name has the name of its folder (#854).
+- A folder with names that differ only in case, such as `a.txt` and `A.txt`, keeps every file when it goes to Windows, macOS, a memory card or a phone. One of them used to be lost, and the job said that all went well. The second one gets a name such as `a (1).txt` (#856).
+- Replace works between a file and a folder on another device, and the old item comes back when the copy fails (#856).
+- A folder that is copied from another device counts all its files, in the progress and in the result. It used to count as one file (#856).
+- A change made offline reaches your other devices at the next connection, also when a third device was faster or a computer had a wrong clock. A change that only a newer version understands waits for the update and no longer stops the others (#851).
+- A library that another WingDrive has open opens by itself when that one ends. It used to need a restart (#855).
+- Two WingDrives on one libraries folder never show half of a library that is being created or deleted. The next start removes what a crash left (#855).
+- After you delete a library, nothing works on it any more. The phone app used to fail its statistics every five seconds until you started it again (#855).
 
 ## 3.20.0 — 2026-12-28
 
