@@ -228,7 +228,7 @@ A handle stays valid while its job is paused and resumed. After a restart, `get_
 Jobs persist to a dedicated SQLite database (`jobs.db`) in the folder of the library. A job type can opt out with `DynJob::should_persist`, and then a restart forgets it. The tables that matter here are:
 
 <ResponseField name="jobs" type="table">
-One row per job until it is cancelled:
+One row per job until it is cancelled or forgotten, see [How Long a Finished Job Stays](#how-long-a-finished-job-stays):
 <Expandable title="columns">
 <ResponseField name="id" type="TEXT">
 Unique job identifier
@@ -240,7 +240,7 @@ Job type name for registry lookup
 The state, as in the table above
 </ResponseField>
 <ResponseField name="state" type="BLOB">
-The job as a MessagePack array: as dispatched, or as it was at its last pause
+The job as a MessagePack array: as dispatched, or as it was at its last pause. Empty once the job has ended, except for a copy, whose files can still be looked at
 </ResponseField>
 <ResponseField name="progress_data" type="BLOB">
 Latest progress
@@ -257,6 +257,14 @@ Who asked for the job, and with what input
 <ResponseField name="job_checkpoints" type="table">
 What a job saved with `ctx.save_state` or `ctx.checkpoint_with_state` while it ran. A crash leaves the row as it was dispatched, so such a job reads its checkpoint first. Deleted when the job completes or is cancelled.
 </ResponseField>
+
+### How Long a Finished Job Stays
+
+A finished job stays in the list for 30 days. The newest 100 stay whatever their age, so someone who opens a library twice a year still sees what happened last. Older ones are deleted while the library opens. Jobs that can go on, such as a paused one, are never deleted.
+
+The state of a job is what it continues from, and for a large index or a batch of thumbnails it can be many megabytes. When a job completes or fails, its row loses the state and keeps what the list shows: the type, the times, the last progress, the error, and who asked for it. Only a copy keeps its state, because `jobs.get_copy_metadata` reads the files of the copy from it. Rows of versions up to 3.20 lose their state the first time the library opens. `jobs.db` does not get smaller by that, but it uses the room again.
+
+The log of a job goes earlier, 7 days after its last line, and so does the undo of its file changes.
 
 ## Advanced Features
 

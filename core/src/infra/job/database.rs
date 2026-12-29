@@ -7,16 +7,18 @@
 use super::{
 	error::{JobError, JobResult},
 	progress::Progress,
+	traits::Job,
 	types::{JobId, JobMetrics, JobStatus},
 };
 
+use crate::ops::files::copy::FileCopyJob;
 use sea_orm::{
 	entity::prelude::*,
 	sea_query::{Expr, Query},
 	ActiveModelTrait,
 	ActiveValue::Set,
-	ConnectionTrait, DatabaseConnection, DbBackend, DbErr, EntityTrait, QueryFilter, Schema,
-	TransactionTrait,
+	ConnectionTrait, DatabaseConnection, DbBackend, DbErr, EntityTrait, QueryFilter, QueryOrder,
+	QuerySelect, Schema, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
@@ -88,30 +90,6 @@ pub mod jobs {
 		pub action_context: Option<Vec<u8>>,
 		pub action_type: Option<String>,
 	}
-}
-
-pub mod history {
-	use super::*;
-
-	/// Job history record
-	#[derive(Clone, Debug, PartialEq, DeriveEntityModel, Serialize, Deserialize)]
-	#[sea_orm(table_name = "job_history")]
-	pub struct Model {
-		#[sea_orm(primary_key, auto_increment = false)]
-		pub id: String,
-		pub name: String,
-		pub status: String,
-		pub started_at: crate::timestamp::Timestamp,
-		pub completed_at: crate::timestamp::Timestamp,
-		pub duration_ms: i64,
-		pub output: Option<Vec<u8>>,
-		pub metrics: Option<Vec<u8>>,
-	}
-
-	#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
-	pub enum Relation {}
-
-	impl ActiveModelBehavior for ActiveModel {}
 }
 
 pub mod checkpoint {
@@ -225,10 +203,8 @@ async fn create_tables(db: &DatabaseConnection) -> JobResult<()> {
 	db.execute_raw(db.get_database_backend().build(&jobs_statement))
 		.await?;
 
-	// Create history table if not exists
-	let mut history_statement = schema.create_table_from_entity(history::Entity);
-	history_statement.if_not_exists();
-	db.execute_raw(db.get_database_backend().build(&history_statement))
+	// Versions up to 3.20 made this table and never wrote to it.
+	db.execute_unprepared("DROP TABLE IF EXISTS job_history")
 		.await?;
 
 	// Create checkpoint table if not exists
@@ -250,6 +226,20 @@ async fn create_tables(db: &DatabaseConnection) -> JobResult<()> {
 
 	Ok(())
 }
+
+/// What a job keeps of its state when it ends. `jobs.get_copy_metadata` reads the files of a copy
+/// from there, also when a person looks at a finished one. No other state is shown to anybody.
+fn state_after_the_end() -> Expr {
+	Expr::cust_with_values(
+		"CASE WHEN name = ? THEN state ELSE x'' END",
+		[FileCopyJob::NAME],
+	)
+}
+
+/// How long a finished job stays in the list.
+const FINISHED_FOR: ::time::Duration = ::time::Duration::days(30);
+/// How many finished jobs stay whatever their age.
+const FINISHED_KEPT: u64 = 100;
 
 /// Job database operations
 pub struct JobDb {
@@ -389,6 +379,9 @@ impl JobDb {
 	}
 
 	/// Update job status and optionally progress atomically
+	///
+	/// A job that ends loses its state: nothing continues it, and the state of a large job is
+	/// thousands of times larger than what the list of jobs shows of it. Only a copy keeps it.
 	pub async fn update_status_and_progress(
 		&self,
 		job_id: JobId,
@@ -422,7 +415,9 @@ impl JobDb {
 				update = update.col_expr(jobs::Column::PausedAt, Expr::value(now));
 			}
 			JobStatus::Completed | JobStatus::Failed | JobStatus::Cancelled => {
-				update = update.col_expr(jobs::Column::CompletedAt, Expr::value(now));
+				update = update
+					.col_expr(jobs::Column::CompletedAt, Expr::value(now))
+					.col_expr(jobs::Column::State, state_after_the_end());
 			}
 			_ => {}
 		}
@@ -439,13 +434,42 @@ impl JobDb {
 		Ok(())
 	}
 
-	/// Clean up old job history
-	pub async fn cleanup_history(&self, older_than: crate::timestamp::Timestamp) -> JobResult<u64> {
-		let result = history::Entity::delete_many()
-			.filter(history::Column::CompletedAt.lt(older_than))
+	/// Forgets finished jobs that nobody will look for, and returns how many.
+	///
+	/// A finished job stays in the list for [`FINISHED_FOR`], and the newest [`FINISHED_KEPT`] stay
+	/// whatever their age, so that someone who opens the library twice a year still sees what
+	/// happened last. Rows of versions up to 3.20 lose the state that a finished job kept.
+	pub async fn prune_finished(&self, now: crate::timestamp::Timestamp) -> JobResult<u64> {
+		let finished = [
+			JobStatus::Completed,
+			JobStatus::Failed,
+			JobStatus::Cancelled,
+		];
+		let is_finished = || jobs::Column::Status.is_in(finished.map(|status| status.to_string()));
+		jobs::Entity::update_many()
+			.col_expr(jobs::Column::State, state_after_the_end())
+			.filter(is_finished())
+			.filter(jobs::Column::Name.ne(FileCopyJob::NAME))
+			.filter(Expr::cust("length(state) > 0"))
 			.exec(&self.conn)
 			.await?;
 
-		Ok(result.rows_affected)
+		let newest = jobs::Entity::find()
+			.select_only()
+			.column(jobs::Column::Id)
+			.filter(is_finished())
+			.order_by_desc(jobs::Column::CreatedAt)
+			.limit(FINISHED_KEPT)
+			.into_tuple::<String>()
+			.all(&self.conn)
+			.await?;
+		let removed = jobs::Entity::delete_many()
+			.filter(is_finished())
+			.filter(jobs::Column::CreatedAt.lt(now - FINISHED_FOR))
+			.filter(jobs::Column::CompletedAt.lt(now - FINISHED_FOR))
+			.filter(jobs::Column::Id.is_not_in(newest))
+			.exec(&self.conn)
+			.await?;
+		Ok(removed.rows_affected)
 	}
 }

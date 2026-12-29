@@ -250,11 +250,25 @@ impl JobManager {
 		let logs_dir = data_dir.join("logs");
 		tokio::task::spawn_blocking(move || prune_job_logs(&logs_dir));
 
+		let db = Arc::new(JobDb::new(db));
+		// The rows of older versions can hold gigabytes, and nobody waits for this.
+		let finished = Arc::clone(&db);
+		tokio::spawn(async move {
+			match finished
+				.prune_finished(crate::timestamp::Timestamp::now())
+				.await
+			{
+				Ok(0) => {}
+				Ok(removed) => info!("Forgot {removed} jobs that finished long ago"),
+				Err(e) => warn!("Cannot remove old jobs: {e}"),
+			}
+		});
+
 		// Create task system
 		let dispatcher = TaskSystem::new();
 
 		let manager = Self {
-			db: Arc::new(JobDb::new(db)),
+			db,
 			dispatcher: Arc::new(dispatcher),
 			live_jobs: Arc::default(),
 			launches: Mutex::new(()),
@@ -584,6 +598,8 @@ impl JobManager {
 			.record(job.id, library.sharing_gate());
 		if job.resumed {
 			life.report_resume();
+		} else {
+			life.report_queued();
 		}
 
 		let task = task(JobExecutorState {
@@ -598,8 +614,6 @@ impl JobManager {
 			networking: self.context.get_networking().await,
 			volume_manager: Some(self.context.volume_manager.clone()),
 		});
-		} else {
-			life.report_queued();
 		let task = self
 			.dispatcher
 			.get_dispatcher()
