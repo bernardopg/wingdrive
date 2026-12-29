@@ -4,6 +4,7 @@
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use wing_archive::{Result, SafetyVerdict, Screener};
@@ -31,6 +32,49 @@ impl Screener for Wary {
 			}
 		};
 		Box::pin(async move { Ok(texts.into_iter().map(verdict).collect()) })
+	}
+}
+
+/// Finds everything safe in the first `reads` batches and never answers for the next one.
+pub struct Stuck {
+	pub reads: AtomicUsize,
+	/// Notified when a batch waits for ever.
+	pub waiting: tokio::sync::Notify,
+	/// Every text it was asked about.
+	pub asked: std::sync::Mutex<Vec<String>>,
+}
+
+impl Stuck {
+	pub fn after(reads: usize) -> Self {
+		Self {
+			reads: AtomicUsize::new(reads),
+			waiting: tokio::sync::Notify::new(),
+			asked: std::sync::Mutex::default(),
+		}
+	}
+}
+
+impl Screener for Stuck {
+	fn version(&self) -> &str {
+		"stuck"
+	}
+
+	fn screen_batch<'a>(
+		&'a self,
+		texts: Vec<String>,
+	) -> Pin<Box<dyn Future<Output = Result<Vec<SafetyVerdict>>> + Send + 'a>> {
+		self.asked.lock().unwrap().extend(texts.iter().cloned());
+		Box::pin(async move {
+			if self.reads.fetch_sub(1, Ordering::Relaxed) == 0 {
+				self.waiting.notify_one();
+				std::future::pending::<()>().await;
+			}
+			let safe = SafetyVerdict {
+				score: 0,
+				is_malicious: false,
+			};
+			Ok(vec![safe; texts.len()])
+		})
 	}
 }
 

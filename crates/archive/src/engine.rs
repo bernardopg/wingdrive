@@ -4,6 +4,7 @@
 //! adapters, search, and the processing pipeline.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -41,9 +42,45 @@ pub struct Engine {
 	safety: Option<Arc<dyn Screener>>,
 	/// How far each running sync is, by source.
 	running: Arc<Mutex<HashMap<String, SyncProgress>>>,
-	/// One lock for each source, held by whoever writes to it: a verdict must be stored for the
-	/// text that was read, not for one that a sync put in its place meanwhile.
-	writing: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+	/// Who writes to each source.
+	work: Mutex<HashMap<String, Arc<SourceWork>>>,
+}
+
+/// Takes turns between those who write to a source, and lets a deletion go before all of them.
+#[derive(Default)]
+struct SourceWork {
+	/// Held by whoever writes to the source: a verdict must be stored for the text that was read,
+	/// not for one that a sync put in its place meanwhile.
+	turn: tokio::sync::Mutex<()>,
+	/// How many callers want to delete the source. Work on it ends when there is one.
+	deletions: tokio::sync::watch::Sender<usize>,
+}
+
+impl SourceWork {
+	/// Returns when somebody wants to delete the source.
+	async fn deletion(&self) {
+		// The sender is a field, so it cannot be gone.
+		let _ = self
+			.deletions
+			.subscribe()
+			.wait_for(|wanted| *wanted > 0)
+			.await;
+	}
+
+	fn announce_deletion(&self) -> Deletion<'_> {
+		self.deletions.send_modify(|wanted| *wanted += 1);
+		Deletion(self)
+	}
+}
+
+/// A deletion that is wanted until this is dropped. One that fails leaves the source, which may
+/// then sync again.
+struct Deletion<'a>(&'a SourceWork);
+
+impl Drop for Deletion<'_> {
+	fn drop(&mut self) {
+		self.0.deletions.send_modify(|wanted| *wanted -= 1);
+	}
 }
 
 /// The progress of one sync, gone when the sync ends, also when it is cancelled.
@@ -134,7 +171,7 @@ impl Engine {
 			embedding,
 			safety,
 			running: Arc::default(),
-			writing: Mutex::default(),
+			work: Mutex::default(),
 		};
 		engine.fail_interrupted_syncs().await?;
 		engine.count_items_again().await?;
@@ -165,9 +202,8 @@ impl Engine {
 		self.registry.counted_items().await
 	}
 
-	/// The lock of a source, see [`Self::writing`].
-	fn write_lock(&self, source_id: &str) -> Arc<tokio::sync::Mutex<()>> {
-		self.writing
+	fn work_on(&self, source_id: &str) -> Arc<SourceWork> {
+		self.work
 			.lock()
 			.unwrap_or_else(PoisonError::into_inner)
 			.entry(source_id.to_string())
@@ -338,10 +374,21 @@ impl Engine {
 	/// or a file that cannot be removed leaves the source in the list, empty or in part, where
 	/// deleting it again finishes the work. The other order would leave the person's data in a
 	/// folder that no list shows and no id reaches, and that library backups would still copy.
+	///
+	/// A sync or a screening of the source ends first, wherever it is: the deletion does not wait
+	/// for an import, and nobody writes to the folder or holds a file of it.
 	pub async fn delete_source(&self, source_id: &str) -> Result<()> {
 		let source = self.registry.get_source(source_id).await?;
+		let work = self.work_on(&source.id);
+		let _deletion = work.announce_deletion();
+		let _turn = work.turn.lock().await;
 		self.sources.delete(&source.id).await?;
-		self.registry.delete_source(&source.id).await
+		self.registry.delete_source(&source.id).await?;
+		self.work
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.remove(&source.id);
+		Ok(())
 	}
 
 	/// One source from the registry.
@@ -377,8 +424,30 @@ impl Engine {
 		source_id: &str,
 		secrets: serde_json::Map<String, serde_json::Value>,
 	) -> Result<SyncReport> {
-		let lock = self.write_lock(source_id);
-		let _turn = lock.lock().await;
+		self.sync_until(source_id, secrets, std::future::pending())
+			.await
+	}
+
+	/// Like [`Self::sync_with`], but ends with [`Error::Stopped`] as soon as `stop` completes.
+	///
+	/// The adapter is killed and the batch it was filling is discarded, which the cursor of the
+	/// source does not cover either. What was stored before stays. It is not searchable until
+	/// [`Self::screen_pending`] or the next sync has screened it, because that can take longer
+	/// than whoever stops a sync wants to wait.
+	pub async fn sync_until(
+		&self,
+		source_id: &str,
+		secrets: serde_json::Map<String, serde_json::Value>,
+		stop: impl Future<Output = ()> + Send,
+	) -> Result<SyncReport> {
+		self.registry.get_source(source_id).await?;
+		let work = self.work_on(source_id);
+		let mut stop = std::pin::pin!(stop);
+		let _turn = tokio::select! {
+			turn = work.turn.lock() => turn,
+			() = &mut stop => return Err(Error::Stopped),
+		};
+		// The one who had the turn may have deleted the source.
 		let source_info = self.registry.get_source(source_id).await?;
 		let running = Running {
 			source_id: source_id.to_string(),
@@ -388,46 +457,64 @@ impl Engine {
 		self.registry
 			.update_source_status(source_id, "syncing", None, None)
 			.await?;
-		let result = self.run_sync(&source_info, secrets, &running).await;
+		let result = match self.open_for_sync(&source_info).await {
+			Ok((adapter, db)) => {
+				let result = tokio::select! {
+					result = self.run_sync(&source_info, &*adapter, &db, secrets, &running) => result,
+					() = &mut stop => Err(Error::Stopped),
+					() = work.deletion() => Ok(SyncReport {
+						error: Some("the source is being deleted".to_string()),
+						..Default::default()
+					}),
+				};
+				db.close().await;
+				result
+			}
+			Err(e) => Err(e),
+		};
 		if !matches!(&result, Ok(report) if report.error.is_none()) {
 			self.record_failed_sync(source_id).await?;
 		}
 		result
 	}
 
-	async fn run_sync(
+	/// The adapter of a source, and its database with the schema that the adapter needs.
+	async fn open_for_sync(
 		&self,
 		source_info: &SourceInfo,
-		secrets: serde_json::Map<String, serde_json::Value>,
-		running: &Running,
-	) -> Result<SyncReport> {
+	) -> Result<(Arc<dyn Adapter>, crate::db::SourceDb)> {
 		let source_id = source_info.id.as_str();
-
-		// Find adapter
 		let adapter = self
 			.adapters
 			.get(&source_info.adapter_id)
 			.ok_or_else(|| Error::AdapterNotFound(source_info.adapter_id.clone()))?;
-
-		// Open database with migration check
-		let db = if let Some(current_schema) = adapter.schema() {
-			let (db, migration_result) = self
-				.sources
-				.open_with_migration(source_id, current_schema)
-				.await?;
-
-			if !migration_result.applied.is_empty() {
-				tracing::info!(
-					source_id,
-					actions = ?migration_result.applied,
-					"schema migration applied during sync"
-				);
-			}
-
-			db
-		} else {
-			self.sources.open(source_id).await?
+		let Some(current_schema) = adapter.schema() else {
+			let db = self.sources.open(source_id).await?;
+			return Ok((adapter, db));
 		};
+		let (db, migration_result) = self
+			.sources
+			.open_with_migration(source_id, current_schema)
+			.await?;
+		if !migration_result.applied.is_empty() {
+			tracing::info!(
+				source_id,
+				actions = ?migration_result.applied,
+				"schema migration applied during sync"
+			);
+		}
+		Ok((adapter, db))
+	}
+
+	async fn run_sync(
+		&self,
+		source_info: &SourceInfo,
+		adapter: &dyn Adapter,
+		db: &crate::db::SourceDb,
+		secrets: serde_json::Map<String, serde_json::Value>,
+		running: &Running,
+	) -> Result<SyncReport> {
+		let source_id = source_info.id.as_str();
 
 		// Build config with secrets resolved at the library level
 		let mut config = source_info.config.clone();
@@ -444,33 +531,33 @@ impl Engine {
 			);
 		}
 
-		let report = self.import(&*adapter, &db, &config, running).await?;
+		let imported = self.import(adapter, db, &config, running).await;
 
-		// Post-sync: screen new records for prompt injection
-		if report.error.is_none() {
-			match self
-				.screen_new_records(source_info, &db, Some(running))
-				.await
-			{
-				Ok(count) if count > 0 => {
-					tracing::info!(
-						source_id,
-						screened = count,
-						trust_tier = %source_info.trust_tier,
-						mode = %source_info.safety_mode,
-						"safety screening after sync"
-					);
-				}
-				Ok(_) => {}
-				Err(e) => {
-					tracing::warn!(source_id, error = %e, "post-sync safety screening failed (non-fatal)");
-				}
+		// Post-sync: screen new records for prompt injection. Also after an import that failed: a
+		// record it changed left the search when its text did, and would stay out of it.
+		match self
+			.screen_new_records(source_info, db, Some(running))
+			.await
+		{
+			Ok(count) if count > 0 => {
+				tracing::info!(
+					source_id,
+					screened = count,
+					trust_tier = %source_info.trust_tier,
+					mode = %source_info.safety_mode,
+					"safety screening after sync"
+				);
+			}
+			Ok(_) => {}
+			Err(e) => {
+				tracing::warn!(source_id, error = %e, "post-sync safety screening failed (non-fatal)");
 			}
 		}
+		let report = imported?;
 
 		// Post-sync: embed new/updated records
 		if report.error.is_none() {
-			match self.embed_new_records(source_id, &db).await {
+			match self.embed_new_records(source_id, db).await {
 				Ok(count) if count > 0 => {
 					tracing::info!(
 						source_id,
@@ -527,19 +614,30 @@ impl Engine {
 
 	/// Screens the records that syncs stored without a verdict, and returns how many: those of
 	/// models that earlier versions did not screen, and those of a sync that failed or was cut
-	/// short. No adapter runs. A source that is syncing is left to its sync.
+	/// short. No adapter runs. A source that is syncing is left to its sync, and one that is being
+	/// deleted to its deletion.
 	pub async fn screen_pending(&self) -> Result<usize> {
 		let mut screened = 0;
 		for source in self.registry.list_sources().await? {
-			let lock = self.write_lock(&source.id);
-			let Ok(_turn) = lock.try_lock() else {
+			let work = self.work_on(&source.id);
+			let Ok(_turn) = work.turn.try_lock() else {
 				continue;
 			};
-			let result = async {
-				let db = self.open_registered(&source.id).await?;
-				self.screen_new_records(&source, &db, None).await
+			let db = match self.open_registered(&source.id).await {
+				Ok(db) => db,
+				// Deleted since the list was read.
+				Err(Error::SourceNotFound(_)) => continue,
+				Err(e) => {
+					tracing::warn!(source_id = %source.id, error = %e, "stored records not screened");
+					continue;
+				}
 			};
-			match result.await {
+			let result = tokio::select! {
+				result = self.screen_new_records(&source, &db, None) => result,
+				() = work.deletion() => Ok(0),
+			};
+			db.close().await;
+			match result {
 				Ok(count) => screened += count,
 				Err(e) => {
 					tracing::warn!(source_id = %source.id, error = %e, "stored records not screened")

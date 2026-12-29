@@ -109,6 +109,7 @@ impl<'a> SourceWriter<'a> {
 			.test_before_acquire(false)
 			.connect_with(db.pool().connect_options().as_ref().clone())
 			.await?;
+		db.opened_writer(pool.clone());
 		let write_ahead = set_journal(&pool, write_ahead).await?;
 		// With the log, a power cut may lose the last batches but not damage the database, and
 		// their cursor is lost with them. The rollback journal needs the default for that.

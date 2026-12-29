@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
+use std::sync::{Mutex, PoisonError};
 
 use sqlx::{Connection, SqliteConnection};
 
@@ -22,6 +23,8 @@ pub(crate) fn pluralize(name: &str) -> String {
 pub struct SourceDb {
 	pool: sqlx::SqlitePool,
 	schema: DataTypeSchema,
+	/// The connections of the writers that this handle opened, for [`Self::close`].
+	writers: Mutex<Vec<sqlx::SqlitePool>>,
 }
 
 /// A record as a source database stores it, from [`SourceDb::records`].
@@ -118,7 +121,29 @@ pub struct TemporalFilter<'a> {
 impl SourceDb {
 	/// Create a new SourceDb handle.
 	pub(crate) fn new(pool: sqlx::SqlitePool, schema: DataTypeSchema) -> Self {
-		Self { pool, schema }
+		Self {
+			pool,
+			schema,
+			writers: Mutex::default(),
+		}
+	}
+
+	/// Remembers the connection of a writer, which a caller may drop without closing it.
+	pub(crate) fn opened_writer(&self, pool: sqlx::SqlitePool) {
+		let mut writers = self.writers.lock().unwrap_or_else(PoisonError::into_inner);
+		writers.retain(|writer| !writer.is_closed());
+		writers.push(pool);
+	}
+
+	/// Closes every connection of this handle and waits until the files are closed. A handle that
+	/// is only dropped closes them some time later, and Windows deletes no open file.
+	pub async fn close(&self) {
+		let writers =
+			std::mem::take(&mut *self.writers.lock().unwrap_or_else(PoisonError::into_inner));
+		for writer in writers {
+			writer.close().await;
+		}
+		self.pool.close().await;
 	}
 
 	/// Get the underlying connection pool.

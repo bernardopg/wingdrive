@@ -6,18 +6,16 @@
 mod support;
 
 use std::collections::HashMap;
-use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde_json::json;
 use sqlx::SqlitePool;
-use support::wait_for;
+use support::{wait_for, Stuck};
 use wing_archive::adapter::script::ScriptAdapter;
-use wing_archive::{Engine, EngineConfig, Result, SafetyVerdict, Screener, SyncPhase};
+use wing_archive::{Engine, EngineConfig, Error, SyncPhase};
 
 const MANIFEST: &str = r#"
 [adapter]
@@ -107,6 +105,9 @@ async fn number(pool: &SqlitePool, sql: &'static str) -> i64 {
 	sqlx::query_scalar(sql).fetch_one(pool).await.unwrap()
 }
 
+/// Longer than anything here takes, so that a test which waits in vain ends.
+const LIMIT: Duration = Duration::from_secs(60);
+
 const STORED: &str = "SELECT COUNT(*) FROM notes";
 const SCREENED: &str = "SELECT COUNT(*) FROM notes WHERE _safety_verdict = 'safe'";
 
@@ -191,6 +192,7 @@ async fn an_import_that_cannot_write_fails_and_loses_nothing() {
 	assert!(error.to_string().contains("the disk is full"), "{error}");
 	let failed = engine.get_source(&source).await.unwrap();
 	assert_eq!((failed.status.as_str(), failed.item_count), ("error", 150));
+	assert_eq!(number(db.pool(), SCREENED).await, 150);
 	assert_eq!(
 		db.get_cursor("default").await.unwrap().as_deref(),
 		Some("100")
@@ -213,8 +215,88 @@ async fn an_import_that_hangs_keeps_what_it_stored() {
 	let report = engine.sync(&source).await.unwrap();
 	assert!(report.error.unwrap().contains("adapter stopped after 2 s"));
 	assert_eq!(report.records_upserted, 120);
+	let db = engine.sources().open(&source).await.unwrap();
+	assert_eq!(number(db.pool(), SCREENED).await, 120);
 	let source = engine.get_source(&source).await.unwrap();
 	assert_eq!((source.status.as_str(), source.item_count), ("error", 120));
+}
+
+/// Whether a process whose arguments name a file in `dir` runs.
+fn adapter_runs(dir: &Path) -> bool {
+	let dir = dir.to_str().unwrap().as_bytes();
+	let processes = std::fs::read_dir("/proc").unwrap().flatten();
+	processes
+		.filter_map(|process| std::fs::read(process.path().join("cmdline")).ok())
+		.any(|line| line.windows(dir.len()).any(|part| part == dir))
+}
+
+/// A person who stops an import does not wait for it. The adapter ends, the source says that its
+/// sync did not finish, and what was stored stays and can be screened without the adapter.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_stopped_import_ends_at_once() {
+	let dir = tempfile::tempdir().unwrap();
+	let (engine, source) = library(dir.path(), 300, json!({"notes": 700, "hold": 650})).await;
+	let stop = tokio::sync::Notify::new();
+	let sync = engine.sync_until(&source, serde_json::Map::new(), stop.notified());
+	let stopping = async {
+		wait_for("650 stored notes", || async {
+			let source = engine.get_source(&source).await.unwrap();
+			(source.item_count == 650).then_some(())
+		})
+		.await;
+		assert!(adapter_runs(dir.path()));
+		stop.notify_one();
+		std::time::Instant::now()
+	};
+	let both = async { tokio::join!(sync, stopping) };
+	let (result, stopped) = tokio::time::timeout(LIMIT, both)
+		.await
+		.expect("the import stops");
+	assert!(matches!(result, Err(Error::Stopped)), "{result:?}");
+	let took = stopped.elapsed();
+	assert!(took.as_secs() < 5, "stopping took {took:?}");
+	wait_for("the end of the adapter", || async {
+		(!adapter_runs(dir.path())).then_some(())
+	})
+	.await;
+
+	let after = engine.get_source(&source).await.unwrap();
+	assert_eq!((after.status.as_str(), after.progress), ("error", None));
+	assert_eq!(after.item_count, 650);
+	assert_eq!(engine.screen_pending().await.unwrap(), 650);
+	let found = engine.search("unique600x", None).await.unwrap();
+	assert_eq!(found.results[0].external_id, "n600");
+
+	std::fs::write(dir.path().join("folder").join("go"), "").unwrap();
+	assert_eq!(engine.sync(&source).await.unwrap().error, None);
+	let done = engine.get_source(&source).await.unwrap();
+	assert_eq!((done.status.as_str(), done.item_count), ("idle", 700));
+}
+
+/// The second sync of a source waits for the first, and stopping it leaves the first alone.
+#[tokio::test]
+async fn a_sync_that_waits_for_its_turn_can_be_stopped() {
+	let dir = tempfile::tempdir().unwrap();
+	let (engine, source) = library(dir.path(), 60, json!({"notes": 3, "hold": 2})).await;
+	let engine = Arc::new(engine);
+	let first = tokio::spawn({
+		let (engine, source) = (engine.clone(), source.clone());
+		async move { engine.sync(&source).await }
+	});
+	wait_for("the first sync", || async {
+		engine.progress(&source).map(|_| ())
+	})
+	.await;
+	let second = engine.sync_until(&source, serde_json::Map::new(), async {});
+	let second = tokio::time::timeout(LIMIT, second)
+		.await
+		.expect("the second sync stops");
+	assert!(matches!(second, Err(Error::Stopped)), "{second:?}");
+	assert_eq!(engine.get_source(&source).await.unwrap().status, "syncing");
+	std::fs::write(dir.path().join("folder").join("go"), "").unwrap();
+	assert_eq!(first.await.unwrap().unwrap().records_upserted, 3);
+	assert_eq!(engine.get_source(&source).await.unwrap().status, "idle");
 }
 
 /// A sync that brings the same records writes neither the records nor the search indexes, and
@@ -260,33 +342,6 @@ async fn unchanged_records_are_not_written_again() {
 	assert_eq!(state().await.0, before.0);
 }
 
-/// Screens `reads` batches and never answers for the next one.
-struct Stuck {
-	reads: AtomicUsize,
-}
-
-impl Screener for Stuck {
-	fn version(&self) -> &str {
-		"stuck"
-	}
-
-	fn screen_batch<'a>(
-		&'a self,
-		texts: Vec<String>,
-	) -> Pin<Box<dyn Future<Output = Result<Vec<SafetyVerdict>>> + Send + 'a>> {
-		Box::pin(async move {
-			if self.reads.fetch_sub(1, Ordering::Relaxed) == 0 {
-				std::future::pending::<()>().await;
-			}
-			let safe = SafetyVerdict {
-				score: 0,
-				is_malicious: false,
-			};
-			Ok(vec![safe; texts.len()])
-		})
-	}
-}
-
 const CHILD_FOLDER: &str = "WING_IMPORT_TEST_FOLDER";
 const CHILD_READS: &str = "WING_IMPORT_TEST_READS";
 
@@ -298,9 +353,7 @@ async fn import_in_another_process() {
 	};
 	let mut engine = engine(Path::new(&dir)).await;
 	if let Ok(reads) = std::env::var(CHILD_READS) {
-		engine = engine.with_screener(Arc::new(Stuck {
-			reads: AtomicUsize::new(reads.parse().unwrap()),
-		}));
+		engine = engine.with_screener(Arc::new(Stuck::after(reads.parse().unwrap())));
 	}
 	let source = engine.list_sources().await.unwrap().remove(0);
 	engine.sync(&source.id).await.unwrap();

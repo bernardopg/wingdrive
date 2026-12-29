@@ -45,8 +45,14 @@ subtitle = "state"
 search_fields = ["title", "body"]
 "#;
 
-const SYNC: &str = "import json, sys\n\
-	for line in open(json.load(sys.stdin)['config']['file'], encoding='utf-8'):\n    print(line.strip())\n";
+/// Prints the lines of a file. A line `fail` ends the sync as a service that is down would.
+const SYNC: &str = r#"
+import json, sys
+for line in open(json.load(sys.stdin)["config"]["file"], encoding="utf-8"):
+    if line.strip() == "fail":
+        sys.exit("the service is down")
+    print(line.strip())
+"#;
 
 struct Tracker {
 	dir: tempfile::TempDir,
@@ -216,6 +222,37 @@ async fn a_changed_text_is_screened_again() {
 	assert_eq!(tracker.found("crash").await, 0, "the new text is unread");
 	assert_eq!(tracker.engine.screen_pending().await.unwrap(), 1);
 	assert_eq!(tracker.found("crash").await, 1);
+}
+
+/// A service that goes down after it sent changes does not take the changed records out of the
+/// search. The sync still counts as failed, and an attack it brought is still quarantined.
+#[tokio::test]
+async fn a_failed_sync_leaves_no_changed_record_out_of_the_search() {
+	let tracker = Tracker::new("external").await;
+	tracker
+		.sync(&[
+			issue("1", json!({"title": "Crash", "body": "on start"})),
+			issue("2", json!({"title": "Slow", "body": "on start"})),
+		])
+		.await;
+	let good = tracker.engine.get_source(&tracker.source.id).await.unwrap();
+
+	let lines = [
+		issue("1", json!({"title": "Crash", "body": "on exit"})).to_string(),
+		issue("2", json!({"title": "Slow", "body": INJECTION})).to_string(),
+		"fail".to_string(),
+	];
+	std::fs::write(lines_file(tracker.dir.path()), lines.join("\n")).unwrap();
+	let report = tracker.engine.sync(&tracker.source.id).await.unwrap();
+	assert!(report.error.unwrap().contains("the service is down"));
+
+	let source = tracker.engine.get_source(&tracker.source.id).await.unwrap();
+	assert_eq!(source.status, "error");
+	assert_eq!(source.last_synced, good.last_synced);
+	assert_eq!(tracker.found("crash").await, 1);
+	assert_eq!(tracker.found("exit").await, 1, "by its new text");
+	assert_eq!(tracker.found("slow").await, 0);
+	assert!(tracker.issue("2").await.is_quarantined());
 }
 
 /// What a person wrote alone is not screened, and records of every model still get a verdict.

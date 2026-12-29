@@ -13,6 +13,20 @@ use crate::schema::migration::{diff_schemas, MigrationResult};
 use crate::schema::DataTypeSchema;
 use crate::writer::set_journal;
 
+/// How long a deletion waits for programs that still hold a file of the source.
+const IN_USE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Whether a folder was not deleted only because somebody uses it.
+fn is_in_use(error: &std::io::Error) -> bool {
+	if cfg!(windows) {
+		// Access denied, sharing violation, lock violation and a folder that is not empty.
+		matches!(error.raw_os_error(), Some(5 | 32 | 33 | 145))
+	} else {
+		// Files can be deleted while they are open, but a new one keeps its folder.
+		error.kind() == std::io::ErrorKind::DirectoryNotEmpty
+	}
+}
+
 /// Manages source folders on disk.
 pub struct SourceManager {
 	sources_dir: PathBuf,
@@ -119,7 +133,10 @@ impl SourceManager {
 	/// The items a source holds, see [`SourceDb::item_count`]. Does not upgrade the source, which
 	/// could keep a library with large sources from opening.
 	pub(crate) async fn item_count(&self, source_id: &str) -> Result<i64> {
-		self.open_as_stored(source_id).await?.item_count().await
+		let db = self.open_as_stored(source_id).await?;
+		let count = db.item_count().await;
+		db.close().await;
+		count
 	}
 
 	/// Open a source database with migration check.
@@ -221,10 +238,25 @@ impl SourceManager {
 	}
 
 	/// Delete a source folder. One that is already gone counts as deleted.
+	///
+	/// A query that just read the source, or an adapter that was just killed, may still hold a
+	/// file of it for a moment, so a folder that is in use is tried again for a few seconds.
 	pub async fn delete(&self, source_id: &str) -> Result<()> {
-		match tokio::fs::remove_dir_all(self.source_dir(source_id)?).await {
-			Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
-			_ => Ok(()),
+		let folder = self.source_dir(source_id)?;
+		let give_up = tokio::time::Instant::now() + IN_USE_TIMEOUT;
+		loop {
+			let error = match tokio::fs::remove_dir_all(&folder).await {
+				Ok(()) => return Ok(()),
+				Err(e) => e,
+			};
+			let gone = error.kind() == std::io::ErrorKind::NotFound;
+			if gone && !tokio::fs::try_exists(&folder).await? {
+				return Ok(());
+			}
+			if !(gone || is_in_use(&error)) || tokio::time::Instant::now() >= give_up {
+				return Err(error.into());
+			}
+			tokio::time::sleep(std::time::Duration::from_millis(50)).await;
 		}
 	}
 
