@@ -1121,10 +1121,18 @@ export type DeviceInfo = {
 export type DeviceLibrary = {
 	library_id: string,
 	library_name: string,
-	/**  What it may do now, or null. */
+	/**
+	 *  What it may do now, or null. The larger one of the next two roles, and null
+	 *  when the user of this device chose nothing for it.
+	 */
 	role?: Role | null,
-	/**  The role was given to this device. Otherwise every paired device has it. */
-	given: boolean,
+	/**  The role that was given to this device, or null. */
+	given?: Role | null,
+	/**
+	 *  The role that this device has because every paired device has it, or null.
+	 *  It ends with the switch of the library or with the choice "nothing".
+	 */
+	every_paired_device?: Role | null,
 	/**
 	 *  This computer can change it. Otherwise another one manages the library, or
 	 *  its first manager has to be named.
@@ -5023,7 +5031,7 @@ export type SetDeviceAccessInput = {
 
 export type SetDeviceAccessOutput = {
 	access: DeviceAccess,
-	/**  Libraries that keep what they had, because this computer cannot decide. */
+	/**  Libraries in which the device has another role than the one that was chosen. */
 	unchanged: UnchangedLibrary[],
 };
 
@@ -5687,9 +5695,25 @@ export type UnapplyTagsOutput = {
 	warnings: string[],
 };
 
+/**  Why a choice does not count in a library. */
+export type UnchangedCause = 
+/**  Another computer manages the library. */
+{ type: "not_manager"; manager_name: string } | 
+/**  The library is on several devices, and its first manager has to be named. */
+{ type: "no_manager_yet" } | 
+/**  The device manages the library itself. */
+{ type: "manager" } | 
+/**
+ *  The library gives this role to every paired device, and the larger one
+ *  counts.
+ */
+{ type: "every_paired_device"; role: Role };
+
 export type UnchangedLibrary = {
 	library_id: string,
 	library_name: string,
+	cause: UnchangedCause,
+	/**  The cause as a sentence, for the command line. */
 	reason: string,
 };
 
