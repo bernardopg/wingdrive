@@ -60,18 +60,8 @@ pub trait JobHandler: Job {
 	/// Run the job
 	async fn run(&mut self, ctx: JobContext<'_>) -> JobResult<Self::Output>;
 
-	/// Called when job is paused (optional)
-	async fn on_pause(&mut self, _ctx: &JobContext<'_>) -> JobResult {
-		Ok(())
-	}
-
 	/// Called when job is resumed (optional)
 	async fn on_resume(&mut self, _ctx: &JobContext<'_>) -> JobResult {
-		Ok(())
-	}
-
-	/// Called when job is cancelled (optional)
-	async fn on_cancel(&mut self, _ctx: &JobContext<'_>) -> JobResult {
 		Ok(())
 	}
 

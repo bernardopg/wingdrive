@@ -277,17 +277,4 @@ impl JobHandler for ProxyJob {
 		));
 		Ok(())
 	}
-
-	async fn on_pause(&mut self, ctx: &JobContext<'_>) -> JobResult {
-		ctx.log("Pausing proxy generation job - state will be preserved");
-		Ok(())
-	}
-
-	async fn on_cancel(&mut self, ctx: &JobContext<'_>) -> JobResult {
-		ctx.log(format!(
-			"Cancelling proxy job - generated {} proxies",
-			self.state.success_count
-		));
-		Ok(())
-	}
 }

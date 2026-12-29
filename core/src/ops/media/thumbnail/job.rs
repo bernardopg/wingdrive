@@ -283,22 +283,6 @@ impl JobHandler for ThumbnailJob {
 		}
 		Ok(())
 	}
-
-	async fn on_pause(&mut self, ctx: &JobContext<'_>) -> JobResult {
-		ctx.log("Pausing thumbnail generation job - state will be preserved");
-		Ok(())
-	}
-
-	async fn on_cancel(&mut self, ctx: &JobContext<'_>) -> JobResult {
-		ctx.log("Cancelling thumbnail generation job");
-		if let Some(state) = &self.state {
-			ctx.log(format!(
-				"Generated {} thumbnails before cancellation",
-				state.stats.generated_count
-			));
-		}
-		Ok(())
-	}
 }
 
 impl ThumbnailJob {

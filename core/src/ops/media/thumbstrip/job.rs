@@ -275,17 +275,4 @@ impl JobHandler for ThumbstripJob {
 		));
 		Ok(())
 	}
-
-	async fn on_pause(&mut self, ctx: &JobContext<'_>) -> JobResult {
-		ctx.log("Pausing thumbstrip generation job - state will be preserved");
-		Ok(())
-	}
-
-	async fn on_cancel(&mut self, ctx: &JobContext<'_>) -> JobResult {
-		ctx.log(format!(
-			"Cancelling thumbstrip job - generated {} thumbstrips",
-			self.state.success_count
-		));
-		Ok(())
-	}
 }

@@ -962,22 +962,6 @@ impl JobHandler for IndexerJob {
 		Ok(())
 	}
 
-	async fn on_pause(&mut self, ctx: &JobContext<'_>) -> JobResult {
-		ctx.log("Pausing indexer job");
-		Ok(())
-	}
-
-	async fn on_cancel(&mut self, ctx: &JobContext<'_>) -> JobResult {
-		ctx.log("Cancelling indexer job");
-		if let Some(state) = &self.state {
-			ctx.log(format!(
-				"Final stats: {} files, {} dirs indexed before cancellation",
-				state.stats.files, state.stats.dirs
-			));
-		}
-		Ok(())
-	}
-
 	fn is_resuming(&self) -> bool {
 		self.state.is_some()
 	}
