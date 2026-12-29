@@ -91,21 +91,26 @@ fn rpc_fixture(
 ) {
 	assert_eq!(expected_methods.len(), responses.len());
 	use std::io::{Read, Write};
-	use std::net::TcpListener;
 	use std::time::{Duration, Instant};
+	use wing_core::infra::daemon::address::{instance_data_dir, Claim, Listen};
 
-	let (instance, listener) = (0..1000)
-		.find_map(|n| {
-			let instance = format!("cli_json_fixture_{n}");
-			let port = 6970 + instance.bytes().map(u16::from).sum::<u16>() % 1000;
-			TcpListener::bind(("127.0.0.1", port))
-				.ok()
-				.map(|listener| (instance, listener))
-		})
-		.expect("no available test instance port");
-	listener.set_nonblocking(true).unwrap();
+	let dir = tempfile::tempdir().unwrap();
+	let instance = "cli_json_fixture".to_string();
+	// Takes and records a port as the instance's daemon does.
+	let runtime = tokio::runtime::Runtime::new().unwrap();
+	let data_dir = instance_data_dir(dir.path(), Some(&instance));
+	let claim = runtime
+		.block_on(Claim::take(&data_dir, Listen::Instance(instance.clone())))
+		.unwrap();
+	let (reserved, running) = claim.split();
+	let (listener, guard) = {
+		let _runtime = runtime.enter();
+		let (listener, guard) = reserved.listen(16).unwrap();
+		(listener.into_std().unwrap(), guard)
+	};
 	let expected: Vec<String> = expected_methods.iter().map(|s| (*s).to_owned()).collect();
 	let server = std::thread::spawn(move || {
+		let _daemon = (running, guard, runtime);
 		let deadline = Instant::now() + Duration::from_secs(15);
 		let mut payloads = Vec::new();
 		for (method, response) in expected.into_iter().zip(responses) {
@@ -145,7 +150,6 @@ fn rpc_fixture(
 		}
 		payloads
 	});
-	let dir = tempfile::tempdir().unwrap();
 	(instance, dir, server)
 }
 
@@ -246,6 +250,141 @@ fn text_of_a_source_cannot_command_the_terminal() {
 			);
 		}
 	}
+}
+
+/// A `wing` whose stdout is a pipe that nobody reads any more.
+fn run_into_closed_pipe(args: &[&str]) -> Output {
+	let (reader, writer) = std::io::pipe().unwrap();
+	drop(reader);
+	Command::new(env!("CARGO_BIN_EXE_wing"))
+		.args(args)
+		.stdout(writer)
+		.output()
+		.unwrap()
+}
+
+/// 128 plus the number of `SIGPIPE`, as a shell reports `ls | head`. A panic would end with 101,
+/// or with a signal and no code where it aborts.
+const PIPE_CLOSED: Option<i32> = Some(141);
+
+#[test]
+fn a_closed_pipe_ends_the_command_without_a_message() {
+	let dir = tempfile::tempdir().unwrap();
+	let data_dir = dir.path().to_str().unwrap();
+	let out = run_into_closed_pipe(&["--data-dir", data_dir, "config", "show"]);
+	assert_eq!(out.status.code(), PIPE_CLOSED, "{out:?}");
+	assert!(out.stderr.is_empty(), "{out:?}");
+	// The parser of the arguments prints this one itself.
+	let out = run_into_closed_pipe(&["--help"]);
+	assert_eq!(out.status.code(), Some(0), "{out:?}");
+	assert!(out.stderr.is_empty(), "{out:?}");
+}
+
+/// `wing location list | head -1`, with more output than a pipe holds.
+#[test]
+fn a_reader_that_stops_early_gets_its_line_and_no_panic() {
+	use std::io::{BufRead, BufReader, Read};
+	use std::process::Stdio;
+
+	let folder = "folder".repeat(20);
+	let locations: Vec<_> = (0..5000)
+		.map(|n| {
+			serde_json::json!({
+				"id": "550e8400-e29b-41d4-a716-446655440000",
+				"library_id": "550e8400-e29b-41d4-a716-446655440000",
+				"wing_path": {"Physical": {"device_slug": "local", "path": format!("/{folder}/{n}")}},
+				"name": "fixture",
+				"index_mode": "None",
+				"scan_interval": null,
+				"total_size": 0,
+				"file_count": 0,
+				"directory_count": 0,
+				"scan_state": "Idle",
+				"created_at": "2026-12-27T00:00:00Z",
+				"updated_at": "2026-12-27T00:00:00Z",
+				"last_scan_at": null,
+				"is_available": true,
+				"ignore_patterns": [],
+				"job_policies": {},
+				"logical_class": null,
+			})
+		})
+		.collect();
+	for (format, first_line) in [("human", "- 550e8400"), ("json", "{")] {
+		let (instance, dir, server) = json_rpc_fixture(
+			&["query:libraries.list", "query:locations.list"],
+			vec![
+				serde_json::json!([
+					{"id": "550e8400-e29b-41d4-a716-446655440000", "name": "fixture", "path": "fixture", "stats": null}
+				]),
+				serde_json::json!({ "locations": locations }),
+			],
+		);
+		let mut wing = Command::new(env!("CARGO_BIN_EXE_wing"))
+			.arg("--data-dir")
+			.arg(dir.path())
+			.args(["--instance", &instance, "--format", format])
+			.args(["location", "list"])
+			.stdout(Stdio::piped())
+			.stderr(Stdio::piped())
+			.spawn()
+			.unwrap();
+		let mut line = String::new();
+		let mut stdout = BufReader::new(wing.stdout.take().unwrap());
+		stdout.read_line(&mut line).unwrap();
+		drop(stdout);
+		let mut stderr = String::new();
+		wing.stderr
+			.take()
+			.unwrap()
+			.read_to_string(&mut stderr)
+			.unwrap();
+		let status = wing.wait().unwrap();
+		server.join().unwrap();
+		assert!(line.starts_with(first_line), "{format}: {line:?} {stderr}");
+		assert_eq!(status.code(), PIPE_CLOSED, "{format}: {status} {stderr}");
+		assert_eq!(stderr, "", "{format}");
+	}
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_disk_is_an_error_with_a_message() {
+	let dir = tempfile::tempdir().unwrap();
+	let out = Command::new(env!("CARGO_BIN_EXE_wing"))
+		.arg("--data-dir")
+		.arg(dir.path())
+		.args(["config", "show"])
+		.stdout(
+			std::fs::File::options()
+				.write(true)
+				.open("/dev/full")
+				.unwrap(),
+		)
+		.output()
+		.unwrap();
+	assert_eq!(out.status.code(), Some(1), "{out:?}");
+	let stderr = String::from_utf8_lossy(&out.stderr);
+	assert!(
+		stderr.contains("cannot write the output") && !stderr.contains("panicked"),
+		"{stderr}"
+	);
+}
+
+/// `wing ... 2>&1 | head -1`: the error cannot be shown, but the exit code still tells it.
+#[test]
+fn an_error_nobody_reads_keeps_its_exit_code() {
+	let dir = tempfile::tempdir().unwrap();
+	let (reader, writer) = std::io::pipe().unwrap();
+	drop(reader);
+	let status = Command::new(env!("CARGO_BIN_EXE_wing"))
+		.arg("--data-dir")
+		.arg(dir.path())
+		.args(["config", "get", "invalid.key"])
+		.stderr(writer)
+		.status()
+		.unwrap();
+	assert_eq!(status.code(), Some(1));
 }
 
 #[test]

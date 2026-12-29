@@ -282,16 +282,6 @@ fn connection_errors_become_actionable_errors_and_domain_errors_keep_their_messa
 }
 
 #[test]
-fn named_instances_keep_daemon_state_under_their_own_directory() {
-	let base = Path::new("data");
-	assert_eq!(daemon_data_dir(base, None), base);
-	assert_eq!(
-		daemon_data_dir(base, Some("test-01")),
-		base.join("instances").join("test-01")
-	);
-}
-
-#[test]
 fn cloud_command_parses_without_extra_arguments() {
 	let cli = Cli::try_parse_from(["wing", "cloud"]).unwrap();
 	assert!(matches!(cli.command, Commands::Cloud));

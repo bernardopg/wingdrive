@@ -28,13 +28,9 @@
 //! use wingdrive_core::domain::addressing::WingPath;
 //!
 //! let strategy = LocalMoveStrategy;
-//! let bytes_moved = strategy.execute(
-//!     &ctx,
-//!     &source_path,
-//!     &dest_path,
-//!     true,  // verify_checksum
-//!     None,  // no progress callback
-//! ).await?;
+//! let bytes_moved = strategy
+//!     .execute(&ctx, &source_path, &dest_path, &request)
+//!     .await?;
 //! ```
 
 use crate::{
@@ -43,7 +39,10 @@ use crate::{
 	ops::files::copy::job::CopyPhase,
 	service::network::{
 		core::FILE_TRANSFER_ALPN,
-		protocol::folder_tree::{inside, portable, FolderTree},
+		protocol::{
+			folder_tree::{inside, portable, FolderTree},
+			frame,
+		},
 	},
 	volume::VolumeManager,
 };
@@ -53,11 +52,29 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::fs;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::Mutex;
 use tracing::{debug, error, info};
+
+use super::{
+	landing::{may_be_one_name, Landing},
+	peer::Receiver,
+};
 
 /// Progress callback for strategy implementations to report granular progress
 /// Parameters: bytes_copied_for_current_file, total_bytes_for_current_file
 pub type ProgressCallback<'a> = Box<dyn Fn(u64, u64) + Send + Sync + 'a>;
+
+/// What a strategy gets for one item, besides its two paths.
+pub struct CopyRequest<'r, 'a> {
+	pub verify_checksum: bool,
+	pub progress: Option<&'r ProgressCallback<'a>>,
+	/// Takes the number of files in the item, when it is known better than before the copy.
+	pub files_found: Option<&'r (dyn Fn(usize) + Send + Sync)>,
+	/// Where the files of a folder go on this device
+	pub(super) landing: &'r Mutex<Landing>,
+	/// The device that the item goes to, when it is another one
+	pub(super) receiver: Option<&'r Receiver>,
+}
 
 /// Strategy pattern for file copy operations with different performance characteristics.
 ///
@@ -73,8 +90,7 @@ pub trait CopyStrategy: Send + Sync {
 		ctx: &JobContext<'a>,
 		source: &WingPath,
 		destination: &WingPath,
-		verify_checksum: bool,
-		progress_callback: Option<&ProgressCallback<'a>>,
+		request: &CopyRequest<'_, 'a>,
 	) -> Result<u64>;
 }
 
@@ -88,8 +104,7 @@ impl CopyStrategy for LocalMoveStrategy {
 		ctx: &JobContext<'a>,
 		source: &WingPath,
 		destination: &WingPath,
-		verify_checksum: bool,
-		progress_callback: Option<&ProgressCallback<'a>>,
+		request: &CopyRequest<'_, 'a>,
 	) -> Result<u64> {
 		let source_path = source
 			.as_local_path()
@@ -108,7 +123,7 @@ impl CopyStrategy for LocalMoveStrategy {
 		};
 
 		// Send initial progress event so UI shows 0% before the instant rename.
-		if let Some(callback) = progress_callback {
+		if let Some(callback) = request.progress {
 			callback(0, size);
 		}
 
@@ -118,7 +133,7 @@ impl CopyStrategy for LocalMoveStrategy {
 
 		fs::rename(source_path, dest_path).await?;
 
-		if let Some(callback) = progress_callback {
+		if let Some(callback) = request.progress {
 			callback(size, u64::MAX);
 		}
 
@@ -142,8 +157,7 @@ impl CopyStrategy for LocalStreamCopyStrategy {
 		ctx: &JobContext<'a>,
 		source: &WingPath,
 		destination: &WingPath,
-		verify_checksum: bool,
-		progress_callback: Option<&ProgressCallback<'a>>,
+		request: &CopyRequest<'_, 'a>,
 	) -> Result<u64> {
 		let source_path = source
 			.as_local_path()
@@ -166,15 +180,8 @@ impl CopyStrategy for LocalStreamCopyStrategy {
 			_ => None,
 		};
 
-		let bytes_copied = copy_file_streaming(
-			source_path,
-			dest_path,
-			volume_info,
-			ctx,
-			verify_checksum,
-			progress_callback,
-		)
-		.await?;
+		let bytes_copied =
+			copy_file_streaming(source_path, dest_path, volume_info, ctx, request).await?;
 
 		ctx.log(format!(
 			"Streaming copy: {} -> {} ({} bytes)",
@@ -201,8 +208,7 @@ impl CopyStrategy for FastCopyStrategy {
 		ctx: &JobContext<'a>,
 		source: &WingPath,
 		destination: &WingPath,
-		verify_checksum: bool,
-		progress_callback: Option<&ProgressCallback<'a>>,
+		request: &CopyRequest<'_, 'a>,
 	) -> Result<u64> {
 		let source_path = source
 			.as_local_path()
@@ -212,7 +218,7 @@ impl CopyStrategy for FastCopyStrategy {
 			.ok_or_else(|| anyhow::anyhow!("Destination path is not local"))?;
 
 		if let Some(size) = copy_selected_link(source_path, dest_path).await? {
-			if let Some(callback) = progress_callback {
+			if let Some(callback) = request.progress {
 				callback(size, u64::MAX);
 			}
 			return Ok(size);
@@ -226,7 +232,7 @@ impl CopyStrategy for FastCopyStrategy {
 				source_path.display()
 			));
 			return LocalStreamCopyStrategy
-				.execute(ctx, source, destination, verify_checksum, progress_callback)
+				.execute(ctx, source, destination, request)
 				.await;
 		}
 
@@ -256,7 +262,7 @@ impl CopyStrategy for FastCopyStrategy {
 		}
 
 		// Post-copy verification detects CoW bugs and hardware errors (bit flips, bad sectors).
-		if verify_checksum {
+		if request.verify_checksum {
 			let source_checksum = calculate_file_checksum(source_path).await?;
 			let dest_checksum = calculate_file_checksum(dest_path).await?;
 			if source_checksum != dest_checksum {
@@ -265,7 +271,7 @@ impl CopyStrategy for FastCopyStrategy {
 		}
 
 		// Signal file completion to aggregator
-		if let Some(callback) = progress_callback {
+		if let Some(callback) = request.progress {
 			callback(bytes_copied, u64::MAX);
 		}
 
@@ -320,8 +326,7 @@ impl RemoteTransferStrategy {
 		ctx: &JobContext<'a>,
 		source: &WingPath,
 		destination: &WingPath,
-		_verify_checksum: bool,
-		progress_callback: Option<&ProgressCallback<'a>>,
+		request: &CopyRequest<'_, 'a>,
 	) -> Result<u64> {
 		let dest_device_slug = destination.device_slug().ok_or_else(|| {
 			anyhow::anyhow!("Destination must have a device slug for cross-device transfer")
@@ -348,23 +353,27 @@ impl RemoteTransferStrategy {
 			.path()
 			.map(|p| p.to_string_lossy().to_string())
 			.unwrap_or_default();
+		let receiver = request
+			.receiver
+			.ok_or_else(|| anyhow::anyhow!("The other device was not asked for a place"))?;
 		if local_path.is_dir() {
 			return push_folder_to_device(
 				ctx,
 				local_path,
 				dest_device_id,
 				&destination_path,
-				progress_callback,
+				receiver,
+				request,
 			)
 			.await;
 		}
-		push_file_to_device(
+		push_to_receiver(
 			ctx,
 			local_path,
 			dest_device_id,
 			destination_path,
-			0,
-			progress_callback,
+			receiver,
+			request.progress,
 		)
 		.await
 	}
@@ -375,21 +384,23 @@ impl RemoteTransferStrategy {
 		ctx: &JobContext<'a>,
 		source: &WingPath,
 		destination: &WingPath,
-		verify_checksum: bool,
-		progress_callback: Option<&ProgressCallback<'a>>,
+		request: &CopyRequest<'_, 'a>,
 	) -> Result<u64> {
-		let pull = |source, destination, replace| {
+		let pull = |source, destination, place| {
 			self.pull_item(
 				ctx,
 				source,
 				destination,
-				verify_checksum,
-				replace,
-				progress_callback,
+				request.verify_checksum,
+				place,
+				request.progress,
 			)
 		};
+		let place = PullPlace::At {
+			replace: !request.verify_checksum,
+		};
 		let (folders, files, left_out) =
-			match pull(source.clone(), destination.clone(), !verify_checksum).await? {
+			match pull(source.clone(), destination.clone(), place).await? {
 				Pulled::File(bytes) => return Ok(bytes),
 				Pulled::Folder {
 					folders,
@@ -397,6 +408,9 @@ impl RemoteTransferStrategy {
 					left_out,
 				} => (folders, files, left_out),
 			};
+		if let Some(found) = request.files_found {
+			found(files.len());
+		}
 
 		let root = destination
 			.as_local_path()
@@ -409,9 +423,15 @@ impl RemoteTransferStrategy {
 		if let Some(source) = source.path() {
 			ctx.save_state(&directory_marker(source, root)).await?;
 		}
-		ensure_directory(root).await?;
-		for folder in &folders {
-			ensure_directory(&below(folder)?).await?;
+		if let Some(parent) = root.parent() {
+			fs::create_dir_all(parent).await?;
+		}
+		{
+			let mut landing = request.landing.lock().await;
+			landing.open(root).await?;
+			for folder in &folders {
+				landing.folder(&below(folder)?).await?;
+			}
 		}
 		let mut total = 0;
 		for file in &files {
@@ -419,7 +439,8 @@ impl RemoteTransferStrategy {
 			let target = WingPath::local(below(file)?);
 			// The conflict policy was applied to the folder. One that is merged into
 			// takes the new files, and a resumed job finds its own.
-			match pull(source.join(file), target, true).await {
+			let place = PullPlace::In(request.landing);
+			match pull(source.join(file), target, place).await {
 				Ok(Pulled::File(bytes)) => total += bytes,
 				Ok(Pulled::Folder { .. }) => anyhow::bail!("{file} became a folder"),
 				Err(e) => return Err(in_folder(file, e)),
@@ -431,15 +452,14 @@ impl RemoteTransferStrategy {
 		Ok(total)
 	}
 
-	/// Asks a device for one path, and writes it here when it is a file. `replace`
-	/// says whether a file that is there already goes.
+	/// Asks a device for one path, and writes it here when it is a file.
 	async fn pull_item<'a>(
 		&self,
 		ctx: &JobContext<'a>,
 		source: WingPath,
 		destination: WingPath,
 		verify_checksum: bool,
-		replace: bool,
+		place: PullPlace<'_>,
 		progress_callback: Option<&ProgressCallback<'a>>,
 	) -> Result<Pulled> {
 		let (source_device_slug, source_path) = source
@@ -551,12 +571,8 @@ impl RemoteTransferStrategy {
 		let mut msg_type = [0u8; 1];
 		recv_stream.read_exact(&mut msg_type).await?;
 
-		let mut len_buf = [0u8; 4];
-		recv_stream.read_exact(&mut len_buf).await?;
-		let msg_len = u32::from_be_bytes(len_buf) as usize;
-
-		let mut msg_buf = vec![0u8; msg_len];
-		recv_stream.read_exact(&mut msg_buf).await?;
+		// The answer for a folder is the list of what it holds.
+		let msg_buf = next_frame(&mut recv_stream, frame::MAX_FOLDER_LIST).await?;
 
 		let response: crate::service::network::protocol::file_transfer::FileTransferMessage =
 			rmp_serde::from_slice(&msg_buf)?;
@@ -612,22 +628,23 @@ impl RemoteTransferStrategy {
 		}
 
 		// Determine final file path
-		let final_dest_path =
-			if local_dest_path.is_dir() || local_dest_path.to_string_lossy().ends_with('/') {
-				// Destination is a directory - append source filename
-				let dir_path = local_dest_path.to_path_buf();
-				fs::create_dir_all(&dir_path).await?;
+		let final_dest_path = if matches!(place, PullPlace::At { .. })
+			&& (local_dest_path.is_dir() || local_dest_path.to_string_lossy().ends_with('/'))
+		{
+			// Destination is a directory - append source filename
+			let dir_path = local_dest_path.to_path_buf();
+			fs::create_dir_all(&dir_path).await?;
 
-				// Sanitize remote filename to prevent path traversal attacks
-				let safe_name = std::path::Path::new(&file_metadata.name)
-					.file_name()
-					.map(|n| n.to_string_lossy().to_string())
-					.unwrap_or_else(|| "unnamed_file".to_string());
+			// Sanitize remote filename to prevent path traversal attacks
+			let safe_name = std::path::Path::new(&file_metadata.name)
+				.file_name()
+				.map(|n| n.to_string_lossy().to_string())
+				.unwrap_or_else(|| "unnamed_file".to_string());
 
-				dir_path.join(&safe_name)
-			} else {
-				local_dest_path.to_path_buf()
-			};
+			dir_path.join(&safe_name)
+		} else {
+			local_dest_path.to_path_buf()
+		};
 
 		// Bytes land in a partial beside the destination, renamed into place
 		// only after the size and hash check out. Dropping it on any early
@@ -686,12 +703,7 @@ impl RemoteTransferStrategy {
 				}
 			}
 
-			let mut len_buf = [0u8; 4];
-			recv_stream.read_exact(&mut len_buf).await?;
-			let msg_len = u32::from_be_bytes(len_buf) as usize;
-
-			let mut msg_buf = vec![0u8; msg_len];
-			recv_stream.read_exact(&mut msg_buf).await?;
+			let msg_buf = next_frame(&mut recv_stream, frame::MAX_MESSAGE).await?;
 
 			let msg: crate::service::network::protocol::file_transfer::FileTransferMessage =
 				rmp_serde::from_slice(&msg_buf)?;
@@ -798,7 +810,13 @@ impl RemoteTransferStrategy {
 
 		file.flush().await?;
 		drop(file);
-		staged.publish(&final_dest_path, replace).await?;
+		match place {
+			PullPlace::At { replace } => staged.publish(&final_dest_path, replace).await?,
+			PullPlace::In(landing) => {
+				let mut landing = landing.lock().await;
+				staged.land(&mut landing, &final_dest_path).await?;
+			}
+		}
 
 		info!(
 			"PULL transfer completed: {} bytes from device:{} to {}",
@@ -830,8 +848,7 @@ impl CopyStrategy for RemoteTransferStrategy {
 		ctx: &JobContext<'a>,
 		source: &WingPath,
 		destination: &WingPath,
-		verify_checksum: bool,
-		progress_callback: Option<&ProgressCallback<'a>>,
+		request: &CopyRequest<'_, 'a>,
 	) -> Result<u64> {
 		use crate::service::network::protocol::TransferDirection;
 
@@ -843,16 +860,18 @@ impl CopyStrategy for RemoteTransferStrategy {
 		);
 
 		match direction {
-			TransferDirection::Push => {
-				self.execute_push(ctx, source, destination, verify_checksum, progress_callback)
-					.await
-			}
-			TransferDirection::Pull => {
-				self.execute_pull(ctx, source, destination, verify_checksum, progress_callback)
-					.await
-			}
+			TransferDirection::Push => self.execute_push(ctx, source, destination, request).await,
+			TransferDirection::Pull => self.execute_pull(ctx, source, destination, request).await,
 		}
 	}
+}
+
+/// Where a pulled file goes.
+enum PullPlace<'p> {
+	/// To its path. `replace` says whether a file that is there already goes.
+	At { replace: bool },
+	/// To the place that a folder has for it
+	In(&'p Mutex<Landing>),
 }
 
 /// What a paired device answered to a request for one of its paths.
@@ -882,27 +901,31 @@ async fn push_folder_to_device<'a>(
 	local_path: &Path,
 	dest_device_id: uuid::Uuid,
 	destination: &str,
-	progress_callback: Option<&ProgressCallback<'a>>,
+	receiver: &Receiver,
+	request: &CopyRequest<'_, 'a>,
 ) -> Result<u64> {
 	let tree = FolderTree::read(local_path)
 		.await
 		.map_err(|e| SourceUnreadable(e.to_string()))?;
+	if let Some(found) = request.files_found {
+		found(tree.files.len());
+	}
 	// For a resumed job: the folder it finds there is its own.
 	ctx.save_state(&directory_marker(local_path, Path::new(destination)))
 		.await?;
-	super::peer::create_folders(ctx.library(), dest_device_id, destination, &tree).await?;
+	receiver.create_folders(destination, &tree).await?;
 
 	let mut sent = 0;
 	for file in &tree.files {
 		ctx.check_interrupt().await.map_err(|_| interrupted())?;
 		let name = portable(file);
-		sent += push_file_to_device(
+		sent += push_to_receiver(
 			ctx,
 			&local_path.join(file),
 			dest_device_id,
 			format!("{}/{name}", destination.trim_end_matches('/')),
-			0,
-			progress_callback,
+			receiver,
+			request.progress,
 		)
 		.await
 		.map_err(|e| in_folder(&name, e))?;
@@ -911,6 +934,35 @@ async fn push_folder_to_device<'a>(
 		ctx.add_non_critical_error(not_sent(tree.left_out, local_path));
 	}
 	Ok(sent)
+}
+
+/// Sends one file of a copy, and notes when it got another name there.
+async fn push_to_receiver<'a>(
+	ctx: &JobContext<'a>,
+	local_path: &Path,
+	dest_device_id: uuid::Uuid,
+	wanted: String,
+	receiver: &Receiver,
+	progress_callback: Option<&ProgressCallback<'a>>,
+) -> Result<u64> {
+	let place = receiver.place(wanted.clone()).await?;
+	let sent = push_file_to_device(
+		ctx,
+		local_path,
+		dest_device_id,
+		place,
+		0,
+		receiver.copy_id(),
+		progress_callback,
+	)
+	.await?;
+	if let Some(kept_as) = &sent.landed_as {
+		receiver.note(super::landing::renamed_note(
+			Path::new(&wanted),
+			Path::new(kept_as),
+		));
+	}
+	Ok(sent.bytes)
 }
 
 fn not_sent(count: usize, folder: &Path) -> String {
@@ -935,19 +987,28 @@ pub(crate) struct ReceiverRefused {
 #[error("Could not read the file: {0}")]
 pub(crate) struct SourceUnreadable(pub(crate) String);
 
+/// A file that a paired device confirmed.
+pub(crate) struct Sent {
+	pub(crate) bytes: u64,
+	/// Its path there, when the device gave it another name
+	pub(crate) landed_as: Option<String>,
+}
+
 /// Sends one local file to `destination_path` on a paired device, checking
 /// its hash end to end. `progress_callback` gets the bytes sent so far.
 ///
 /// `offset` is where the receiver said it wants the file from, a multiple of
-/// the chunk size; 0 sends all of it.
+/// the chunk size; 0 sends all of it. `copy_id` names the copy that the file
+/// belongs to, for a device that follows it.
 pub(crate) async fn push_file_to_device<'a>(
 	ctx: &JobContext<'a>,
 	local_path: &Path,
 	dest_device_id: uuid::Uuid,
 	destination_path: String,
 	offset: u64,
+	copy_id: Option<uuid::Uuid>,
 	progress_callback: Option<&ProgressCallback<'a>>,
-) -> Result<u64> {
+) -> Result<Sent> {
 	// Per file, so that a policy change or a lock stops a long send.
 	crate::library::sharing::check_paths(
 		ctx.library().core_context(),
@@ -1034,6 +1095,7 @@ pub(crate) async fn push_file_to_device<'a>(
 		destination_path,
 		file_metadata,
 		offset,
+		copy_id,
 		&networking,
 		ctx,
 		progress_callback,
@@ -1041,13 +1103,16 @@ pub(crate) async fn push_file_to_device<'a>(
 	.await;
 
 	match result {
-		Ok(()) => {
+		Ok(landed_as) => {
 			info!("PUSH transfer completed: {} bytes", file_size);
 			ctx.log(format!(
 				"PUSH transfer completed successfully: {} bytes",
 				file_size
 			));
-			Ok(file_size)
+			Ok(Sent {
+				bytes: file_size,
+				landed_as,
+			})
 		}
 		Err(e) => {
 			error!("PUSH transfer failed: {}", e);
@@ -1093,6 +1158,7 @@ async fn copy_single_file<'a>(
 	let result = publish_file(
 		source,
 		destination,
+		None,
 		volume_info,
 		ctx,
 		verify_checksum,
@@ -1132,10 +1198,12 @@ fn interrupted() -> std::io::Error {
 /// Whether a strategy stopped because the job was cancelled or paused.
 pub(crate) fn is_interruption(error: &anyhow::Error) -> bool {
 	error.chain().any(|cause| {
-		cause
-			.downcast_ref::<std::io::Error>()
-			.and_then(std::io::Error::get_ref)
-			.is_some_and(|inner| inner.is::<CopyInterrupted>())
+		// A transfer passes on what the check answered.
+		matches!(cause.downcast_ref(), Some(JobError::Interrupted))
+			|| cause
+				.downcast_ref::<std::io::Error>()
+				.and_then(std::io::Error::get_ref)
+				.is_some_and(|inner| inner.is::<CopyInterrupted>())
 	})
 }
 
@@ -1195,10 +1263,11 @@ async fn copy_selected_link(
 	}
 }
 
-/// Publish only a complete, verified copy.
+/// Publish only a complete, verified copy. A file in a folder goes where `landing` puts it.
 async fn publish_file<'a>(
 	source: &Path,
 	destination: &Path,
+	landing: Option<&Mutex<Landing>>,
 	volume_info: Option<(&crate::volume::Volume, &crate::volume::Volume)>,
 	ctx: &JobContext<'a>,
 	verify_checksum: bool,
@@ -1224,7 +1293,13 @@ async fn publish_file<'a>(
 	.await;
 	let published = match written {
 		Ok(_) if stop.load(Ordering::Relaxed) => Err(interrupted()),
-		Ok(bytes) => fs::rename(&partial, destination).await.map(|()| bytes),
+		Ok(bytes) => match landing {
+			Some(landing) => {
+				let mut landing = landing.lock().await;
+				landing.publish(&partial, destination).await.map(|_| bytes)
+			}
+			None => fs::rename(&partial, destination).await.map(|()| bytes),
+		},
 		Err(error) => Err(error),
 	};
 	if published.is_err() {
@@ -1366,27 +1441,20 @@ pub(super) fn directory_marker(source: &Path, destination: &Path) -> (Vec<u8>, V
 	)
 }
 
-async fn ensure_directory(path: &Path) -> std::io::Result<()> {
-	if let Ok(meta) = fs::symlink_metadata(path).await {
-		if !meta.is_dir() {
-			return Err(std::io::Error::new(
-				std::io::ErrorKind::AlreadyExists,
-				"Directory destination is not a directory",
-			));
-		}
-	}
-	fs::create_dir_all(path).await
-}
-
 /// Copy file with streaming and progress tracking for cross-volume operations
 async fn copy_file_streaming<'a>(
 	source: &Path,
 	destination: &Path,
 	volume_info: Option<(&crate::volume::Volume, &crate::volume::Volume)>,
 	ctx: &JobContext<'a>,
-	verify_checksum: bool,
-	progress_callback: Option<&ProgressCallback<'a>>,
+	request: &CopyRequest<'_, 'a>,
 ) -> Result<u64, std::io::Error> {
+	let CopyRequest {
+		verify_checksum,
+		progress: progress_callback,
+		landing,
+		..
+	} = *request;
 	if let Some(parent) = destination.parent() {
 		fs::create_dir_all(parent).await?;
 	}
@@ -1411,7 +1479,7 @@ async fn copy_file_streaming<'a>(
 		ctx.save_state(&marker)
 			.await
 			.map_err(std::io::Error::other)?;
-		ensure_directory(destination).await?;
+		landing.lock().await.open(destination).await?;
 		let mut total_size = 0u64;
 
 		// Collect all files first to avoid holding directory handles during copy.
@@ -1428,9 +1496,15 @@ async fn copy_file_streaming<'a>(
 				.file_type()
 				.is_symlink()
 			{
-				let target = fs::read_link(&src_path).await?;
-				if !resume || fs::read_link(&dest_path).await.ok().as_ref() != Some(&target) {
-					fs::symlink(target, &dest_path).await?;
+				let mut landing = landing.lock().await;
+				if resume && landing.has_landed(&src_path, &dest_path).await? {
+					continue;
+				}
+				let partial = partial_path(&dest_path);
+				fs::symlink(fs::read_link(&src_path).await?, &partial).await?;
+				if let Err(error) = landing.publish(&partial, &dest_path).await {
+					let _ = fs::remove_file(&partial).await;
+					return Err(error);
 				}
 				continue;
 			}
@@ -1449,12 +1523,19 @@ async fn copy_file_streaming<'a>(
 			if src_path.is_file() {
 				files_to_copy.push((src_path, dest_path));
 			} else if src_path.is_dir() {
-				ensure_directory(&dest_path).await?;
+				if src_path != source {
+					landing.lock().await.folder(&dest_path).await?;
+				}
 				let mut dir = fs::read_dir(&src_path).await?;
+				let mut names = Vec::new();
 				while let Some(entry) = dir.next_entry().await? {
-					let entry_src = entry.path();
-					let entry_dest = dest_path.join(entry.file_name());
-					stack.push((entry_src, entry_dest));
+					names.push(entry.file_name());
+				}
+				// In one order, so that a resumed copy gives the same names again. The stack
+				// turns it around.
+				names.sort_unstable_by(|a, b| b.cmp(a));
+				for name in names {
+					stack.push((src_path.join(&name), dest_path.join(&name)));
 				}
 			}
 		}
@@ -1470,7 +1551,14 @@ async fn copy_file_streaming<'a>(
 				.await
 				.map_err(|_| interrupted())?;
 			let limit = if limited { 1 } else { super::lanes::workers() };
-			let (batch, rest) = pending.split_at(limit.min(pending.len()));
+			let limit = limit.min(pending.len());
+			// Two files for one place go in order, so that each gets the same name again when
+			// the job resumes.
+			let in_order = pending[..limit]
+				.iter()
+				.enumerate()
+				.any(|(at, (_, a))| pending[..at].iter().any(|(_, b)| may_be_one_name(a, b)));
+			let (batch, rest) = pending.split_at(if in_order { 1 } else { limit });
 			pending = rest;
 			let stop = AtomicBool::new(false);
 			let mut work = futures::stream::FuturesUnordered::new();
@@ -1498,10 +1586,15 @@ async fn copy_file_streaming<'a>(
 						return Err(interrupted());
 					}
 					let size = fs::metadata(src).await?.len();
-					if resume && already_published(src, dst, ctx).await? {
+					// Only a file under its own name can be known without writing it again.
+					if resume
+						&& landing.lock().await.is_old(dst)
+						&& already_published(src, dst, ctx).await?
+						&& landing.lock().await.take_old(dst).await?
+					{
 						return Ok(size);
 					}
-					publish_file(src, dst, volume_info, ctx, verify_checksum, size,
+					publish_file(src, dst, Some(landing), volume_info, ctx, verify_checksum, size,
 						if batch.len() == 1 { progress_callback } else { None }, stop).await
 				});
 			}
@@ -1583,6 +1676,13 @@ async fn calculate_file_checksum(path: &Path) -> Result<Option<String>> {
 		.map_err(|e| anyhow::anyhow!("Failed to generate content hash: {}", e))
 }
 
+/// Reads the message that follows a type byte.
+async fn next_frame(recv: &mut iroh::endpoint::RecvStream, limit: usize) -> Result<Vec<u8>> {
+	frame::read_frame(recv, limit).await?.ok_or_else(|| {
+		anyhow::anyhow!("The other device closed the stream in the middle of an answer")
+	})
+}
+
 /// Fills `buffer`, except at the end of the file: the receiver places a chunk
 /// by its index, so only the last one may be short.
 async fn read_chunk(
@@ -1602,7 +1702,8 @@ async fn read_chunk(
 	Ok(filled)
 }
 
-/// Stream file data in chunks to the remote device using a persistent connection
+/// Stream file data in chunks to the remote device using a persistent connection. Returns
+/// the path of a file that got another name there.
 async fn stream_file_data<'a>(
 	file_path: &Path,
 	transfer_id: uuid::Uuid,
@@ -1612,10 +1713,11 @@ async fn stream_file_data<'a>(
 	destination_path: String,
 	file_metadata: crate::service::network::protocol::FileMetadata,
 	offset: u64,
+	copy_id: Option<uuid::Uuid>,
 	networking: &crate::service::network::NetworkingService,
 	ctx: &JobContext<'a>,
 	progress_callback: Option<&ProgressCallback<'a>>,
-) -> Result<()> {
+) -> Result<Option<String>> {
 	use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 	debug!(
@@ -1695,6 +1797,17 @@ async fn stream_file_data<'a>(
 		total_size, total_chunks, destination_path
 	));
 
+	if let Some(copy_id) = copy_id {
+		use crate::service::network::protocol::file_transfer::{CopyStep, FileTransferMessage};
+
+		let belongs = rmp_serde::to_vec(&FileTransferMessage::Copy {
+			copy_id,
+			step: CopyStep::Continue,
+		})?;
+		send_stream.write_u8(0).await?;
+		send_stream.write_u32(belongs.len() as u32).await?;
+		send_stream.write_all(&belongs).await?;
+	}
 	send_stream.write_u8(0).await?;
 	send_stream
 		.write_all(&(request_data.len() as u32).to_be_bytes())
@@ -1818,28 +1931,22 @@ async fn stream_file_data<'a>(
 		return Err(anyhow::anyhow!("Unexpected response type: {}", msg_type[0]));
 	}
 
-	let mut len_buf = [0u8; 4];
-	recv_stream.read_exact(&mut len_buf).await?;
-	let msg_len = u32::from_be_bytes(len_buf) as usize;
-	if msg_len > crate::service::network::protocol::file_transfer::MAX_FRAME_SIZE {
-		return Err(anyhow::anyhow!(
-			"Response of {} bytes is too large",
-			msg_len
-		));
-	}
-
-	let mut msg_buf = vec![0u8; msg_len];
-	recv_stream.read_exact(&mut msg_buf).await?;
+	let msg_buf = next_frame(&mut recv_stream, frame::MAX_MESSAGE).await?;
 
 	let ack_message: crate::service::network::protocol::file_transfer::FileTransferMessage =
 		rmp_serde::from_slice(&msg_buf)?;
 
+	let mut landed_as = None;
 	match ack_message {
 		crate::service::network::protocol::file_transfer::FileTransferMessage::TransferFinalAck { transfer_id: ack_id } => {
 			if ack_id != transfer_id {
 				return Err(anyhow::anyhow!("Received ack for wrong transfer: expected {}, got {}", transfer_id, ack_id));
 			}
 			ctx.log("Received TransferFinalAck from receiver - transfer confirmed!".to_string());
+		}
+		crate::service::network::protocol::file_transfer::FileTransferMessage::TransferLandedAs { transfer_id: ack_id, path } if ack_id == transfer_id => {
+			ctx.log(format!("The receiver confirmed the transfer as {path}"));
+			landed_as = Some(path);
 		}
 		crate::service::network::protocol::file_transfer::FileTransferMessage::TransferError { error_type, message, .. } => {
 			return Err(ReceiverRefused { error_type, message }.into());
@@ -1865,7 +1972,7 @@ async fn stream_file_data<'a>(
 		callback(bytes_transferred, u64::MAX);
 	}
 
-	Ok(())
+	Ok(landed_as)
 }
 
 #[cfg(test)]
