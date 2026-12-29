@@ -59,4 +59,12 @@ describe("Wingdrop transfers", () => {
 			params: { type: "path", path: JSON.stringify({ Physical: { device_slug: "my-phone", path: "/data/Wingdrop" } }) },
 		});
 	});
+
+	test("a finished drop has no button to its folder while no library is open", async () => {
+		queries.set("core.status", { data: { device_info: { slug: "phone" } } });
+		queries.set("network.wingdrop.incoming", { data: [drop("a", "completed", { destinations: ["/data/Wingdrop/report.pdf"] })] });
+		await screen.render(<WingdropTransfers />);
+		expect(screen.text()).toContain("From Desk");
+		expect(() => screen.button("Show: From Desk")).toThrow();
+	});
 });

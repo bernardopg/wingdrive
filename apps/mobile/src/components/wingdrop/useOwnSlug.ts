@@ -5,6 +5,9 @@ import { useNormalizedQuery } from "../../client";
  *
  * `core.status` has the slug from outside a library. Another member can have the same one here, and
  * the address would then lead to its files.
+ *
+ * Undefined while no library is open. The explorer shows no folder then either, so a finished drop
+ * has no button to its folder.
  */
 export function useOwnSlug(): string | undefined {
 	const { data: devices } = useNormalizedQuery({
