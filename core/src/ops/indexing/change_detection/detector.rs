@@ -9,7 +9,7 @@
 
 use super::types::Change;
 use crate::infra::job::prelude::JobContext;
-use crate::ops::indexing::state::EntryKind;
+use crate::ops::indexing::state::{DirEntry, EntryKind};
 use std::{
 	collections::HashMap,
 	path::{Path, PathBuf},
@@ -27,6 +27,9 @@ pub struct ChangeDetector {
 
 	/// Maps inodes to paths (for detecting moves)
 	inode_to_path: HashMap<u64, PathBuf>,
+
+	/// Entries outside the scanned folder with the inode of something found in it
+	outside: HashMap<u64, DatabaseEntry>,
 
 	/// Precision for timestamp comparison (some filesystems have lower precision)
 	timestamp_precision_ms: i64,
@@ -54,6 +57,7 @@ impl ChangeDetector {
 		Self {
 			path_to_entry: HashMap::new(),
 			inode_to_path: HashMap::new(),
+			outside: HashMap::new(),
 			timestamp_precision_ms: 1, // Default to 1ms precision
 			existence_cache: HashMap::new(),
 			processed_entry_ids: std::collections::HashSet::new(),
@@ -136,6 +140,96 @@ impl ChangeDetector {
 		Ok(())
 	}
 
+	/// Finds the entries of what was moved into the scanned folder from elsewhere in the tree at
+	/// `top`.
+	///
+	/// A scan of one folder loads only the entries in it. A file that was moved there looked new,
+	/// and lost its UUID and its tags when the old entry was removed.
+	pub(crate) async fn load_moved_here(
+		&mut self,
+		db: &sea_orm::DatabaseConnection,
+		top: i32,
+		found: &[DirEntry],
+	) -> Result<(), sea_orm::DbErr> {
+		use sea_orm::{ConnectionTrait, DbBackend, Statement};
+
+		let inodes: Vec<i64> = found
+			.iter()
+			.filter(|entry| !self.path_to_entry.contains_key(&entry.path))
+			.filter_map(|entry| entry.inode.filter(|inode| *inode != 0))
+			.map(|inode| inode as i64)
+			.collect();
+		if inodes.is_empty() {
+			return Ok(());
+		}
+		// One pass over the tree, however many files the folder holds.
+		let rows = db
+			.query_all_raw(Statement::from_sql_and_values(
+				DbBackend::Sqlite,
+				"SELECT e.id, e.kind, e.size, e.modified_at, e.inode, e.name, e.extension,
+				  own.path AS own_path, above.path AS folder
+				 FROM entry_closure c JOIN entries e ON e.id = c.descendant_id
+				 LEFT JOIN directory_paths own ON own.entry_id = e.id
+				 LEFT JOIN directory_paths above ON above.entry_id = e.parent_id
+				 WHERE c.ancestor_id = ?1 AND c.depth > 0
+				   AND e.inode IN (SELECT value FROM json_each(?2))",
+				[
+					top.into(),
+					serde_json::to_string(&inodes).unwrap_or_default().into(),
+				],
+			))
+			.await?;
+		for row in rows {
+			let kind = match row.try_get::<i32>("", "kind")? {
+				0 => EntryKind::File,
+				1 => EntryKind::Directory,
+				_ => EntryKind::Symlink,
+			};
+			let own: Option<String> = row.try_get("", "own_path")?;
+			let folder: Option<String> = row.try_get("", "folder")?;
+			let mut name: String = row.try_get("", "name")?;
+			if let Some(extension) = row.try_get::<Option<String>>("", "extension")? {
+				name = format!("{name}.{extension}");
+			}
+			let Some(path) = own
+				.map(PathBuf::from)
+				.or(folder.map(|folder| Path::new(&folder).join(name)))
+			else {
+				continue;
+			};
+			let modified: crate::timestamp::Timestamp = row.try_get("", "modified_at")?;
+			let entry = DatabaseEntry {
+				id: row.try_get("", "id")?,
+				path,
+				kind,
+				size: row.try_get::<i64>("", "size")? as u64,
+				modified: Some(modified.into()),
+				inode: Some(row.try_get::<i64>("", "inode")? as u64),
+			};
+			self.outside.insert(entry.inode.unwrap_or(0), entry);
+		}
+		Ok(())
+	}
+
+	/// The entry outside the scanned folder that this path was moved from.
+	///
+	/// A deleted file leaves its inode to the next new one, so a file must also have the size and
+	/// the time that were indexed.
+	fn moved_from_outside(
+		&mut self,
+		metadata: &std::fs::Metadata,
+		inode: Option<u64>,
+	) -> Option<DatabaseEntry> {
+		let entry = self.outside.get(&inode?)?.clone();
+		let kind = metadata.file_type();
+		let is_same = match entry.kind {
+			EntryKind::Directory => kind.is_dir(),
+			EntryKind::File => kind.is_file() && !self.is_modified(&entry, metadata),
+			EntryKind::Symlink => kind.is_symlink() && !self.is_modified(&entry, metadata),
+		};
+		(is_same && !self.path_exists_cached(&entry.path)).then_some(entry)
+	}
+
 	/// Leaves out what is inside nested locations: this scan did not look there,
 	/// so a missing path says nothing.
 	pub(crate) fn skip_nested(&mut self, nested: &crate::location::nesting::Boundaries) {
@@ -210,6 +304,20 @@ impl ChangeDetector {
 			}
 		}
 
+		if let Some(entry) = self.moved_from_outside(metadata, inode) {
+			tracing::info!(
+				"Move into the scanned folder detected - old: {:?}, new: {:?}",
+				entry.path,
+				path
+			);
+			return Some(Change::Moved {
+				old_path: entry.path,
+				new_path: path.to_path_buf(),
+				entry_id: entry.id,
+				inode: entry.inode.unwrap_or(0),
+			});
+		}
+
 		// New file/directory
 		Some(Change::New(path.to_path_buf()))
 	}
@@ -242,6 +350,7 @@ impl ChangeDetector {
 	/// filesystem can hand their inode numbers to unrelated new files.
 	pub(crate) fn never_moved(&mut self, matches: impl Fn(&Path) -> bool) {
 		self.inode_to_path.retain(|_, path| !matches(path));
+		self.outside.retain(|_, entry| !matches(&entry.path));
 	}
 
 	/// Check if an entry has been modified
@@ -332,6 +441,35 @@ mod tests {
 			Some(Change::New(path)) => assert_eq!(path, new_path),
 			_ => panic!("Expected new file detection"),
 		}
+	}
+
+	/// A deleted file leaves its inode to the next new one, which is not the old file.
+	#[test]
+	fn only_the_same_file_is_moved_into_the_scanned_folder() {
+		let folder = tempfile::tempdir().unwrap();
+		let (old, new) = (folder.path().join("old.txt"), folder.path().join("new.txt"));
+		std::fs::write(&new, "bytes").unwrap();
+		let metadata = new.symlink_metadata().unwrap();
+		let found = |size: u64, path: &Path| {
+			let mut detector = ChangeDetector::new();
+			let entry = DatabaseEntry {
+				id: 7,
+				path: path.into(),
+				kind: EntryKind::File,
+				size,
+				modified: metadata.modified().ok(),
+				inode: Some(12),
+			};
+			detector.outside.insert(12, entry);
+			detector.check_path(&new, &metadata, Some(12))
+		};
+		assert!(matches!(
+			found(5, &old),
+			Some(Change::Moved { entry_id: 7, .. })
+		));
+		assert!(matches!(found(4, &old), Some(Change::New(_))));
+		std::fs::write(&old, "a hard link").unwrap();
+		assert!(matches!(found(5, &old), Some(Change::New(_))));
 	}
 
 	#[cfg(unix)]

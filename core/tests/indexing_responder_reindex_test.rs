@@ -9,10 +9,15 @@
 
 mod helpers;
 
-use helpers::IndexingHarnessBuilder;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use helpers::{IndexingHarness, IndexingHarnessBuilder};
+use sea_orm::{ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, Statement};
 use tokio::{fs, time::Duration};
-use wing_core::{infra::db::entities, location::IndexMode};
+use wing_core::{
+	infra::db::entities,
+	location::IndexMode,
+	ops::indexing::{responder, rules::RuleToggles},
+};
+use wing_fs_watcher::FsEvent;
 
 /// Verifies watcher correctly handles moving external folders into managed locations
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -115,5 +120,151 @@ async fn test_watcher_detects_external_folder_move() -> anyhow::Result<()> {
 	}
 
 	harness.shutdown().await?;
+	Ok(())
+}
+
+/// Waits until the folder `deep` holds this many files. The scan of a new folder is a silent job,
+/// which no list of jobs shows. The assertions that follow say what is wrong when it never does.
+async fn wait_for_files(harness: &IndexingHarness, count: usize) -> anyhow::Result<()> {
+	let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+	while tokio::time::Instant::now() < deadline {
+		let rows = harness
+			.library
+			.db()
+			.conn()
+			.query_all_raw(Statement::from_string(
+				DbBackend::Sqlite,
+				"SELECT e.id FROM entries e JOIN entries p ON p.id = e.parent_id
+				 WHERE p.name = 'deep' AND e.kind = 0",
+			))
+			.await?;
+		if rows.len() == count {
+			break;
+		}
+		tokio::time::sleep(Duration::from_millis(20)).await;
+	}
+	Ok(())
+}
+
+/// Several files move into a folder that was created just before, with a folder in it. The watcher
+/// can report the moves with that folder or before it, or only that the files left, and the scan
+/// of the new folder can run between them. Every file keeps its entry, and so its tags.
+///
+/// The moves were stored without a folder when the new one was not in the index yet. The next scan
+/// then took the files for new ones.
+#[tokio::test]
+async fn files_moved_into_a_new_folder_keep_their_entries() -> anyhow::Result<()> {
+	let mut lost = Vec::new();
+	for case in [
+		"the folder is reported after the moves",
+		"only the moves are reported",
+		"the new folder is scanned first",
+		"the files only left, and the new folder is scanned",
+	] {
+		let harness = IndexingHarnessBuilder::new("moved_into_new_folder")
+			.disable_watcher()
+			.build()
+			.await?;
+		let location = harness.create_test_location("root").await?;
+		let files = ["one.txt", "two.txt", "three.txt", "album/four.txt"];
+		for file in files {
+			location.write_file(file, file).await?;
+		}
+		let handle = location.index("Root", IndexMode::Shallow).await?;
+		let db = harness.library.db().conn();
+		let entries = async |kind: i32| -> anyhow::Result<Vec<String>> {
+			let rows = db
+				.query_all_raw(Statement::from_sql_and_values(
+					DbBackend::Sqlite,
+					"SELECT hex(e.uuid) || ' ' || e.name || ' in ' || COALESCE(p.name, 'no folder')
+					 FROM entries e LEFT JOIN entries p ON p.id = e.parent_id
+					 WHERE e.kind = ? AND e.id NOT IN (SELECT entry_id FROM locations) ORDER BY e.name",
+					[kind.into()],
+				))
+				.await?;
+			Ok(rows
+				.iter()
+				.map(|row| row.try_get_by_index(0))
+				.collect::<Result<_, _>>()?)
+		};
+		let before = entries(0).await?;
+		assert_eq!(before.len(), files.len());
+
+		let new = handle.path.join("new");
+		let target = new.join("deep");
+		std::fs::create_dir_all(&target)?;
+		let mut moves = Vec::new();
+		for file in files {
+			let from = handle.path.join(file);
+			let to = target.join(from.file_name().unwrap());
+			std::fs::rename(&from, &to)?;
+			moves.push((from, to));
+		}
+		let renames = || {
+			moves
+				.iter()
+				.map(|(from, to)| FsEvent::rename(from.clone(), to.clone()))
+		};
+		let batches: Vec<Vec<FsEvent>> = match case {
+			"the folder is reported after the moves" => {
+				vec![renames().chain([FsEvent::create(new.clone())]).collect()]
+			}
+			"only the moves are reported" => vec![renames().collect()],
+			"the new folder is scanned first" => {
+				vec![vec![FsEvent::create(new.clone())], renames().collect()]
+			}
+			_ => vec![
+				vec![FsEvent::create(new.clone())],
+				moves
+					.iter()
+					.map(|(from, _)| FsEvent::remove(from.clone()))
+					.collect(),
+			],
+		};
+		for events in batches {
+			responder::apply_batch(
+				&harness.core.context,
+				harness.library.id(),
+				handle.uuid,
+				events,
+				RuleToggles::default(),
+				&handle.path,
+				None,
+			)
+			.await?;
+			wait_for_files(&harness, files.len()).await?;
+		}
+
+		let expected: Vec<String> = before
+			.iter()
+			.map(|file| format!("{} in deep", file.split(" in ").next().unwrap()))
+			.collect();
+		if entries(0).await? != expected {
+			lost.push((case, entries(0).await?));
+			harness.shutdown().await?;
+			continue;
+		}
+		handle.reindex().await?;
+		assert_eq!(entries(0).await?, expected, "{case}, after a scan");
+		let folders: Vec<String> = entries(1)
+			.await?
+			.iter()
+			.map(|folder| folder.split_once(' ').unwrap().1.to_string())
+			.collect();
+		assert_eq!(
+			folders,
+			["album in root", "deep in new", "new in root"],
+			"{case}"
+		);
+		handle.verify_closure_table_integrity().await?;
+		let album = entities::entry::Entity::find()
+			.filter(entities::entry::Column::Name.eq("album"))
+			.one(db)
+			.await?
+			.expect("album");
+		assert_eq!((album.child_count, album.aggregate_size), (0, 0), "{case}");
+		harness.shutdown().await?;
+	}
+	assert!(lost.is_empty(), "files lost their entries: {lost:#?}");
 	Ok(())
 }

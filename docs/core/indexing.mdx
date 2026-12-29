@@ -210,6 +210,8 @@ let deleted = detector.find_deleted(&seen_paths);
 
 The detector tracks paths by inode to identify moves. On Unix systems, inodes provide stable file identity across renames. Windows falls back to path-only matching since file indices are unstable across reboots.
 
+**A move into a new folder** keeps the entry, its UUID and its tags. The watcher handles moves before new folders, and it can miss the event of a folder that was created a moment ago. So it adds the missing folders to the index first, moves the entry, and then scans the topmost new folder. A scan of one folder loads the entries of that folder only. For what is new in it, it also looks for an entry with the same inode in the rest of the location. That entry moves when its old path is gone, and a file must also have the size and time that were indexed, because the system gives the inode of a deleted file to the next new one.
+
 ### Real-Time Change Detection
 
 Both `DatabaseAdapter` and `MemoryAdapter` implement the `ChangeHandler` trait, which defines the interface for responding to filesystem watcher events:
