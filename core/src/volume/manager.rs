@@ -64,6 +64,16 @@ fn get_volume_watch_paths() -> Vec<PathBuf> {
 	paths.into_iter().filter(|p: &PathBuf| p.exists()).collect()
 }
 
+/// Whether the free space differs enough from the last report to tell the clients again.
+///
+/// The system disk of a computer in use has another number at every refresh, and each report
+/// makes every open library count its statistics again. A step is a thousandth of the disk,
+/// which a bar cannot show, or a twentieth of what was free, for a disk that is almost full.
+fn free_space_moved(reported: u64, now: u64, capacity: u64) -> bool {
+	let step = std::cmp::max(1, std::cmp::min(capacity / 1000, reported / 20));
+	now.abs_diff(reported) >= step
+}
+
 /// Drops the cached volumes of the paths under a mount point.
 ///
 /// A path looked up while its disk was away was cached as part of the disk below it, and kept
@@ -98,6 +108,9 @@ pub struct VolumeManager {
 
 	/// Currently known volumes, indexed by fingerprint
 	volumes: Arc<RwLock<HashMap<VolumeFingerprint, Volume>>>,
+
+	/// The free space of each volume that clients last heard of
+	reported_space: Arc<RwLock<HashMap<VolumeFingerprint, u64>>>,
 
 	/// Cache mapping paths to volume fingerprints for fast lookup
 	path_cache: Arc<RwLock<HashMap<PathBuf, VolumeFingerprint>>>,
@@ -146,6 +159,7 @@ impl VolumeManager {
 		Self {
 			device_id,
 			volumes: Arc::new(RwLock::new(HashMap::new())),
+			reported_space: Default::default(),
 			path_cache: Arc::new(RwLock::new(HashMap::new())),
 			mount_point_cache: Arc::new(RwLock::new(HashMap::new())),
 			config,
@@ -581,6 +595,7 @@ impl VolumeManager {
 
 		// Continue with existing timer-based monitoring as fallback
 		let volumes = self.volumes.clone();
+		let reported_space = self.reported_space.clone();
 		let path_cache = self.path_cache.clone();
 		let events = self.events.clone();
 		let config = self.config.clone();
@@ -603,6 +618,7 @@ impl VolumeManager {
 				if let Err(e) = Self::refresh_volumes_internal(
 					device_id,
 					&volumes,
+					&reported_space,
 					&path_cache,
 					&events,
 					&config,
@@ -626,6 +642,7 @@ impl VolumeManager {
 	#[cfg(target_os = "linux")]
 	fn start_drive_poll(&self) {
 		let volumes = self.volumes.clone();
+		let reported_space = self.reported_space.clone();
 		let path_cache = self.path_cache.clone();
 		let events = self.events.clone();
 		let config = self.config.clone();
@@ -659,6 +676,7 @@ impl VolumeManager {
 				if let Err(e) = Self::refresh_volumes_internal(
 					device_id,
 					&volumes,
+					&reported_space,
 					&path_cache,
 					&events,
 					&config,
@@ -703,6 +721,7 @@ impl VolumeManager {
 		}
 
 		let volumes = self.volumes.clone();
+		let reported_space = self.reported_space.clone();
 		let path_cache = self.path_cache.clone();
 		let events = self.events.clone();
 		let config = self.config.clone();
@@ -761,6 +780,7 @@ impl VolumeManager {
 							match Self::refresh_volumes_internal(
 								device_id,
 								&volumes,
+								&reported_space,
 								&path_cache,
 								&events,
 								&config,
@@ -808,6 +828,7 @@ impl VolumeManager {
 		Self::refresh_volumes_internal(
 			self.device_id,
 			&self.volumes,
+			&self.reported_space,
 			&self.path_cache,
 			&self.events,
 			&self.config,
@@ -820,6 +841,7 @@ impl VolumeManager {
 	async fn refresh_volumes_internal(
 		device_id: uuid::Uuid,
 		volumes: &Arc<RwLock<HashMap<VolumeFingerprint, Volume>>>,
+		reported_space: &RwLock<HashMap<VolumeFingerprint, u64>>,
 		path_cache: &Arc<RwLock<HashMap<PathBuf, VolumeFingerprint>>>,
 		events: &Arc<EventBus>,
 		config: &VolumeDetectionConfig,
@@ -900,6 +922,7 @@ impl VolumeManager {
 		}
 
 		let mut current_volumes = volumes.write().await;
+		let mut reported_space = reported_space.write().await;
 		let mut cache = path_cache.write().await;
 
 		// Track which volumes we've seen in this refresh
@@ -949,13 +972,22 @@ impl VolumeManager {
 						cache.insert(detected.mount_point.clone(), fingerprint.clone());
 					}
 
-					if moved
+					let has_changed = moved
 						|| old_info.is_mounted != new_info.is_mounted
-						|| old_info.total_bytes_available != new_info.total_bytes_available
 						|| old_info.error_status != new_info.error_status
 						|| existing.is_read_only != detected.is_read_only
 						|| existing.user_class != detected.user_class
-						|| existing.class_evidence != detected.class_evidence
+						|| existing.class_evidence != detected.class_evidence;
+					let is_reported = has_changed
+						|| reported_space.get(&fingerprint).is_none_or(|reported| {
+							free_space_moved(
+								*reported,
+								new_info.total_bytes_available,
+								detected.total_capacity,
+							)
+						});
+					if has_changed
+						|| old_info.total_bytes_available != new_info.total_bytes_available
 					{
 						// Update the volume - prefer DB UUID for stability, fall back to cache ID
 						let mut updated_volume = detected.clone();
@@ -965,6 +997,11 @@ impl VolumeManager {
 							.unwrap_or(existing.id);
 						updated_volume.update_info(new_info.clone());
 						current_volumes.insert(fingerprint.clone(), updated_volume.clone());
+						// Whoever asks gets the new number. The clients hear of it later.
+						if !is_reported {
+							continue;
+						}
+						reported_space.insert(fingerprint.clone(), new_info.total_bytes_available);
 
 						// Emit update event
 						events.emit(Event::VolumeUpdated {
@@ -1002,6 +1039,7 @@ impl VolumeManager {
 					}
 
 					current_volumes.insert(fingerprint.clone(), detected.clone());
+					reported_space.insert(fingerprint.clone(), detected.available_space);
 
 					// Emit volume added event
 					events.emit(Event::VolumeAdded(detected.clone()));
@@ -1039,6 +1077,7 @@ impl VolumeManager {
 		for fingerprint in removed_fingerprints {
 			if let Some(removed_volume) = current_volumes.remove(&fingerprint) {
 				info!("Volume removed: {}", removed_volume.name);
+				reported_space.remove(&fingerprint);
 
 				// Clean up cache entries
 				cache.retain(|_, fp| fp != &fingerprint);
@@ -1233,6 +1272,7 @@ impl VolumeManager {
 		Self::refresh_volumes_internal(
 			self.device_id,
 			&self.volumes,
+			&self.reported_space,
 			&self.path_cache,
 			&self.events,
 			&self.config,
@@ -2616,6 +2656,62 @@ mod tests {
 
 	fn create_test_events() -> Arc<EventBus> {
 		Arc::new(EventBus::default())
+	}
+
+	#[test]
+	fn free_space_is_reported_in_steps() {
+		const MB: u64 = 1_000_000;
+		const TB: u64 = 1_000_000 * MB;
+		// Logs and caches of a computer in use.
+		assert!(!free_space_moved(TB / 2, TB / 2 - 300 * MB, TB));
+		assert!(free_space_moved(TB / 2, TB / 2 - 1000 * MB, TB));
+		assert!(free_space_moved(TB / 2, TB / 2 + 1000 * MB, TB));
+		// The last megabytes count.
+		assert!(!free_space_moved(500 * MB, 490 * MB, TB));
+		assert!(free_space_moved(500 * MB, 400 * MB, TB));
+		assert!(free_space_moved(0, 1, TB));
+		assert!(!free_space_moved(0, 0, 0));
+	}
+
+	/// With the real disks of this computer. The largest one, because other tests write files.
+	#[tokio::test]
+	async fn a_refresh_updates_the_free_space_and_reports_only_a_step() {
+		let events = create_test_events();
+		let config = VolumeDetectionConfig::default();
+		let manager = Arc::new(VolumeManager::new(
+			uuid::Uuid::new_v4(),
+			config,
+			events.clone(),
+		));
+		manager.refresh_volumes().await.unwrap();
+		let volumes = manager.volumes.read().await.clone();
+		let Some(disk) = volumes.into_values().max_by_key(|disk| disk.total_capacity) else {
+			return;
+		};
+		let mut heard = events.subscribe();
+		let mut is_reported = || {
+			std::iter::from_fn(|| heard.try_recv().ok()).any(|event| {
+				matches!(event, Event::VolumeUpdated { fingerprint, .. }
+					if fingerprint == disk.fingerprint)
+			})
+		};
+		for last_report in [
+			disk.available_space,
+			disk.available_space / 2,
+			disk.available_space,
+		] {
+			let reported = (disk.fingerprint.clone(), last_report);
+			manager.reported_space.write().await.extend([reported]);
+			let mut cached = manager.volumes.write().await;
+			cached.get_mut(&disk.fingerprint).unwrap().available_space = 1;
+			drop(cached);
+			manager.refresh_volumes().await.unwrap();
+			let now = manager.volumes.read().await[&disk.fingerprint].available_space;
+			assert!(now > 1, "the number is old");
+			// Others write to this disk, so the first and the last can be a step as well.
+			let is_step = free_space_moved(last_report, now, disk.total_capacity);
+			assert_eq!(is_reported(), is_step, "{last_report} -> {now}");
+		}
 	}
 
 	/// Looked up while the disk was away, the path of a location was cached on the system disk,

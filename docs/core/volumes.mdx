@@ -395,6 +395,10 @@ let config = VolumeDetectionConfig {
 let volume_manager = VolumeManager::new(device_id, config, event_bus);
 ```
 
+Each look stores the free space of a volume. Clients get a `ResourceChanged` event for it only when it
+moved by a thousandth of the volume since the last event, or by a twentieth of what was free when that
+is less. A mount, a move to another path or an error is reported at once.
+
 ### Cloud Volume Configuration
 
 Cloud volumes require service-specific configuration:
