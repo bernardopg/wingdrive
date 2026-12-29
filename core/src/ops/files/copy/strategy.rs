@@ -131,7 +131,20 @@ impl CopyStrategy for LocalMoveStrategy {
 			fs::create_dir_all(parent).await?;
 		}
 
-		fs::rename(source_path, dest_path).await?;
+		match fs::rename(source_path, dest_path).await {
+			Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
+				// The volume manager takes a disk that it does not know for the volume above it.
+				// The job deletes the source of a move that copied.
+				ctx.log(format!(
+					"{} is on another filesystem, copying",
+					dest_path.display()
+				));
+				return LocalStreamCopyStrategy
+					.execute(ctx, source, destination, request)
+					.await;
+			}
+			renamed => renamed?,
+		}
 
 		if let Some(callback) = request.progress {
 			callback(size, u64::MAX);
@@ -526,10 +539,10 @@ impl RemoteTransferStrategy {
 		));
 
 		// Connect to remote device
-		let connection = networking_guard
-			.dial(node_id, FILE_TRANSFER_ALPN)
-			.await
-			.map_err(|e| anyhow::anyhow!("Failed to connect to device: {}", e))?;
+		let connection =
+			unless_interrupted(ctx, networking_guard.dial(node_id, FILE_TRANSFER_ALPN))
+				.await?
+				.map_err(|e| anyhow::anyhow!("Failed to connect to device: {}", e))?;
 
 		let (mut send_stream, mut recv_stream) = connection
 			.open_bi()
@@ -567,15 +580,15 @@ impl RemoteTransferStrategy {
 		send_stream.write_all(&request_data).await?;
 		send_stream.flush().await?;
 
-		// Receive PullResponse
-		let mut msg_type = [0u8; 1];
-		recv_stream.read_exact(&mut msg_type).await?;
-
-		// The answer for a folder is the list of what it holds.
-		let msg_buf = next_frame(&mut recv_stream, frame::MAX_FOLDER_LIST).await?;
-
+		// The other device may read the whole file for its checksum before it answers.
+		let answer = async {
+			recv_stream.read_exact(&mut [0u8; 1]).await?;
+			// The answer for a folder is the list of what it holds.
+			next_frame(&mut recv_stream, frame::MAX_FOLDER_LIST).await
+		};
+		let answer = unless_interrupted(ctx, answer).await??;
 		let response: crate::service::network::protocol::file_transfer::FileTransferMessage =
-			rmp_serde::from_slice(&msg_buf)?;
+			rmp_serde::from_slice(&answer)?;
 
 		let file_metadata = match response {
 			crate::service::network::protocol::file_transfer::FileTransferMessage::PullResponse {
@@ -689,21 +702,22 @@ impl RemoteTransferStrategy {
 
 		// Receive file chunks
 		loop {
-			let mut msg_type = [0u8; 1];
-			match recv_stream.read_exact(&mut msg_type).await {
-				Ok(_) => {}
-				Err(e) => {
+			let arrives = async {
+				if let Err(e) = recv_stream.read_exact(&mut [0u8; 1]).await {
 					// Check if this is an expected EOF (connection closed cleanly)
 					let err_str = e.to_string();
 					if err_str.contains("finish") || err_str.contains("closed") {
 						// Connection closed - will check transfer_completed below
-						break;
+						return Ok(None);
 					}
 					return Err(anyhow::anyhow!("Failed to read message type: {}", e));
 				}
-			}
-
-			let msg_buf = next_frame(&mut recv_stream, frame::MAX_MESSAGE).await?;
+				let message = next_frame(&mut recv_stream, frame::MAX_MESSAGE).await?;
+				Ok(Some(message))
+			};
+			let Some(msg_buf) = unless_interrupted(ctx, arrives).await?? else {
+				break;
+			};
 
 			let msg: crate::service::network::protocol::file_transfer::FileTransferMessage =
 				rmp_serde::from_slice(&msg_buf)?;
@@ -1193,6 +1207,19 @@ impl std::error::Error for CopyInterrupted {}
 
 fn interrupted() -> std::io::Error {
 	std::io::Error::new(std::io::ErrorKind::Interrupted, CopyInterrupted)
+}
+
+/// Waits for something from another device, and stops when the job is cancelled or paused.
+async fn unless_interrupted<T>(
+	ctx: &JobContext<'_>,
+	wait: impl std::future::Future<Output = T>,
+) -> std::io::Result<T> {
+	tokio::select! {
+		// First, as the next chunk of a fast transfer is always there.
+		biased;
+		() = ctx.interrupted() => Err(interrupted()),
+		done = wait => Ok(done),
+	}
 }
 
 /// Whether a strategy stopped because the job was cancelled or paused.
