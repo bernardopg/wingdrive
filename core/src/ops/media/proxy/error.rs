@@ -21,9 +21,6 @@ pub enum ProxyError {
 	#[error("FFmpeg process failed with status: {0}")]
 	FFmpegProcessFailed(i32),
 
-	#[error("Invalid preset: {0}")]
-	InvalidPreset(String),
-
 	#[error("No video duration")]
 	NoVideoDuration,
 

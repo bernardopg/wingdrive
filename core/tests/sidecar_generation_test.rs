@@ -545,7 +545,6 @@ async fn a_dropped_generation_leaves_nothing_and_frees_its_claim() -> Result<()>
 				&source,
 				&ProxyVariants::defaults(),
 				false,
-				"ultrafast",
 				false,
 			)
 			.await

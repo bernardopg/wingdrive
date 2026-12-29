@@ -37,17 +37,20 @@ pub struct ProxyProgress {
 	pub percent: f32,
 }
 
+/// How hard libx264 tries. A proxy is small anyway, and people wait for it.
+///
+/// This is a part of the recipe of a proxy: see `SidecarRecipe::for_kind` before you change it.
+pub(crate) const SOFTWARE_PRESET: &str = "ultrafast";
+
 /// Proxy generator using FFmpeg
 pub struct ProxyGenerator {
 	config: ProxyVariantConfig,
-	preset: String,
-	use_hardware_accel: bool,
 	hardware_accel: Option<HardwareAccel>,
 }
 
 impl ProxyGenerator {
 	/// Create a new proxy generator
-	pub fn new(config: ProxyVariantConfig, preset: String, use_hardware_accel: bool) -> Self {
+	pub fn new(config: ProxyVariantConfig, use_hardware_accel: bool) -> Self {
 		let hardware_accel = if use_hardware_accel {
 			detect_hardware_accel()
 		} else {
@@ -62,8 +65,6 @@ impl ProxyGenerator {
 
 		Self {
 			config,
-			preset,
-			use_hardware_accel,
 			hardware_accel,
 		}
 	}
@@ -206,7 +207,7 @@ impl ProxyGenerator {
 			args.push(OsString::from("libx264"));
 
 			args.push(OsString::from("-preset"));
-			args.push(OsString::from(&self.preset));
+			args.push(OsString::from(SOFTWARE_PRESET));
 
 			// CRF mode for software
 			args.push(OsString::from("-crf"));
@@ -272,7 +273,6 @@ mod tests {
 	fn test_speed_parsing() {
 		let gen = ProxyGenerator::new(
 			ProxyVariantConfig::new(super::super::ProxyResolution::Quick),
-			"veryfast".to_string(),
 			false,
 		);
 
@@ -287,7 +287,6 @@ mod tests {
 	fn test_bitrate_calculation() {
 		let gen = ProxyGenerator::new(
 			ProxyVariantConfig::new(super::super::ProxyResolution::Quick),
-			"veryfast".to_string(),
 			false,
 		);
 
@@ -304,11 +303,7 @@ mod tests {
 
 	#[test]
 	fn software_encoding_uses_crf_and_reduces_the_scrubbing_framerate() {
-		let gen = ProxyGenerator::new(
-			ProxyVariantConfig::new(ProxyResolution::Scrubbing),
-			"ultrafast".to_string(),
-			false,
-		);
+		let gen = ProxyGenerator::new(ProxyVariantConfig::new(ProxyResolution::Scrubbing), false);
 		assert_eq!(
 			args_of(&gen),
 			[
@@ -386,8 +381,7 @@ mod tests {
 				vec!["-c:v", "h264_amf", "-preset", "fast", "-b:v", "2000k"],
 			),
 		] {
-			let mut gen =
-				ProxyGenerator::new(ProxyVariantConfig::new(resolution), "medium".into(), false);
+			let mut gen = ProxyGenerator::new(ProxyVariantConfig::new(resolution), false);
 			gen.hardware_accel = Some(hardware);
 			let args = args_of(&gen);
 			let start = args.iter().position(|arg| arg == "-c:v").unwrap();
@@ -404,11 +398,7 @@ mod tests {
 	async fn a_missing_input_fails_without_writing_a_proxy() {
 		let dir = tempfile::tempdir().unwrap();
 		let output = dir.path().join("nested/proxy.mp4");
-		let gen = ProxyGenerator::new(
-			ProxyVariantConfig::new(ProxyResolution::Scrubbing),
-			"ultrafast".into(),
-			false,
-		);
+		let gen = ProxyGenerator::new(ProxyVariantConfig::new(ProxyResolution::Scrubbing), false);
 		let error = gen
 			.generate(dir.path().join("missing.mov"), &output)
 			.await
@@ -449,11 +439,7 @@ mod tests {
 			return;
 		}
 		let output = dir.path().join("proxy.mp4");
-		let gen = ProxyGenerator::new(
-			ProxyVariantConfig::new(ProxyResolution::Scrubbing),
-			"ultrafast".into(),
-			false,
-		);
+		let gen = ProxyGenerator::new(ProxyVariantConfig::new(ProxyResolution::Scrubbing), false);
 		let info = gen.generate(&input, &output).await.unwrap();
 		assert_eq!(info.size_bytes, std::fs::metadata(&output).unwrap().len());
 		assert!(info.size_bytes > 0);
@@ -502,13 +488,9 @@ mod tests {
 
 		let (task_source, task_output) = (source.clone(), output.clone());
 		let encode = tokio::spawn(async move {
-			ProxyGenerator::new(
-				ProxyVariantConfig::new(ProxyResolution::Scrubbing),
-				"ultrafast".into(),
-				false,
-			)
-			.generate(task_source, task_output)
-			.await
+			ProxyGenerator::new(ProxyVariantConfig::new(ProxyResolution::Scrubbing), false)
+				.generate(task_source, task_output)
+				.await
 		});
 		let pipe_path = source.clone();
 		let pipe = tokio::task::spawn_blocking(move || {

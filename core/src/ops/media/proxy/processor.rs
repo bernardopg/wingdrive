@@ -16,7 +16,6 @@ pub struct ProxyProcessor {
 	enabled: bool,
 	max_file_size_gb: u64,
 	use_hardware_accel: bool,
-	preset: String,
 	regenerate: bool,
 }
 
@@ -28,7 +27,6 @@ impl ProxyProcessor {
 			enabled: false,                      // Disabled by default
 			max_file_size_gb: super::MAX_FILE_SIZE_GB,
 			use_hardware_accel: true,
-			preset: "ultrafast".to_string(),
 			regenerate: false,
 		}
 	}
@@ -149,7 +147,6 @@ impl ProxyProcessor {
 			&entry.path,
 			&[self.variant.clone()],
 			self.use_hardware_accel,
-			&self.preset,
 			self.regenerate,
 		)
 		.await

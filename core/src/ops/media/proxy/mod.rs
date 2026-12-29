@@ -60,7 +60,6 @@ pub(crate) fn is_proxy_supported(
 /// * `video_path` - The filesystem path to the video file
 /// * `variants` - The proxy variants to generate
 /// * `use_hardware_accel` - Whether to use hardware acceleration if available
-/// * `preset` - FFmpeg preset (ultrafast, veryfast, fast, medium, slow)
 /// * `regenerate` - Whether to regenerate existing proxies
 ///
 /// # Returns
@@ -71,7 +70,6 @@ pub async fn generate_proxy_for_file(
 	video_path: &Path,
 	variants: &[ProxyVariantConfig],
 	use_hardware_accel: bool,
-	preset: &str,
 	regenerate: bool,
 ) -> ProxyResult<usize> {
 	// Get sidecar manager
@@ -105,11 +103,7 @@ pub async fn generate_proxy_for_file(
 		};
 
 		// Generate proxy using generator
-		let generator = ProxyGenerator::new(
-			variant_config.clone(),
-			preset.to_string(),
-			use_hardware_accel,
-		);
+		let generator = ProxyGenerator::new(variant_config.clone(), use_hardware_accel);
 
 		match generator.generate(video_path, draft.path()).await {
 			Ok(proxy_info) => {

@@ -482,7 +482,6 @@ async fn proxy_requests_use_the_requested_resolution_and_skip_other_files() -> a
 			&clip.path,
 			&ProxyVariants::all(),
 			false,
-			"ultrafast",
 			true,
 		)
 		.await?,

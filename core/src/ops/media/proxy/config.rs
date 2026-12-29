@@ -139,19 +139,37 @@ impl ProxyVariants {
 }
 
 /// Configuration for proxy generation job
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct ProxyJobConfig {
 	/// Proxy variants to generate
 	pub variants: Vec<ProxyVariantConfig>,
 
-	/// Whether to regenerate existing proxies
+	/// Makes proxies again that exist already
 	pub regenerate: bool,
 
-	/// Use hardware acceleration if available
+	/// Use a hardware encoder when one works on this device
 	pub use_hardware_accel: bool,
+}
 
-	/// FFmpeg preset (ultrafast, veryfast, fast, medium, slow)
-	pub preset: String,
+impl<'de> Deserialize<'de> for ProxyJobConfig {
+	fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+		// Jobs stored up to 3.20 have a fourth field, a preset that nothing read. MessagePack
+		// has no field names, so it must be taken out of the way.
+		#[derive(Deserialize)]
+		struct Stored {
+			variants: Vec<ProxyVariantConfig>,
+			regenerate: bool,
+			use_hardware_accel: bool,
+			#[serde(default, rename = "preset")]
+			_preset: serde::de::IgnoredAny,
+		}
+		let stored = Stored::deserialize(deserializer)?;
+		Ok(Self {
+			variants: stored.variants,
+			regenerate: stored.regenerate,
+			use_hardware_accel: stored.use_hardware_accel,
+		})
+	}
 }
 
 impl Default for ProxyJobConfig {
@@ -160,7 +178,6 @@ impl Default for ProxyJobConfig {
 			variants: ProxyVariants::defaults(),
 			regenerate: false,
 			use_hardware_accel: true,
-			preset: "veryfast".to_string(),
 		}
 	}
 }
@@ -275,6 +292,5 @@ mod tests {
 		assert_eq!(config.variants.len(), 1);
 		assert!(!config.regenerate);
 		assert!(config.use_hardware_accel);
-		assert_eq!(config.preset, "veryfast");
 	}
 }
