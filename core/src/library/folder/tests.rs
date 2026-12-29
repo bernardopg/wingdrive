@@ -378,3 +378,20 @@ async fn what_nobody_may_read_does_not_hide_the_rest() {
 	let gone = contents(&path.join("gone")).await.unwrap_err();
 	assert_eq!(gone.kind(), io::ErrorKind::NotFound);
 }
+
+#[tokio::test]
+async fn only_a_link_to_nowhere_goes_without_a_lock() {
+	for spelling in 0..2 {
+		let (_dir, link, target) = linked(&[CONFIG_FILENAME]);
+		let path = &spellings(&link)[spelling];
+		assert!(!remove_dangling_link(path).await.unwrap());
+		assert!(!remove_dangling_link(&target).await.unwrap());
+		assert!(link.exists() && target.exists());
+
+		let away = target.with_file_name("Away");
+		fs::rename(&target, &away).unwrap();
+		assert!(remove_dangling_link(path).await.unwrap(), "{path:?}");
+		assert!(fs::symlink_metadata(&link).is_err(), "the link is left");
+		assert_eq!(names(&away), [CONFIG_FILENAME]);
+	}
+}

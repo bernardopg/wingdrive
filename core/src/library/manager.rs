@@ -1141,9 +1141,9 @@ impl LibraryManager {
 		Ok(discovered)
 	}
 
-	/// Closes all libraries and deletes the libraries folder in `data_dir`, except for
-	/// what another process has open. Returns the names of the libraries that stay.
-	pub async fn delete_everything(&self, data_dir: &Path) -> Result<Vec<String>> {
+	/// Closes all libraries and deletes the libraries folder in `data_dir`. Goes on after
+	/// one that cannot be deleted, and says what stays.
+	pub async fn delete_everything(&self, data_dir: &Path) -> super::reset::Remaining {
 		let folder = self.default_location();
 		let is_ours = folder.starts_with(data_dir);
 		// What is behind a link stays, see `delete_libraries`.
@@ -1153,16 +1153,20 @@ impl LibraryManager {
 				.is_ok_and(|metadata| metadata.is_dir());
 		for library in self.list().await {
 			// One that the user opened from another place only closes.
-			if is_folder && library.path().parent() == Some(folder.as_path()) {
-				self.delete_library(library.id(), true).await?;
+			let gone = if is_folder && library.path().parent() == Some(folder.as_path()) {
+				self.delete_library(library.id(), true).await
 			} else {
-				self.close_library(library.id()).await?;
+				self.close_library(library.id()).await
+			};
+			// It is closed in any case, and what is left of its folder gets another try below.
+			if let Err(e) = gone {
+				warn!("Failed to delete {:?}: {}", library.path(), e);
 			}
 		}
 		if is_ours {
 			super::reset::delete_libraries(&folder).await
 		} else {
-			Ok(Vec::new())
+			Default::default()
 		}
 	}
 

@@ -309,13 +309,29 @@ async fn is_link(path: &Path) -> io::Result<bool> {
 	Ok(tokio::fs::symlink_metadata(path).await?.is_symlink())
 }
 
-/// Deletes the link to a library and leaves the library as it is, without the lock file.
-async fn remove_link(path: &Path, mut lock: LibraryLock) -> Result<()> {
-	lock.moved_to(&tokio::fs::canonicalize(path).await?);
-	// Windows deletes a link to a folder like a folder.
+/// Deletes a link to nowhere, such as to a disk that is not there. `false` when `path` is
+/// something else. There is no lock to take behind it.
+pub(super) async fn remove_dangling_link(path: &Path) -> io::Result<bool> {
+	let path = &without_trailing_separator(path);
+	if !is_link(path).await? || tokio::fs::try_exists(path).await? {
+		return Ok(false);
+	}
+	unlink(path).await?;
+	Ok(true)
+}
+
+/// Windows deletes a link to a folder like a folder.
+pub(super) async fn unlink(path: &Path) -> io::Result<()> {
 	if let Err(e) = tokio::fs::remove_file(path).await {
 		tokio::fs::remove_dir(path).await.map_err(|_| e)?;
 	}
+	Ok(())
+}
+
+/// Deletes the link to a library and leaves the library as it is, without the lock file.
+async fn remove_link(path: &Path, mut lock: LibraryLock) -> Result<()> {
+	lock.moved_to(&tokio::fs::canonicalize(path).await?);
+	unlink(path).await?;
 	// After the link, so that nobody opens the library through it in between.
 	drop(lock);
 	Ok(())

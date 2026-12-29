@@ -4,6 +4,10 @@
 //! can share that folder and have a library in it open, so each one is deleted under its
 //! own lock, like by hand, and one in use stays. The daemon and `wing restart --reset`,
 //! which runs while no daemon does, both come here.
+//!
+//! One library that cannot be deleted does not stop the rest. A reset that ends in the
+//! middle would leave the settings and the pairings, which go last, and nobody
+//! could tell what is still there.
 
 use super::{
 	config::LibraryConfig,
@@ -11,76 +15,115 @@ use super::{
 	folder,
 };
 
-use std::{io::ErrorKind, path::Path};
+use std::{
+	io::ErrorKind,
+	path::{Path, PathBuf},
+};
 use tracing::warn;
 
-/// Deletes the libraries folder and returns the names of the libraries that stay, because
-/// another process has them open.
+/// What is still in the libraries folder.
+#[derive(Debug, Default)]
+pub struct Remaining {
+	/// Names of the libraries that another process has open
+	pub in_use: Vec<String>,
+	/// What could not be deleted, and why
+	pub failed: Vec<(PathBuf, LibraryError)>,
+}
+
+impl Remaining {
+	pub fn is_empty(&self) -> bool {
+		self.in_use.is_empty() && self.failed.is_empty()
+	}
+}
+
+/// Deletes the libraries folder and says what stays.
 ///
 /// If the folder is a link, only the link goes. If a disk is mounted there, the empty
 /// folder stays. The caller has none of the libraries open.
-pub async fn delete_libraries(folder: &Path) -> Result<Vec<String>> {
+pub async fn delete_libraries(folder: &Path) -> Remaining {
+	let mut remaining = Remaining::default();
+	if let Err(e) = delete_folder(folder, &mut remaining).await {
+		remaining.failed.push((folder.to_path_buf(), e));
+	}
+	remaining.in_use.sort();
+	remaining
+		.failed
+		.sort_by(|(one, _), (other, _)| one.cmp(other));
+	remaining
+}
+
+async fn delete_folder(folder: &Path, remaining: &mut Remaining) -> Result<()> {
 	match tokio::fs::symlink_metadata(folder).await {
-		Ok(metadata) if metadata.is_symlink() => {
-			// Windows deletes a link to a folder like a folder.
-			if let Err(e) = tokio::fs::remove_file(folder).await {
-				tokio::fs::remove_dir(folder).await.map_err(|_| e)?;
-			}
-			return Ok(Vec::new());
-		}
-		Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+		Ok(metadata) if metadata.is_symlink() => return Ok(folder::unlink(folder).await?),
+		Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
 		metadata => metadata?,
 	};
 	// Another process can put something there meanwhile, but not all the time.
 	let mut tries = 0;
 	loop {
-		let kept = delete_unused(folder).await?;
-		if !kept.is_empty() {
-			return Ok(kept);
+		delete_unused(folder, remaining).await?;
+		if !remaining.is_empty() {
+			return Ok(());
 		}
 		tries += 1;
 		match folder::unless_gone_or_mounted(tokio::fs::remove_dir(folder).await) {
-			Ok(()) => return Ok(kept),
 			Err(e) if e.kind() == ErrorKind::DirectoryNotEmpty && tries < 10 => {}
-			Err(e) => return Err(e.into()),
+			removed => return Ok(removed?),
 		}
 	}
 }
 
-async fn delete_unused(folder: &Path) -> Result<Vec<String>> {
-	let mut kept = Vec::new();
+async fn delete_unused(folder: &Path, remaining: &mut Remaining) -> Result<()> {
 	let mut entries = tokio::fs::read_dir(folder).await?;
 	while let Some(entry) = entries.next_entry().await? {
 		let path = entry.path();
-		if !crate::branding::is_library_dir_name(&path) {
-			if entry.file_name() == folder::LOST_AND_FOUND {
-				continue;
-			}
-			if entry.file_type().await?.is_dir() {
-				tokio::fs::remove_dir_all(&path).await?;
-			} else {
-				tokio::fs::remove_file(&path).await?;
-			}
+		if entry.file_name() == folder::LOST_AND_FOUND {
 			continue;
 		}
-		match folder::lock(&path).await {
-			Ok(lock) => folder::delete(&path, lock).await?,
+		let deleted = if crate::branding::is_library_dir_name(&path) {
+			delete_library(&path).await
+		} else {
+			delete_other(&entry).await.map_err(LibraryError::IoError)
+		};
+		match deleted {
+			Ok(()) => {}
 			Err(LibraryError::AlreadyInUse) => {
-				let name = match LibraryConfig::load(&path.join("library.json")).await {
-					Ok(config) => config.name,
-					// Another process creates it or deletes it.
-					Err(_) => path
-						.file_stem()
-						.unwrap_or_default()
-						.to_string_lossy()
-						.into_owned(),
-				};
 				warn!("{:?} stays, because another process has it open", path);
-				kept.push(name);
+				remaining.in_use.push(name(&path).await);
 			}
-			Err(e) => return Err(e),
+			Err(e) => {
+				warn!("Failed to delete {:?}: {}", path, e);
+				remaining.failed.push((path, e));
+			}
 		}
 	}
-	kept.sort();
-	Ok(kept)
+	Ok(())
+}
+
+async fn delete_library(path: &Path) -> Result<()> {
+	if folder::remove_dangling_link(path).await? {
+		return Ok(());
+	}
+	let lock = folder::lock(path).await?;
+	folder::delete(path, lock).await
+}
+
+async fn delete_other(entry: &tokio::fs::DirEntry) -> std::io::Result<()> {
+	if entry.file_type().await?.is_dir() {
+		tokio::fs::remove_dir_all(entry.path()).await
+	} else {
+		folder::unlink(&entry.path()).await
+	}
+}
+
+async fn name(path: &Path) -> String {
+	match LibraryConfig::load(&path.join("library.json")).await {
+		Ok(config) => config.name,
+		// Another process creates it or deletes it.
+		Err(_) => path
+			.file_stem()
+			.unwrap_or_default()
+			.to_string_lossy()
+			.into_owned(),
+	}
 }

@@ -108,17 +108,21 @@ async fn reset_wingdrive_data(data_dir: &Path) -> Result<()> {
 		let path = data_dir.join(item);
 		if path.exists() {
 			let result = if *item == "libraries" {
-				let kept = wing_core::library::reset::delete_libraries(&path).await;
-				match kept {
-					Ok(kept) if !kept.is_empty() => {
-						println!(
-							"   Kept, because another WingDrive has them open: {}",
-							kept.join(", ")
-						);
-						continue;
-					}
-					kept => kept.map(drop).map_err(std::io::Error::other),
+				let left = wing_core::library::reset::delete_libraries(&path).await;
+				if !left.in_use.is_empty() {
+					println!(
+						"   Kept, because another WingDrive has them open: {}",
+						left.in_use.join(", ")
+					);
 				}
+				for (path, error) in &left.failed {
+					errors.push(format!("Failed to remove {}: {}", path.display(), error));
+					println!("    Failed to remove {}: {}", path.display(), error);
+				}
+				if !left.is_empty() {
+					continue;
+				}
+				Ok(())
 			} else if path.is_dir() {
 				std::fs::remove_dir_all(&path)
 			} else {

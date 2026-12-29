@@ -251,6 +251,28 @@ async fn reset_leaves_a_library_that_another_daemon_has_open() {
 }
 
 #[tokio::test]
+async fn reset_goes_on_after_a_library_that_it_cannot_delete() {
+	let root = tempfile::tempdir().unwrap();
+	let libraries = root.path().join("libraries");
+	let [free, stuck] =
+		["Free", "Stuck"].map(|name| libraries.join(name).with_extension("winglibrary"));
+	std::fs::create_dir_all(&free).unwrap();
+	// No file can be written where a folder is, so nobody gets this lock.
+	std::fs::create_dir_all(stuck.join(".winglibrary.lock").join("x")).unwrap();
+	std::fs::write(root.path().join("wingdrive.json"), "{}").unwrap();
+	// The disk of this one is not there.
+	let link = libraries.join("Away.winglibrary");
+	#[cfg(unix)]
+	std::os::unix::fs::symlink(root.path().join("nowhere"), &link).unwrap();
+
+	reset_wingdrive_data(root.path()).await.unwrap();
+	assert!(!free.exists());
+	assert!(std::fs::symlink_metadata(&link).is_err(), "the link stays");
+	assert!(stuck.exists());
+	assert!(!root.path().join("wingdrive.json").exists());
+}
+
+#[tokio::test]
 async fn reset_removes_only_known_data_and_preserves_other_files() {
 	let root = tempfile::tempdir().unwrap();
 	for name in ["libraries", "logs", "job_logs", "backup"] {
