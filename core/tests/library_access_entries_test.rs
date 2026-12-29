@@ -487,8 +487,11 @@ fn rules() -> Vec<(&'static str, &'static str, Rule)> {
 			"sync",
 			"SharedChange",
 			Asks(|library_id, _, _| {
-				let entry = shared_tag();
-				vec![json_frame(&SyncMessage::SharedChange { library_id, entry })]
+				vec![json_frame(&SyncMessage::SharedChange {
+					library_id,
+					entry: shared_tag(),
+					position: None,
+				})]
 			}),
 		),
 		(
@@ -510,6 +513,7 @@ fn rules() -> Vec<(&'static str, &'static str, Rule)> {
 					library_id,
 					since_hlc: None,
 					limit: 10,
+					cursor: None,
 				})]
 			}),
 		),
@@ -522,6 +526,9 @@ fn rules() -> Vec<(&'static str, &'static str, Rule)> {
 					entries: vec![shared_tag()],
 					current_state: None,
 					has_more: false,
+					position: None,
+					deleted: vec![],
+					start_over: false,
 				})]
 			}),
 		),
@@ -1134,6 +1141,134 @@ async fn a_copy_stops_when_the_access_ends() {
 	assert!(refused(step(CopyStep::Landed { names }).await));
 	assert!(refused(step(open()).await));
 	assert_eq!(std::fs::read(&report).unwrap(), b"the report");
+	f.core.shutdown().await.unwrap();
+}
+
+/// Version 3.20 writes the messages about shared changes without a place in the log,
+/// and later ones with it. The table above has one form of each.
+#[tokio::test]
+async fn both_forms_of_the_messages_about_shared_changes_ask() {
+	use sea_orm::EntityTrait;
+	use wing_core::infra::db::entities::tag;
+	let f = fixture().await;
+	let id = f.library.id();
+	let payload = json!({ "canonical_name": "deductible", "aliases": [] });
+	rpc(&f.core, Some(id), "action:tags.create.input", payload).await;
+	let sync = f.library.sync_service().unwrap();
+	let (changes, _) = sync
+		.peer_sync()
+		.get_shared_changes(None, 100)
+		.await
+		.unwrap();
+	let real = changes.into_iter().find(|c| c.model_type == "tag").unwrap();
+	let real = serde_json::to_value(real).unwrap();
+
+	let place = json!({ "epoch": Uuid::from_u128(1), "seq": 1 });
+	let requests = |library: Uuid| {
+		let old = json!({ "library_id": library, "since_hlc": null, "limit": 100 });
+		let mut start = old.clone();
+		start["cursor"] = json!("Start");
+		let mut after = old.clone();
+		after["cursor"] = json!({ "After": place });
+		// With a clock, the answer to a place that the log does not know is short.
+		let mut over = after.clone();
+		over["since_hlc"] = real["hlc"].clone();
+		[old, start, after, over].map(|body| json!({ "SharedChangeRequest": body }))
+	};
+	let stranger = f.pair(PairingType::Direct).await;
+	let ask = async |peer: Peer, message: &Value| {
+		assert!(serde_json::from_value::<SyncMessage>(message.clone()).is_ok());
+		let asked = f.core.context.access.times_asked();
+		let answer = f.send(peer, "sync", vec![json_frame(message)]).await;
+		let answer = String::from_utf8_lossy(&answer).into_owned();
+		(answer, f.core.context.access.times_asked() > asked)
+	};
+
+	let nowhere = Uuid::new_v4();
+	for (here, missing) in requests(id).iter().zip(&requests(nowhere)) {
+		let (answer, asked) = ask(stranger, here).await;
+		assert!(asked, "{here}");
+		assert!(answer.contains("not present on this device"), "{answer}");
+		let (same, _) = ask(stranger, missing).await;
+		assert_eq!(
+			answer.replace(&id.to_string(), "<library>"),
+			same.replace(&nowhere.to_string(), "<library>")
+		);
+	}
+
+	// The switch of the library lets every paired device read, also an old one.
+	let switch = json!({ "library_id": id, "role": "viewer" });
+	let method = "action:access.set_every_paired_device.input";
+	rpc(&f.core, None, method, switch).await;
+	let [old, start, after, over] = requests(id);
+	let (answer, _) = ask(stranger, &old).await;
+	assert!(answer.contains("deductible"), "{answer}");
+	assert!(!answer.contains("position"), "only for those who asked");
+	for message in [start, after] {
+		let (answer, _) = ask(stranger, &message).await;
+		assert!(
+			answer.contains("deductible") && answer.contains("position"),
+			"{answer}"
+		);
+	}
+	let (answer, _) = ask(stranger, &over).await;
+	assert!(answer.contains("start_over"), "{answer}");
+
+	// A viewer changes nothing, whatever form its change has.
+	let planted = |name: &str| {
+		let mut entry = real.clone();
+		entry["record_uuid"] = json!(Uuid::new_v4());
+		entry["data"]["uuid"] = entry["record_uuid"].clone();
+		entry["data"]["canonical_name"] = json!(name);
+		entry
+	};
+	let writes = |who: &str| {
+		let (old, new) = (format!("{who} old"), format!("{who} new"));
+		let gone = json!({
+			"model_type": "tag",
+			"record_uuid": real["record_uuid"],
+			"hlc": HLC::now(Uuid::from_u128(9), &SystemTimeSource).to_string(),
+		});
+		let answer = json!({
+			"library_id": id,
+			"entries": [planted(&format!("{who} answer"))],
+			"current_state": null,
+			"has_more": false,
+			"position": place,
+			"deleted": [gone],
+		});
+		[
+			json!({ "SharedChange": { "library_id": id, "entry": planted(&old) } }),
+			json!({ "SharedChange": {
+				"library_id": id, "entry": planted(&new), "position": place,
+			} }),
+			json!({ "SharedChangeResponse": answer }),
+		]
+	};
+	let tags = async || {
+		let rows = tag::Entity::find().all(f.library.db().conn()).await;
+		let names = rows.unwrap().into_iter().map(|row| row.canonical_name);
+		names.collect::<BTreeSet<_>>()
+	};
+	let mut expected = tags().await;
+	assert!(expected.contains("deductible"));
+	for message in writes("viewer") {
+		let (answer, asked) = ask(stranger, &message).await;
+		assert!(asked && answer.is_empty(), "{answer}");
+	}
+	assert_eq!(tags().await, expected);
+	f.give(stranger, "editor").await;
+	for message in &writes("editor")[..2] {
+		ask(stranger, message).await;
+	}
+	expected.extend(["editor old".into(), "editor new".into()]);
+	tokio::time::timeout(LIMIT, async {
+		while tags().await != expected {
+			tokio::time::sleep(Duration::from_millis(50)).await;
+		}
+	})
+	.await
+	.expect("the changes of an editor arrive");
 	f.core.shutdown().await.unwrap();
 }
 

@@ -405,6 +405,7 @@ async fn try_everything(wire: &Wire, round: &str, targets: &Targets) -> Answers 
 				library_id: library,
 				since_hlc: None,
 				limit: 100,
+				cursor: None,
 			},
 		)
 		.await;

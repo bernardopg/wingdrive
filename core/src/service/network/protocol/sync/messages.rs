@@ -3,9 +3,12 @@
 //! Defines message types for peer-to-peer sync communication:
 //! - State-based messages for device-owned data
 //! - Log-based messages with HLC for shared resources
+//!
+//! Devices of one library can run different versions. A field that an older version does
+//! not send is optional here, and an older version ignores the fields it does not know.
 
 use crate::{
-	infra::sync::{SharedChangeEntry, HLC},
+	infra::sync::{DeletedRecord, LogCursor, LogPosition, SharedChangeEntry, HLC},
 	library::access::Action,
 };
 
@@ -62,6 +65,9 @@ pub enum SyncMessage {
 	SharedChange {
 		library_id: Uuid,
 		entry: SharedChangeEntry,
+		/// Where the change is in the log of the sender. Not sent before 3.21.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		position: Option<LogPosition>,
 	},
 
 	/// Broadcast batch of shared changes
@@ -70,11 +76,16 @@ pub enum SyncMessage {
 		entries: Vec<SharedChangeEntry>,
 	},
 
-	/// Request shared changes since HLC
+	/// Request the shared changes this device has not received from the peer
 	SharedChangeRequest {
 		library_id: Uuid,
+		/// What a peer that ignores `cursor` goes by. Without it the answer can have the
+		/// full state, and both sides allow it to be larger.
 		since_hlc: Option<HLC>,
 		limit: usize,
+		/// Where to go on in the log of the peer. Not sent before 3.21.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		cursor: Option<LogCursor>,
 	},
 
 	/// Response with shared changes
@@ -83,9 +94,20 @@ pub enum SyncMessage {
 		entries: Vec<SharedChangeEntry>,
 		current_state: Option<serde_json::Value>, // Fallback if logs pruned
 		has_more: bool,
+		/// Up to where the receiver has the log now. Not sent before 3.21.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		position: Option<LogPosition>,
+		/// Belongs to `current_state`, which only shows what still exists. The rest of a
+		/// long list comes with the next answers.
+		#[serde(default, skip_serializing_if = "Vec::is_empty")]
+		deleted: Vec<DeletedRecord>,
+		/// The log no longer has everything after the cursor. The answer is empty, and the
+		/// receiver has to ask for the full state: by [`LogCursor::Start`] without a clock.
+		#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+		start_over: bool,
 	},
 
-	/// Acknowledge shared changes (for pruning)
+	/// Acknowledge shared changes (for pruning) to a peer that knows no positions
 	AckSharedChanges {
 		library_id: Uuid,
 		from_device: Uuid,

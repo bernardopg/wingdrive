@@ -165,13 +165,21 @@ impl SyncProtocolHandler {
 				Ok(None)
 			}
 
-			SyncMessage::SharedChange { library_id, entry } => {
-				peer_sync
-					.on_shared_change_received(entry)
-					.await
-					.map_err(|e| {
-						NetworkingError::Protocol(format!("Failed to apply shared change: {}", e))
-					})?;
+			SyncMessage::SharedChange {
+				library_id,
+				entry,
+				position,
+			} => {
+				let received = async {
+					peer_sync.on_shared_change_received(entry).await?;
+					match position {
+						Some(position) => peer_sync.on_live_position(from_device, position).await,
+						None => Ok(()),
+					}
+				};
+				received.await.map_err(|e| {
+					NetworkingError::Protocol(format!("Failed to receive shared change: {}", e))
+				})?;
 
 				Ok(None)
 			}
@@ -303,51 +311,36 @@ impl SyncProtocolHandler {
 				library_id,
 				since_hlc,
 				limit,
+				cursor,
 			} => {
 				debug!(
 					since_hlc = ?since_hlc,
+					cursor = ?cursor,
 					limit = limit,
 					"Processing SharedChangeRequest"
 				);
 				let limit = limit.min(frames::MAX_PAGE_RECORDS);
 
-				// Query peer log
-				let (entries, has_more) = peer_sync
-					.get_shared_changes(since_hlc, limit)
+				let response = peer_sync
+					.answer_shared_request(from_device, since_hlc, cursor, limit)
 					.await
 					.map_err(|e| {
 						NetworkingError::Protocol(format!("Failed to query shared changes: {}", e))
 					})?;
 
-				// If initial backfill (since_hlc = None), include full current state
-				let current_state = if since_hlc.is_none() {
-					debug!("Initial backfill requested - querying full shared resource state");
-					match peer_sync.get_full_shared_state().await {
-						Ok(state) => {
-							info!("Including full state snapshot for initial backfill");
-							Some(state)
-						}
-						Err(e) => {
-							warn!("Failed to query full shared state: {}", e);
-							None
-						}
-					}
-				} else {
-					None
-				};
-
-				debug!(
-					count = entries.len(),
-					has_more = has_more,
-					has_state_snapshot = current_state.is_some(),
-					"Returning shared changes to requester"
-				);
-
 				// Record metrics for shared backfill response
-				if let Some(metrics) = &self.metrics {
+				if let (
+					Some(metrics),
+					SyncMessage::SharedChangeResponse {
+						entries,
+						current_state,
+						..
+					},
+				) = (&self.metrics, &response)
+				{
 					// Estimate response size
 					let entries_bytes = entries.len() * 512; // ~512 bytes per shared change
-					let state_bytes = if let Some(ref state) = current_state {
+					let state_bytes = if let Some(state) = current_state {
 						// Estimate size by serializing (since it's already a JSON value)
 						serde_json::to_vec(state).map(|v| v.len()).unwrap_or(0)
 					} else {
@@ -359,12 +352,7 @@ impl SyncProtocolHandler {
 						.await;
 				}
 
-				Ok(Some(SyncMessage::SharedChangeResponse {
-					library_id,
-					entries,
-					current_state,
-					has_more,
-				}))
+				Ok(Some(response))
 			}
 
 			SyncMessage::SharedChangeResponse { .. } => {

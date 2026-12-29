@@ -110,6 +110,7 @@ if [ "$(uname -s)" = Linux ]; then
 		file_sync_simple_test
 		file_sync_mirror_e2e_test
 		sync_backfill_race_test
+		sync_catch_up_test
 		folder_rename_test
 		copy_progress_test
 		config_persistence_test
@@ -223,6 +224,7 @@ core_serial_tests=(
 	source_related_test
 	source_search_test
 	storage_class_test
+	sync_catch_up_test
 	typescript_bridge_test
 	volume_class_test
 	volume_cloud_add_test

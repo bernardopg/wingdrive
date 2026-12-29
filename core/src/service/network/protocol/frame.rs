@@ -212,22 +212,96 @@ pub(crate) fn tree_size(json: &[u8]) -> u64 {
 /// stay below 13, see `the_largest_sync_answers_fit_their_limits`.
 pub(crate) const MAX_TREE_FACTOR: u64 = 16;
 
+/// What JSON may take on top of that. It is for a list of small items that is no tree at
+/// all, such as the empty folders of a Wingdrop.
+const TREE_ALLOWANCE: u64 = 256 * MIB as u64;
+
 /// Parses JSON of a peer that holds free-form values, unless it would take far more
 /// memory than its own size.
 ///
-/// The allowance on top is for a list of small items that is no tree at all, such as
-/// the empty folders of a Wingdrop. With it, a message nobody asked for takes 512 MiB
-/// at most, where `{"":0}` over and over would take 1.5 GiB.
+/// With the allowance on top, a message nobody asked for takes 512 MiB at most, where
+/// `{"":0}` over and over would take 1.5 GiB.
 pub(crate) fn parse_json<'de, T: Deserialize<'de>>(json: &'de [u8]) -> serde_json::Result<T> {
-	const ALLOWANCE: u64 = 256 * MIB as u64;
-
-	if tree_size(json) > json.len() as u64 * MAX_TREE_FACTOR + ALLOWANCE {
+	if tree_size(json) > json.len() as u64 * MAX_TREE_FACTOR + TREE_ALLOWANCE {
 		return Err(serde::de::Error::custom(format!(
 			"{} bytes of JSON hold too many small values",
 			json.len()
 		)));
 	}
 	serde_json::from_slice(json)
+}
+
+/// Whether a part has a place in an answer
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub(crate) enum Fit {
+	/// It has, and the place is taken now
+	Taken,
+	/// It has to wait for the next answer
+	Full,
+	/// It has no place in any answer
+	Never,
+}
+
+/// What is left in an answer that is put together from parts.
+///
+/// A receiver refuses a frame over its limit and JSON that [`parse_json`] refuses. A sender
+/// that asks here before it adds a part never builds such an answer, so it never has to cut
+/// one that already says where the next answer starts.
+#[derive(Debug, Clone)]
+pub(crate) struct Room {
+	/// Bytes of an answer that has nothing in it yet
+	empty: usize,
+	bytes: usize,
+	/// Part of [`TREE_ALLOWANCE`] that is left
+	small_values: u64,
+}
+
+impl Room {
+	/// Everything around the parts: names of fields, IDs and brackets.
+	const ENVELOPE: usize = 4096;
+
+	/// An empty answer of at most `limit` bytes.
+	pub(crate) fn new(limit: usize) -> Self {
+		let empty = limit.saturating_sub(Self::ENVELOPE);
+		Self {
+			empty,
+			bytes: empty,
+			small_values: TREE_ALLOWANCE - Self::ENVELOPE as u64 * MAX_TREE_FACTOR,
+		}
+	}
+
+	/// The same answer in a frame of which only `bytes` are left.
+	pub(crate) fn within(mut self, bytes: usize) -> Self {
+		self.bytes = self.bytes.min(bytes.saturating_sub(Self::ENVELOPE));
+		self
+	}
+
+	/// Bytes that are left.
+	pub(crate) fn bytes(&self) -> usize {
+		self.bytes
+	}
+
+	/// Whether a part of at least `bytes` has no place even in an empty answer.
+	pub(crate) fn never_fits(&self, bytes: usize) -> bool {
+		bytes >= self.empty
+	}
+
+	/// Takes the place of one part and of the comma after it.
+	pub(crate) fn take(&mut self, json: &[u8]) -> Fit {
+		const COMMA: u64 = 64;
+
+		let size = json.len() + 1;
+		let small_values = (tree_size(json) + COMMA).saturating_sub(size as u64 * MAX_TREE_FACTOR);
+		if self.never_fits(json.len()) || small_values > Self::new(0).small_values {
+			return Fit::Never;
+		}
+		if size > self.bytes || small_values > self.small_values {
+			return Fit::Full;
+		}
+		self.bytes -= size;
+		self.small_values -= small_values;
+		Fit::Taken
+	}
 }
 
 #[cfg(test)]
@@ -372,5 +446,48 @@ mod tests {
 		assert!(parse(text).is_ok());
 		let empty_folder = r#"[0,"a/short/path"]"#;
 		assert!(parse(list(empty_folder, 300_000)).is_ok());
+	}
+
+	#[test]
+	fn an_answer_that_was_filled_by_room_is_never_refused() {
+		let text = |length: usize| format!("\"{}\"", "x".repeat(length));
+		let limit = Room::ENVELOPE + 1000;
+		let mut room = Room::new(limit);
+		assert_eq!(room.take(text(500).as_bytes()), Fit::Taken);
+		assert_eq!(room.take(text(500).as_bytes()), Fit::Full);
+		assert_eq!(room.bytes(), 1000 - 503);
+		assert_eq!(room.take(text(494).as_bytes()), Fit::Taken);
+		assert_eq!(room.bytes(), 0);
+		// It can wait for ever: no answer has more than 1000 bytes.
+		assert_eq!(room.take(text(1000).as_bytes()), Fit::Never);
+		assert!(room.never_fits(1000) && !room.never_fits(999));
+		let mut beside = Room::new(limit).within(limit - 600);
+		assert_eq!(beside.take(text(500).as_bytes()), Fit::Full);
+		assert_eq!(Room::new(limit).within(10).bytes(), 0);
+
+		// Small values count as the receiver counts them, over all parts together.
+		let part = format!("[{}0]", r#"{"":0},"#.repeat(1_000_000));
+		let mut room = Room::new(MAX_MESSAGE * 16);
+		let mut parts = Vec::new();
+		let last = loop {
+			match room.take(part.as_bytes()) {
+				Fit::Taken => parts.push(part.as_str()),
+				other => break other,
+			}
+			assert!(parts.len() < 100);
+		};
+		assert_eq!(last, Fit::Never, "one part alone is refused");
+		assert!(parse_json::<serde::de::IgnoredAny>(part.as_bytes()).is_err());
+
+		let part = format!("[{}0]", r#"{"":0},"#.repeat(200_000));
+		let last = loop {
+			match room.take(part.as_bytes()) {
+				Fit::Taken => parts.push(part.as_str()),
+				other => break other,
+			}
+		};
+		assert_eq!((last, parts.is_empty()), (Fit::Full, false));
+		let whole = format!("[{}]", parts.join(","));
+		assert!(parse_json::<serde::de::IgnoredAny>(whole.as_bytes()).is_ok());
 	}
 }

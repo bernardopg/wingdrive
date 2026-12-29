@@ -545,6 +545,17 @@ pub async fn is_device_owned(model_type: &str) -> bool {
 		.unwrap_or(false)
 }
 
+/// Whether this version can apply shared changes of a model
+///
+/// A device-owned model of that name does not count: a newer version may have made it shared.
+pub async fn is_shared(model_type: &str) -> bool {
+	SYNCABLE_REGISTRY
+		.read()
+		.await
+		.get(model_type)
+		.is_some_and(|reg| !reg.is_device_owned && reg.shared_apply_fn.is_some())
+}
+
 /// Whether a model joins versions of a record itself (`Syncable::JOINS`)
 pub async fn joins_versions(model_type: &str) -> bool {
 	SYNCABLE_REGISTRY
