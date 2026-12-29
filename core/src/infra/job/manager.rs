@@ -116,7 +116,7 @@ fn job_from_row(
 	if let Some(job) = WasmJob::from_row(job_name, state) {
 		return Ok(Box::new(job));
 	}
-	names.read_saved(|| REGISTRY.deserialize_job(job_name, state))
+	names.read_saved(|| REGISTRY.deserialize_job(job_name, state))?
 }
 
 /// Job logs untouched for this long are deleted when the library opens. Every
@@ -219,6 +219,7 @@ impl JobManager {
 			]))
 			.all(self.db.conn())
 			.await?;
+		let mut names = None;
 		for record in stale {
 			let Ok(job_id) = record.id.parse::<Uuid>().map(JobId) else {
 				continue;
@@ -240,7 +241,22 @@ impl JobManager {
 					continue;
 				}
 			}
-			match row_resumable(&record.name, &record.state) {
+			let resumable = row_resumable(&record.name, &record.state);
+			if resumable == Some(true) {
+				// Now and not when somebody resumes it: after another change of the names, the
+				// address can have one meaning again, and it can be the wrong one.
+				let known = match names.take() {
+					Some(known) => known,
+					None => DeviceNames::of_library(&self.context, Some(self.library_id)).await?,
+				};
+				let read = job_from_row(&record.name, &record.state, &known);
+				names = Some(known);
+				if let Err(ambiguous @ JobError::AmbiguousDevice(_)) = read {
+					self.mark_unresumed(job_id, &ambiguous.to_string()).await;
+					continue;
+				}
+			}
+			match resumable {
 				Some(true) if record.status == JobStatus::Paused.to_string() => {}
 				Some(true) => {
 					if AUTO_RESUME_AFTER_RESTART.contains(&record.name.as_str()) {
@@ -2292,7 +2308,21 @@ impl JobManager {
 				job_state.len()
 			);
 			let names = DeviceNames::of_library(&self.context, Some(self.library_id)).await?;
-			let erased_job = job_from_row(&job_name, &job_state, &names)?;
+			let erased_job = match job_from_row(&job_name, &job_state, &names) {
+				Err(ambiguous @ JobError::AmbiguousDevice(_)) => {
+					// It never can continue, so it does not stay paused.
+					let error = ambiguous.to_string();
+					self.mark_unresumed(job_id, &error).await;
+					self.context.events.emit(Event::JobFailed {
+						job_id: job_id.to_string(),
+						job_type: job_name,
+						device_id: crate::device::get_current_device_id(),
+						error,
+					});
+					return Err(ambiguous);
+				}
+				read => read?,
+			};
 			info!("RESUME_STATE_LOAD: Job {} successfully deserialized {} bytes of state (manual resume)",
 				job_id, job_state.len());
 

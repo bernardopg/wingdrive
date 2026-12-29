@@ -27,7 +27,7 @@ Job created and waiting for execution. Initial state after dispatch.
 Job actively executing. Progress updates flow to subscribers.
 </Step>
 <Step title="Paused">
-Job interrupted but resumable. State persisted to database. After a restart, transfer jobs that were running (copies, cloud sync, Google Photos) resume by themselves; other interrupted jobs and jobs the user paused wait for a resume.
+Job interrupted but resumable. State persisted to database. After a restart, transfer jobs that were running (copies, cloud sync, Google Photos) resume by themselves; other interrupted jobs and jobs the user paused wait for a resume. A job that version 3.20 or earlier saved with the name of two devices ends as failed at the start instead, because nobody can tell whose files it means. See [Two Devices with the Same Slug](/core/addressing#two-devices-with-the-same-slug).
 </Step>
 <Step title="Completed">
 Job finished successfully. Moved to history table.

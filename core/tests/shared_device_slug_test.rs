@@ -289,6 +289,10 @@ async fn a_change_with_the_address_of_the_other_device_never_touches_this_one() 
 					assert!(refused.contains(part), "{method}: {refused}");
 				}
 				assert!(refused.contains(&first_device), "{method}: {refused}");
+			} else if method == "files.rename" || method == "files.createFolder" {
+				// These work on this disk only, so nobody has to wait for a job to hear it.
+				let refused = answer.expect_err(method);
+				assert!(refused.contains("is not on this device"), "{refused}");
 			} else if let Ok(answer) = answer {
 				// Without a connection to the first device there is nothing that it can do.
 				let is_done = shared.job_succeeds(&answer).await;
@@ -677,28 +681,135 @@ async fn a_saved_job_with_the_shared_slug_is_not_continued() -> Result<()> {
 		job.confirm_permanent = true;
 		rmp_serde::to_vec(&job).unwrap()
 	};
-	for (slug, runs) in [(&shared.slug, false), (&shared.own_slug, true)] {
+	let add = async |slug: &str, status: JobStatus| -> Result<JobId> {
 		let id = JobId::new();
 		database::jobs::ActiveModel {
 			id: Set(id.to_string()),
 			name: Set(DeleteJob::NAME.to_string()),
 			state: Set(save(slug)),
-			status: Set(JobStatus::Paused.to_string()),
+			status: Set(status.to_string()),
 			priority: Set(0),
 			created_at: Set(wing_core::timestamp::Timestamp::now()),
 			..Default::default()
 		}
 		.insert(jobs.database().conn())
 		.await?;
-		let resumed = jobs.resume_job(id).await;
-		assert_eq!(resumed.is_ok(), runs, "{slug}: {resumed:?}");
-		if runs {
-			let receipt = json!({"id": id.to_string()});
-			assert!(shared.job_succeeds(&receipt).await);
-		} else {
-			assert!(resumed.unwrap_err().to_string().contains("First Computer"));
+		Ok(id)
+	};
+	// What the list of jobs shows
+	let listed = async |id: JobId| -> (Value, String) {
+		let input = json!({ "status": null });
+		let list = shared.call("query:jobs.list", input).await.unwrap();
+		let id = id.to_string();
+		let mut jobs = list["jobs"].as_array().unwrap().iter();
+		let job = jobs.find(|job| job["id"] == id).unwrap();
+		let reason = job["error_message"].as_str().unwrap_or_default();
+		(job["status"].clone(), reason.to_string())
+	};
+
+	// The start of the daemon ends it, whether it was running or paused. It must not wait for a
+	// change of the names that gives the address one meaning, which can be the other device.
+	for status in [JobStatus::Running, JobStatus::Paused] {
+		let refused = add(&shared.slug, status).await?;
+		let kept = add(&shared.own_slug, status).await?;
+		jobs.reconcile_interrupted_jobs().await?;
+		let (now, reason) = listed(refused).await;
+		assert_eq!(now, "failed", "{status}");
+		assert!(reason.contains("First Computer"), "{status}: {reason}");
+		assert!(jobs.resume_job(refused).await.is_err());
+		assert_eq!(listed(kept).await, (json!("paused"), String::new()));
+		jobs.cancel_job(kept).await?;
+	}
+	assert!(doc.exists());
+
+	// The same when the device got its name while the job was paused.
+	let refused = add(&shared.slug, JobStatus::Paused).await?;
+	let mut events = shared.harness.core.events.subscribe();
+	let error = jobs.resume_job(refused).await.unwrap_err().to_string();
+	assert!(error.contains("First Computer"), "{error}");
+	assert_eq!(listed(refused).await, (json!("failed"), error.clone()));
+	let told = tokio::time::timeout(Duration::from_secs(10), async {
+		loop {
+			if let Event::JobFailed { job_id, error, .. } = events.recv().await.unwrap() {
+				return (job_id, error);
+			}
 		}
-		assert_eq!(doc.exists(), !runs, "{slug}");
+	});
+	assert_eq!(told.await?, (refused.to_string(), error));
+	assert!(doc.exists());
+
+	let kept = add(&shared.own_slug, JobStatus::Paused).await?;
+	jobs.resume_job(kept).await?;
+	let receipt = json!({ "id": kept.to_string() });
+	assert!(shared.job_succeeds(&receipt).await);
+	assert!(!doc.exists());
+	shared.harness.shutdown().await
+}
+
+/// A device announces the slug of its own `device.json` each time, also when the library gave it
+/// another one. The library refuses two devices with one slug, so the whole update was lost.
+#[tokio::test]
+async fn a_device_that_registers_again_keeps_the_slug_that_the_library_gave_it() -> Result<()> {
+	use wing_core::service::network::{
+		protocol::{messaging::Message, LibraryMessage, MessagingProtocolHandler, ProtocolHandler},
+		DeviceRegistry, SilentLogger,
+	};
+
+	let shared = Shared::new("shared_slug_register").await?;
+	let context = shared.harness.core.context.clone();
+	let registry = DeviceRegistry::new(
+		context.device_manager.clone(),
+		context.key_manager.clone(),
+		std::sync::Arc::new(SilentLogger),
+	);
+	let registry = std::sync::Arc::new(tokio::sync::RwLock::new(registry));
+	let mut handler = MessagingProtocolHandler::new(registry, None, Default::default());
+	handler.set_context(context);
+	let third = add_device(&shared.harness, "Laptop", "laptop").await?.uuid;
+	for (announced, name, slug) in [
+		// The slug of the first device, of nobody, and of this device
+		(shared.slug.as_str(), "Third", format!("{}-3", shared.slug)),
+		("desk", "Desk", "desk".to_string()),
+		(&shared.own_slug, "Second", format!("{}-2", shared.own_slug)),
+	] {
+		let request = Message::Library(LibraryMessage::RegisterDeviceRequest {
+			request_id: Uuid::new_v4(),
+			library_id: Some(shared.harness.library.id()),
+			device_id: third,
+			device_name: name.to_string(),
+			device_slug: announced.to_string(),
+			os_name: "Linux".to_string(),
+			os_version: None,
+			hardware_model: None,
+			cpu_model: None,
+			cpu_architecture: None,
+			cpu_cores_physical: None,
+			cpu_cores_logical: None,
+			cpu_frequency_mhz: None,
+			memory_total_bytes: None,
+			form_factor: None,
+			manufacturer: None,
+			gpu_models: None,
+			boot_disk_type: None,
+			boot_disk_capacity_bytes: None,
+			swap_total_bytes: None,
+		});
+		let answer = handler
+			.handle_request(third, serde_json::to_vec(&request)?)
+			.await?;
+		let Message::Library(LibraryMessage::RegisterDeviceResponse {
+			success, message, ..
+		}) = serde_json::from_slice(&answer)?
+		else {
+			panic!("another answer: {}", String::from_utf8_lossy(&answer));
+		};
+		assert!(success, "{announced}: {message:?}");
+		let devices = device::Entity::find();
+		let devices = devices.all(shared.harness.library.db().conn()).await?;
+		let row = devices.iter().find(|device| device.uuid == third).unwrap();
+		assert_eq!((&*row.name, &*row.slug), (name, &*slug));
+		let own = devices.iter().find(|d| d.slug == shared.own_slug).unwrap();
+		assert_eq!(own.uuid, wing_core::device::get_current_device_id());
 	}
 	shared.harness.shutdown().await
 }

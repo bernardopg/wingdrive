@@ -137,28 +137,45 @@ impl DeviceNames {
 
 	/// Runs `read`, which decodes a job that this library saved. A version up to 3.20 can have saved
 	/// it, and did not tell this device from another one with the same slug.
-	pub fn read_saved<T>(&self, read: impl FnOnce() -> T) -> T {
+	pub fn read_saved<T>(&self, read: impl FnOnce() -> T) -> Result<T, AmbiguousDevice> {
 		struct Reset;
 		impl Drop for Reset {
 			fn drop(&mut self) {
-				SAVED_IN.set(None);
+				SAVED.set(None);
 			}
 		}
-		SAVED_IN.set(Some(self.clone()));
+		SAVED.set(Some(Saved {
+			names: self.clone(),
+			refused: None,
+		}));
 		let _reset = Reset;
-		read()
+		let read = read();
+		// Kept apart from the errors of the decoder, which only have a text.
+		match SAVED.take().and_then(|saved| saved.refused) {
+			Some(ambiguous) => Err(ambiguous),
+			None => Ok(read),
+		}
 	}
 }
 
+/// A saved job while it is decoded.
+struct Saved {
+	/// Of the library that saved it
+	names: DeviceNames,
+	refused: Option<AmbiguousDevice>,
+}
+
 thread_local! {
-	/// The library whose saved job is decoded on this thread.
-	static SAVED_IN: RefCell<Option<DeviceNames>> = const { RefCell::new(None) };
+	static SAVED: RefCell<Option<Saved>> = const { RefCell::new(None) };
 }
 
 /// The device of an address that is decoded now.
 pub(crate) fn decoded_slug(slug: String) -> Result<String, AmbiguousDevice> {
-	SAVED_IN.with_borrow(|names| match names {
-		Some(names) => names.resolve(&slug),
+	SAVED.with_borrow_mut(|saved| match saved {
+		Some(saved) => saved
+			.names
+			.resolve(&slug)
+			.inspect_err(|ambiguous| saved.refused = Some(ambiguous.clone())),
 		None => Ok(slug),
 	})
 }

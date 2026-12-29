@@ -166,8 +166,9 @@ The last rule holds for reading as well as for changes. A client of version 3.20
 slug of `device.json` for its own files, and nothing in the request tells which file it means.
 
 `WingPath::device_name` gives the name for a path. `library::device_names` reads an address that comes
-in, in one place for all operations, and in a job that an earlier version saved. The rules follow three
-decisions:
+in, in one place for all operations, and in a job that an earlier version saved. Such a job with an
+ambiguous address ends as failed when the library opens. What it copied so far stays, as after any
+other failure. The rules follow three decisions:
 
 - **IDs instead of a second slug.** Each device has its own copy of the library's device table, and the
   copies can give the same two devices different slugs. An ID means the same everywhere, also in an
