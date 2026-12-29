@@ -27,7 +27,10 @@ use tokio::fs;
 use tracing::{debug, warn};
 use uuid::Uuid;
 
-use crate::ops::files::copy::{landing::Landing, strategy::partial_path};
+use crate::ops::files::copy::{
+	landing::Landing,
+	strategy::{new_partial, partial_path, PARTIAL_PREFIX},
+};
 use crate::service::wingdrop::{WingdropState, WriteGrant};
 
 /// Directory under the data directory that names every open partial.
@@ -67,11 +70,7 @@ impl StagedReceive {
 			None => None,
 		};
 
-		let created = fs::OpenOptions::new()
-			.write(true)
-			.create_new(true)
-			.open(&partial)
-			.await;
+		let created = fs::OpenOptions::from(new_partial()).open(&partial).await;
 		if let Err(e) = created {
 			// Nothing was created under the name, so nothing may be removed.
 			if let Some(entry) = journal_entry {
@@ -133,7 +132,19 @@ impl StagedReceive {
 		Ok(place)
 	}
 
+	/// Writes the complete file to the disk, with the permissions it keeps.
 	async fn sync(&self) -> std::io::Result<()> {
+		#[cfg(unix)]
+		{
+			let partial = self.partial.clone();
+			let opened = tokio::task::spawn_blocking(move || give_usual_permissions(&partial))
+				.await
+				.map_err(std::io::Error::other)?;
+			if let Err(error) = opened {
+				// The content is complete and verified, and its owner can read it.
+				warn!(path = %self.partial.display(), %error, "A received file stays private");
+			}
+		}
 		fs::OpenOptions::new()
 			.write(true)
 			.open(&self.partial)
@@ -197,6 +208,26 @@ impl Drop for StagedReceive {
 			Err(_) => discard(partial, entry),
 		}
 	}
+}
+
+/// Gives a partial the permissions that any new file gets in its folder.
+///
+/// The sender does not tell the ones of its file. The usual ones come from the umask of the
+/// process, which cannot be read without changing it, or from the ACL of the folder, so a new file
+/// has to show them.
+#[cfg(unix)]
+fn give_usual_permissions(partial: &Path) -> std::io::Result<()> {
+	let sample = partial_path(partial);
+	let usual = std::fs::File::create_new(&sample)
+		.and_then(|file| file.metadata())
+		.map(|metadata| metadata.permissions());
+	let _ = std::fs::remove_file(&sample);
+	let usual = usual?;
+	// A disk without permissions shows the same for every file, and can refuse to change them.
+	if std::fs::metadata(partial)?.permissions() != usual {
+		std::fs::set_permissions(partial, usual)?;
+	}
+	Ok(())
 }
 
 pub(crate) async fn rename_replace(source: &Path, destination: &Path) -> std::io::Result<()> {
@@ -310,7 +341,7 @@ pub(crate) async fn sweep(journal_dir: &Path) {
 pub(crate) fn is_staging_name(path: &Path) -> bool {
 	path.file_name()
 		.and_then(|name| name.to_str())
-		.and_then(|name| name.strip_prefix(".wing-part-"))
+		.and_then(|name| name.strip_prefix(PARTIAL_PREFIX))
 		.is_some_and(|id| id.len() == 32 && Uuid::parse_str(id).is_ok())
 }
 
@@ -385,6 +416,32 @@ pub(crate) mod tests {
 		// Only the destination and the journal directory remain.
 		assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
 		assert_eq!(std::fs::read_dir(&journal).unwrap().count(), 0);
+	}
+
+	/// The permissions of a file the way `ls` shows them.
+	#[cfg(unix)]
+	pub(crate) fn mode(path: &Path) -> u32 {
+		use std::os::unix::fs::PermissionsExt;
+		std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+	}
+
+	/// The defect: everyone could read a file while it arrived, also one that is private on the
+	/// device that sent it.
+	#[cfg(unix)]
+	#[tokio::test]
+	async fn a_file_is_private_while_it_arrives_and_a_usual_one_after() {
+		let dir = tempfile::tempdir().unwrap();
+		let destination = dir.path().join("file.bin");
+		let staged = StagedReceive::create(&destination, None).await.unwrap();
+		std::fs::write(staged.path(), b"private").unwrap();
+		assert_eq!(mode(staged.path()), 0o600);
+		staged.commit(&destination).await.unwrap();
+
+		let usual = dir.path().join("usual");
+		std::fs::write(&usual, b"").unwrap();
+		assert_eq!(mode(&destination), mode(&usual));
+		// Nothing else stays behind.
+		assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
 	}
 
 	#[tokio::test]
