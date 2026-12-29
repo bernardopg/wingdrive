@@ -250,6 +250,7 @@ non_linux_lib_tests=(
 	ops::files::query::templates
 	ops::files::create_entry
 	ops::files::copy::landing
+	ops::files::copy::cloud::tests::a_download_keeps
 	domain::content_identity::tests
 	library::lock::tests
 	library::folder::tests

@@ -16,7 +16,7 @@ use std::{
 	path::{Path, PathBuf},
 	pin::Pin,
 	sync::{
-		atomic::{AtomicBool, Ordering},
+		atomic::{AtomicBool, AtomicUsize, Ordering},
 		Arc, Mutex,
 	},
 	task::Poll,
@@ -43,12 +43,14 @@ use wing_core::{
 	library::Library,
 	ops::files::copy::{
 		action::FileConflictResolution,
+		cloud::{transfer_tree, Endpoint, TransferJournal, TransferTotals},
 		input::CopyMethod,
 		job::{CopyOptions, FileCopyJob, MoveMode},
 	},
 	service::network::protocol::{
 		FileTransferMessage, FileTransferProtocolHandler, ProtocolEvent, ProtocolHandler,
 	},
+	volume::LocalBackend,
 	Core,
 };
 
@@ -84,7 +86,12 @@ struct Rules {
 	refused: Option<&'static str>,
 	/// Do what `CopyStep::Begin` asks, and never answer it.
 	silent: bool,
+	/// Send so many bytes of what a pull asks for, and then nothing more.
+	stalls_after: Option<usize>,
 }
+
+/// What the `steps` of a [`Gate`] say when it sends nothing more.
+const STALLED: &str = "Stalled";
 
 /// Stands before the file transfer handler of a device.
 struct Gate {
@@ -96,10 +103,13 @@ struct Gate {
 	unanswered: Arc<Mutex<Vec<Box<dyn AsyncWrite + Send + Unpin>>>>,
 }
 
-/// Loses what is written while `muted` is set, and keeps the stream open.
+/// Loses what is written while `muted` is set, and keeps the stream open. Takes only as many
+/// bytes as are `left`.
 struct Mutable {
 	inner: Option<Box<dyn AsyncWrite + Send + Unpin>>,
 	muted: Arc<AtomicBool>,
+	left: Arc<AtomicUsize>,
+	steps: Arc<Mutex<Vec<String>>>,
 	unanswered: Arc<Mutex<Vec<Box<dyn AsyncWrite + Send + Unpin>>>>,
 }
 
@@ -112,7 +122,18 @@ impl AsyncWrite for Mutable {
 		if self.muted.load(Ordering::SeqCst) {
 			return Poll::Ready(Ok(bytes.len()));
 		}
-		Pin::new(self.inner.as_mut().unwrap()).poll_write(cx, bytes)
+		let left = self.left.load(Ordering::SeqCst);
+		if left == 0 {
+			// Nobody wakes this up again.
+			self.steps.lock().unwrap().push(STALLED.into());
+			return Poll::Pending;
+		}
+		let bytes = &bytes[..bytes.len().min(left)];
+		let written = Pin::new(self.inner.as_mut().unwrap()).poll_write(cx, bytes);
+		if let Poll::Ready(Ok(count)) = &written {
+			self.left.fetch_sub(*count, Ordering::SeqCst);
+		}
+		written
 	}
 
 	fn poll_flush(
@@ -141,8 +162,9 @@ impl Drop for Mutable {
 
 impl Gate {
 	/// What reaches the handler of the message that arrived.
-	fn pass(&self, frame: Vec<u8>, muted: &AtomicBool) -> Option<Vec<u8>> {
+	fn pass(&self, frame: Vec<u8>, muted: &AtomicBool, left: &AtomicUsize) -> Option<Vec<u8>> {
 		let rules = self.rules.lock().unwrap().clone();
+		left.store(rules.stalls_after.unwrap_or(usize::MAX), Ordering::SeqCst);
 		if let Ok(FileTransferMessage::Copy { step, .. }) = rmp_serde::from_slice(&frame) {
 			let step = format!("{step:?}");
 			muted.store(rules.silent && step.starts_with("Begin"), Ordering::SeqCst);
@@ -194,9 +216,12 @@ impl ProtocolHandler for Gate {
 	) {
 		let (mut forward, arrives) = tokio::io::duplex(1 << 20);
 		let muted = Arc::new(AtomicBool::new(false));
+		let left = Arc::new(AtomicUsize::new(usize::MAX));
 		let send = Box::new(Mutable {
 			inner: Some(send),
 			muted: muted.clone(),
+			left: left.clone(),
+			steps: self.steps.clone(),
 			unanswered: self.unanswered.clone(),
 		});
 		let pump = async {
@@ -208,7 +233,7 @@ impl ProtocolHandler for Gate {
 				if recv.read_exact(&mut frame).await.is_err() {
 					break;
 				}
-				if let Some(frame) = self.pass(frame, &muted) {
+				if let Some(frame) = self.pass(frame, &muted, &left) {
 					let mut bytes = vec![kind];
 					bytes.extend_from_slice(&(frame.len() as u32).to_be_bytes());
 					bytes.extend_from_slice(&frame);
@@ -689,6 +714,42 @@ async fn names_that_the_disk_treats_as_one_lose_no_content() -> Result<()> {
 	Ok(())
 }
 
+/// Cloud volumes have a way of their own. The service is a folder here, as the disk that gets
+/// the files decides.
+#[tokio::test]
+async fn a_cloud_folder_loses_no_content_on_a_disk_that_ignores_case() -> Result<()> {
+	let dir = TempDir::new()?;
+	if folds_case(dir.path()) {
+		return Ok(());
+	}
+	let expected = contents(&colliding(dir.path()));
+	let cloud = Endpoint::Cloud {
+		backend: Arc::new(LocalBackend::new(dir.path())),
+		path: "photos".into(),
+		volume: "gdrive://account".into(),
+	};
+	for disk in folding_disks() {
+		for conflict in [None, REPLACE] {
+			let destination = disk.folder(&format!("cloud-{conflict:?}"));
+			let mut totals = TransferTotals::default();
+			transfer_tree(
+				&cloud,
+				&Endpoint::Local(destination.join("photos")),
+				false,
+				conflict,
+				&mut totals,
+				&|_: &str, _: &TransferTotals| {},
+				&mut TransferJournal::none(),
+			)
+			.await?;
+			let case = format!("{} {conflict:?}", disk.kind);
+			assert_eq!(contents(&destination), expected, "{case}");
+			assert_eq!((totals.copied, totals.failed.len()), (11, 0), "{case}");
+		}
+	}
+	Ok(())
+}
+
 /// A move deletes its source, so a content that did not arrive would be gone for good.
 #[tokio::test]
 async fn a_move_to_a_disk_that_ignores_case_loses_no_content() -> Result<()> {
@@ -706,8 +767,6 @@ async fn a_move_to_a_disk_that_ignores_case_loses_no_content() -> Result<()> {
 			let mut job = way.job(&[&source], &destination, None);
 			job.options.delete_after_copy = true;
 			job.options.move_mode = Some(MoveMode::Move);
-			// The disk is too new for the job to know that a rename cannot reach it.
-			job.options.copy_method = CopyMethod::Streaming;
 			let ended = devices.run(job).await;
 			assert_eq!(
 				contents(&destination),
@@ -858,19 +917,23 @@ async fn pause_after(devices: &Devices, id: JobId, destination: &Path, count: us
 	wait_for_files(destination, count).await;
 	tokio::time::timeout(LIMIT, async {
 		devices.library.jobs().pause_job(id).await.unwrap();
-		// Until the task stopped, a resume would find it running.
-		let mut before = files_so_far(destination).len();
-		loop {
-			tokio::time::sleep(Duration::from_millis(300)).await;
-			let now = files_so_far(destination).len();
-			if now == before {
-				break;
-			}
-			before = now;
-		}
+		until_nothing_arrives(destination).await;
 	})
 	.await
 	.expect("the job stops");
+}
+
+/// Until the task of a paused job stopped, a resume would find it running.
+async fn until_nothing_arrives(destination: &Path) {
+	let mut before = files_so_far(destination).len();
+	loop {
+		tokio::time::sleep(Duration::from_millis(300)).await;
+		let now = files_so_far(destination).len();
+		if now == before {
+			break;
+		}
+		before = now;
+	}
 }
 
 /// A paused copy that goes on ends like one that was never paused: every content once.
@@ -1202,6 +1265,67 @@ async fn a_stopped_copy_keeps_the_old_item() -> Result<()> {
 	Ok(())
 }
 
+/// A pause and a cancel stop a pull within a file, also when the other device sends nothing
+/// any more.
+#[tokio::test]
+async fn a_pull_stops_within_a_file() -> Result<()> {
+	let devices = devices().await?;
+	let source = devices.folder("long").join("long.txt");
+	write(&source, &"long ".repeat(1 << 20));
+	for pause in [true, false] {
+		devices.set(Rules {
+			stalls_after: Some(2 << 20),
+			..Default::default()
+		});
+		devices.steps.lock().unwrap().clear();
+		let destination = devices.folder(&format!("long-{pause}"));
+		write(&destination.join("long.txt"), "the old file");
+		let (id, ended) = devices
+			.start(Way::Pull.job(&[&source], &destination, REPLACE))
+			.await;
+		let has_partial = || {
+			let found = files_so_far(&destination);
+			found
+				.keys()
+				.any(|path| path.to_string_lossy().starts_with(".wing-part-"))
+		};
+		let has_stalled = || devices.steps.lock().unwrap().iter().any(|s| s == STALLED);
+		tokio::time::timeout(LIMIT, async {
+			while !has_stalled() || !has_partial() {
+				tokio::time::sleep(Duration::from_millis(20)).await;
+			}
+		})
+		.await
+		.map_err(|_| anyhow!("the pull does not start"))?;
+
+		tokio::time::timeout(Duration::from_secs(20), async {
+			if pause {
+				devices.library.jobs().pause_job(id).await?;
+			} else {
+				devices.library.jobs().cancel_job(id).await?;
+			}
+			while has_partial() {
+				tokio::time::sleep(Duration::from_millis(20)).await;
+			}
+			anyhow::Ok(())
+		})
+		.await
+		.map_err(|_| anyhow!("the pull goes on, pause: {pause}"))??;
+
+		devices.set(Rules::default());
+		if pause {
+			until_nothing_arrives(&destination).await;
+			devices.library.jobs().resume_job(id).await?;
+			assert_eq!(ended.await?.counts(), (1, 0, 0));
+			assert!(contents(&destination) == contents(source.parent().unwrap()));
+		} else {
+			ended.await?.error();
+			assert_eq!(contents(&destination), ["the old file"]);
+		}
+	}
+	Ok(())
+}
+
 /// The other device sets the old file aside, and its answer is lost. The sender takes back
 /// what it began, or says where the old file is.
 #[tokio::test]
@@ -1311,6 +1435,23 @@ async fn a_job_that_ends_closes_its_copy() -> Result<()> {
 	devices.library.jobs().resume_job(id).await?;
 	assert_eq!(ended.await?.counts(), (FILES, 0, 0));
 	closes(4).await?;
+
+	// Neither device counts a transfer as one that goes on, or it would never forget it.
+	for node in [&devices.here, &devices.there] {
+		let registry = node.core.networking().unwrap().protocol_registry();
+		let handler = registry.read().await.get_handler("file_transfer").unwrap();
+		let handler = handler
+			.as_any()
+			.downcast_ref::<FileTransferProtocolHandler>()
+			.unwrap();
+		tokio::time::timeout(LIMIT, async {
+			while !handler.get_active_transfers().is_empty() {
+				tokio::time::sleep(Duration::from_millis(20)).await;
+			}
+		})
+		.await
+		.map_err(|_| anyhow!("{:?}", handler.get_active_transfers()))?;
+	}
 	Ok(())
 }
 

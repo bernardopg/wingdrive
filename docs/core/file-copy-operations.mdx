@@ -29,7 +29,7 @@ fs::rename(source_path, dest_path).await?;
 ```
 
 <Note>
-This strategy only works when source and destination are on the same physical volume. Cross-volume moves automatically fall back to streaming copy with source deletion.
+A rename only works inside one filesystem. When the system answers that it crosses two (`EXDEV`), the strategy copies with LocalStreamCopyStrategy and the job deletes the source. The volume manager can take a disk that it does not know yet for the volume above it, so only the rename itself tells.
 </Note>
 
 ### FastCopyStrategy
@@ -200,6 +200,16 @@ For move operations, if the copy succeeds but source deletion fails, the operati
 When using checksum verification, corrupted copies are automatically deleted to prevent partial or incorrect files from persisting.
 </Warning>
 
+### Names in cloud folders
+
+Cloud copies go through `ops::files::copy::cloud`, which has the same rule as `landing`: they never write over an item of the same copy. OneDrive and Dropbox treat `a.txt` and `A.txt` as one name, as Windows and macOS do. The second file gets a name such as `a (2).txt`, two such folders become one, and the job log names both.
+
+A service only lists its names, so the rule goes by them. When something is in the way, the copy lists the folder once and compares. It replaces an item only when the name, or one spelling of it, was in the list before the copy came. An item that it cannot tell counts as its own and stays.
+
+A copy that goes on after a restart takes a file of the same size as finished. A move does not: it deletes each source that it finished, so a source that is still there was not copied. It also never replaces an item that has another spelling, since the first run may have moved that one there.
+
+When a service lists two items under one name, a path reaches only one of them. The other one is listed as failed, and a move keeps the source folder. Google Drive allows such names, and its backend shows them as `a.txt` and `a (2).txt`, so both are copied.
+
 ### Cloud transfers and the network
 
 A cloud service that cannot be reached (no network, a dropped connection, a timeout) is reported as `VolumeError::Unavailable`, which `is_transient()`. Transfers wait it out instead of failing:
@@ -218,8 +228,9 @@ A copy or move never leaves a damaged file behind and never loses the one it rep
   destination and renamed into place when it is complete. A cancelled or failed copy removes the
   temporary file, so the destination keeps its previous content, or stays absent. A daemon that is
   killed mid-copy can leave a `.wing-part-*` file behind; it is safe to delete.
-- **Cancel and pause stop the job.** The item being copied is not counted as failed, the job ends as
-  cancelled (or paused), and a resumed job copies that item again from the start.
+- **Cancel and pause stop the job**, also in the middle of a file, and also while another device sends
+  nothing. A cloud transfer stops between two selected items. The item being copied is not counted as
+  failed, the job ends as cancelled (or paused), and a resumed job copies that item again from the start.
 - **Sources are deleted only after their copy is complete.** A move that fails or is cancelled keeps
   the source. For a folder this is all or nothing: one unreadable file inside keeps the whole folder.
 - **Symbolic links are copied as links** on Unix, with the same target, whether they are inside a
