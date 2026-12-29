@@ -397,8 +397,8 @@ impl Places {
 		};
 		if let Endpoint::Local(path) = place {
 			let found = tokio::fs::symlink_metadata(path).await?;
-			// Some disks do not tell which item it is. For a file that is reason enough to
-			// keep both. A folder replaces nothing, so its name decides.
+			// Some disks do not tell which item it is, and then both files stay. That would
+			// split a folder in two, so there the names decide.
 			if !found.is_dir() {
 				return Ok(old.on_disk(path, &found).await);
 			}
