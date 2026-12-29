@@ -1121,9 +1121,14 @@ async fn the_unfinished_copy_of_a_cancelled_run_goes_with_the_next_one() -> Resu
 		return Ok(());
 	}
 	let video = content(21, 300_000);
-	let mut lab = Lab::new(&[("video.mp4", &video)]).await?;
+	let mut lab = Lab::new(&[("video.mp4", &video), ("other.txt", b"another file")]).await?;
+	let files = lab.list("AtRisk").await?;
+	let only = |name: &str| {
+		let file = files.iter().find(|file| file["name"] == name).unwrap();
+		json!({ "Files": [file["id"]] })
+	};
 	lab.hold("written")?;
-	let started = lab.begin(json!("AtRisk")).await?;
+	let started = lab.begin(only("video")).await?;
 	lab.held("written").await;
 	lab.kill();
 	lab.release("written")?;
@@ -1142,9 +1147,11 @@ async fn the_unfinished_copy_of_a_cancelled_run_goes_with_the_next_one() -> Resu
 	lab.rpc("action:jobs.cancel.input", job).await?;
 	assert_eq!(lab.disks["b"].unfinished().len(), 1);
 
-	let next = lab.begin(json!("AtRisk")).await?;
+	// The next run has nothing to do with the file of the cancelled one.
+	let next = lab.begin(only("other")).await?;
 	assert_eq!(lab.end(&next).await?["protected_count"], 1);
-	lab.assert_one_copy(&video, "after the next run");
+	lab.assert_one_copy(b"another file", "after the next run");
+	assert_eq!(lab.files("AtRisk").await?, ["video.mp4"]);
 	Ok(())
 }
 
