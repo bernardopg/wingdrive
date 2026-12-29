@@ -19,7 +19,10 @@ use crate::{
 		job::generic_progress::ToGenericProgress,
 		job::prelude::{JobContext, JobError, Progress},
 	},
-	ops::indexing::state::{IndexPhase, IndexerProgress, IndexerState, Phase},
+	ops::indexing::{
+		database_storage::DatabaseStorage,
+		state::{IndexPhase, IndexerProgress, IndexerState, Phase},
+	},
 };
 use sea_orm::{
 	ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
@@ -298,6 +301,44 @@ struct HardLinkedFile {
 	volume_id: Option<i32>,
 	inode: i64,
 	size: i64,
+	folder: String,
+	name: String,
+	extension: Option<String>,
+}
+
+/// What two entries of the same file have in common.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum FileId {
+	/// Device and inode of the file that is on the disk now. The device is 0 where the system
+	/// does not say.
+	Found(u64, u64),
+	/// Volume and inode from the index, for a file that is not there.
+	Recorded(Option<i32>, i64),
+}
+
+impl HardLinkedFile {
+	/// The index can hold the inode of a file that is gone or was written anew, and the system
+	/// gives that number to the next new file. Only the disk tells such a pair from two links.
+	/// Links on a disk that is away are still two links.
+	fn id(&self) -> FileId {
+		let name = match &self.extension {
+			Some(extension) => format!("{}.{extension}", self.name),
+			None => self.name.clone(),
+		};
+		let path = crate::domain::addressing::join_entry_path(&self.folder, &name);
+		let path = std::path::Path::new(&path);
+		let Ok(metadata) = path.symlink_metadata() else {
+			return FileId::Recorded(self.volume_id, self.inode);
+		};
+		#[cfg(unix)]
+		let device = std::os::unix::fs::MetadataExt::dev(&metadata);
+		#[cfg(not(unix))]
+		let device = 0;
+		match DatabaseStorage::get_inode(path, &metadata) {
+			Some(inode) => FileId::Found(device, inode),
+			None => FileId::Recorded(self.volume_id, self.inode),
+		}
+	}
 }
 
 /// Finds the bytes and files each directory counts more than once because
@@ -305,7 +346,8 @@ struct HardLinkedFile {
 ///
 /// For every ancestor directory, a group of `n` links to the same inode inside
 /// it adds `size * (n - 1)` extra bytes and `n - 1` extra files. Hard links are rare, so SQL only
-/// returns files whose inode appears more than once under the location.
+/// returns files whose inode appears more than once under the location, and only those are
+/// looked up on the disk.
 /// Ancestors are walked through `parent_id` (`parents` maps each directory of
 /// the location to its parent), which needs no extra query per file.
 async fn hard_link_overcounts(
@@ -317,7 +359,7 @@ async fn hard_link_overcounts(
 		DbBackend::Sqlite,
 		r#"
 		WITH files AS (
-			SELECT e.parent_id, e.volume_id, e.inode, e.size
+			SELECT e.parent_id, e.volume_id, e.inode, e.size, e.name, e.extension
 			FROM entries e
 			JOIN entry_closure scope ON scope.descendant_id = e.id
 			WHERE scope.ancestor_id = ? AND e.kind = 0 AND e.inode IS NOT NULL
@@ -327,22 +369,26 @@ async fn hard_link_overcounts(
 			GROUP BY volume_id, inode
 			HAVING COUNT(*) > 1
 		)
-		SELECT f.parent_id, f.volume_id, f.inode, f.size
+		SELECT f.parent_id, f.volume_id, f.inode, f.size, f.name, f.extension, dp.path AS folder
 		FROM files f
 		JOIN linked l ON l.volume_id IS f.volume_id AND l.inode = f.inode
+		JOIN directory_paths dp ON dp.entry_id = f.parent_id
 		"#,
 		[root_entry_id.into()],
 	);
 	let files = HardLinkedFile::find_by_statement(statement).all(db).await?;
+	let files: Vec<_> = tokio::task::spawn_blocking(move || {
+		files.into_iter().map(|file| (file.id(), file)).collect()
+	})
+	.await
+	.map_err(|e| DbErr::Custom(format!("Failed to look up hard links: {e}")))?;
 
-	// (directory, volume, inode) -> (size, links under that directory)
-	let mut groups: HashMap<(i32, Option<i32>, i64), (i64, i64)> = HashMap::new();
-	for file in files {
+	// (directory, file) -> (size, links under that directory)
+	let mut groups: HashMap<(i32, FileId), (i64, i64)> = HashMap::new();
+	for (id, file) in files {
 		let mut ancestor = file.parent_id;
 		while let Some(directory) = ancestor.filter(|id| parents.contains_key(id)) {
-			let group = groups
-				.entry((directory, file.volume_id, file.inode))
-				.or_insert((file.size, 0));
+			let group = groups.entry((directory, id)).or_insert((file.size, 0));
 			group.0 = group.0.max(file.size);
 			group.1 += 1;
 			ancestor = parents[&directory];
@@ -350,7 +396,7 @@ async fn hard_link_overcounts(
 	}
 
 	let mut overcounts: HashMap<i32, Overcount> = HashMap::new();
-	for ((directory, _, _), (size, links)) in groups {
+	for ((directory, _), (size, links)) in groups {
 		if links > 1 {
 			let overcount = overcounts.entry(directory).or_default();
 			overcount.bytes += size * (links - 1);
@@ -445,4 +491,102 @@ pub async fn migrate_directory_sizes(db: &DatabaseConnection) -> Result<(), DbEr
 	}
 
 	Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+	use super::*;
+	use std::os::unix::fs::MetadataExt;
+
+	/// The totals of a folder, after its files were written to `entries` with the given inodes.
+	async fn totals(root: &std::path::Path, files: &[(&str, i64, u64)]) -> (i64, i32) {
+		let dir = tempfile::tempdir().unwrap();
+		let database = crate::infra::db::Database::create(&dir.path().join("library.db"))
+			.await
+			.unwrap();
+		database.migrate().await.unwrap();
+		let db = database.conn();
+		const NOW: &str = "2026-12-27T00:00:00+00:00";
+		db.execute_unprepared(&format!(
+			"INSERT INTO devices (id, uuid, name, slug, os, network_addresses, is_online, last_seen_at,
+				capabilities, sync_enabled, created_at, updated_at)
+			 VALUES (1, X'11111111111111111111111111111111', 'one', 'one', 'linux', '[]', 1, '{NOW}', '{{}}', 1, '{NOW}', '{NOW}');
+			 INSERT INTO entries (id, name, kind, size, aggregate_size, child_count, file_count, created_at, modified_at)
+			 VALUES (1, 'root', 1, 0, 0, 0, 0, '{NOW}', '{NOW}');
+			 INSERT INTO entry_closure VALUES (1, 1, 0);
+			 INSERT INTO locations (uuid, device_id, entry_id, index_mode, scan_state, total_file_count, total_byte_size, created_at, updated_at)
+			 VALUES (X'22222222222222222222222222222222', 1, 1, 'shallow', 'completed', 0, 0, '{NOW}', '{NOW}');"
+		))
+		.await
+		.unwrap();
+		entities::directory_paths::ActiveModel {
+			entry_id: Set(1),
+			path: Set(root.to_string_lossy().into_owned()),
+		}
+		.insert(db)
+		.await
+		.unwrap();
+		for (index, (name, size, inode)) in files.iter().enumerate() {
+			let id = index as i64 + 2;
+			db.execute_raw(Statement::from_sql_and_values(
+				DbBackend::Sqlite,
+				"INSERT INTO entries (id, name, extension, kind, size, aggregate_size, child_count, file_count, created_at, modified_at, inode, parent_id)
+				 VALUES (?1, ?2, 'txt', 0, ?3, 0, 0, 0, ?4, ?4, ?5, 1)",
+				[
+					id.into(),
+					(*name).into(),
+					(*size).into(),
+					NOW.into(),
+					(*inode as i64).into(),
+				],
+			))
+			.await
+			.unwrap();
+			db.execute_unprepared(&format!(
+				"INSERT INTO entry_closure VALUES ({id}, {id}, 0), (1, {id}, 1)"
+			))
+			.await
+			.unwrap();
+		}
+		migrate_directory_sizes(db).await.unwrap();
+		let root = entities::entry::Entity::find_by_id(1)
+			.one(db)
+			.await
+			.unwrap()
+			.unwrap();
+		(root.aggregate_size, root.file_count)
+	}
+
+	/// The system hands the inode of a deleted file to the next new one. Until the entry of the
+	/// deleted file leaves the index, or is corrected, two different files share a number there.
+	#[tokio::test]
+	async fn files_that_only_share_a_recorded_inode_are_counted_apart() {
+		let dir = tempfile::tempdir().unwrap();
+		let write = |name: &str, content: &str| {
+			let path = dir.path().join(name);
+			std::fs::write(&path, content).unwrap();
+			path.metadata().unwrap().ino()
+		};
+		let new = write("new.txt", "12345");
+		let files = [("deleted", 3, new), ("new", 5, new)];
+		assert_eq!(totals(dir.path(), &files).await, (8, 2), "deleted file");
+
+		// The file was written anew under its old name, which the index has not seen yet.
+		write("replaced.txt", "123");
+		let files = [("replaced", 3, new), ("new", 5, new)];
+		assert_eq!(totals(dir.path(), &files).await, (8, 2), "replaced file");
+	}
+
+	#[tokio::test]
+	async fn hard_links_are_counted_once_also_while_their_disk_is_away() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("a.txt");
+		std::fs::write(&path, "12345").unwrap();
+		std::fs::hard_link(&path, dir.path().join("b.txt")).unwrap();
+		let inode = path.metadata().unwrap().ino();
+		let files = [("a", 5, inode), ("b", 5, inode)];
+		assert_eq!(totals(dir.path(), &files).await, (5, 1));
+		let away = dir.path().join("away");
+		assert_eq!(totals(&away, &files).await, (5, 1));
+	}
 }
