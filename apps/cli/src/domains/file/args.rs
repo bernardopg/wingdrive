@@ -315,9 +315,10 @@ mod tests {
 	#[test]
 	fn dots_are_resolved_without_following_the_last_link() {
 		let root = tempfile::tempdir().unwrap();
-		let root = root.path().canonicalize().unwrap();
+		// The long form of Windows has no dots: `join("..")` already removes a part of it.
+		let root = strip_windows_extended_prefix(root.path().canonicalize().unwrap());
 		std::fs::create_dir_all(root.join("a").join("b")).unwrap();
-		let below = strip_windows_extended_prefix(root.join("a"));
+		let below = root.join("a");
 		let dotted = root.join("a").join("b").join("..");
 		assert_eq!(shell_path(&dotted), below);
 		assert_eq!(shell_path(&dotted.join("missing")), below.join("missing"));
@@ -326,10 +327,11 @@ mod tests {
 			std::os::unix::fs::symlink(root.join("a").join("b"), root.join("a").join("link"))
 				.unwrap();
 			assert_eq!(shell_path(&dotted.join("link")), below.join("link"));
+			// Nothing to resolve it with, so the daemon says what is wrong. Windows removes the
+			// dots without looking at the disk.
+			let missing = root.join("missing").join("..").join("file");
+			assert_eq!(shell_path(&missing), missing);
 		}
-		// Nothing to resolve it with, so the daemon says what is wrong.
-		let missing = root.join("missing").join("..").join("file");
-		assert_eq!(shell_path(&missing), missing);
 	}
 
 	#[test]

@@ -315,7 +315,9 @@ async fn trash_lists_restores_and_purges() {
 		)],
 	)
 	.await;
-	assert_eq!(req[1]["original_paths"], json!(["/x/y"]));
+	// Windows adds the drive of the shell.
+	let original = std::path::absolute("/x/y").unwrap();
+	assert_eq!(req[1]["original_paths"], json!([original]));
 	let req = ok(
 		&["wing", "trash", "purge", "--all", "-y"],
 		vec![
