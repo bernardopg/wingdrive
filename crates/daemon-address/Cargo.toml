@@ -1,0 +1,23 @@
+[package]
+name    = "wing-daemon-address"
+license.workspace = true
+version = "0.1.0"
+edition = "2021"
+
+# Small on purpose: the desktop shell uses it without compiling wing-core.
+[dependencies]
+serde      = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+thiserror  = { workspace = true }
+tokio      = { workspace = true, features = ["io-util", "net", "rt", "time"] }
+tracing    = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio    = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }

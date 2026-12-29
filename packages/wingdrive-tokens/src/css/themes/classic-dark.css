@@ -1,5 +1,6 @@
 /* The dark palette WingDrive used before the brand themes. */
 .classic-dark-theme {
+	color-scheme: dark;
 		--color-accent: hsl(208, 100%, 57%);
 	--color-accent-faint: hsl(208, 100%, 64%);
 	--color-accent-deep: hsl(208, 100%, 47%);

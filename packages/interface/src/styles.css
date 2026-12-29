@@ -1,4 +1,6 @@
-/* Tailwind, tokens, themes, plugins, and @utility blocks are loaded via apps/tauri/src/index.css */
+/* Rules of the interface for both clients. Tailwind, the tokens and the themes come from the index.css of each app.
+   Each app imports this file itself: the package has no side effects, so a bundler drops an import made here.
+   apps/tauri/src/styles.test.js checks both bundles. */
 
 /* Prevent overscroll/rubber-band effect on macOS */
 html,
@@ -11,16 +13,6 @@ html.overlay-window,
 body.overlay-window,
 #root.overlay-window {
 	background: transparent !important;
-}
-
-/* Hide all scrollbars globally */
-*::-webkit-scrollbar {
-	display: none;
-}
-
-* {
-	-ms-overflow-style: none;
-	scrollbar-width: none;
 }
 
 /* Checkerboard pattern for transparent images */
@@ -127,6 +119,7 @@ input:is([type="checkbox"], [type="radio"]) {
 	color: var(--color-accent);
 }
 
-input:is([type="checkbox"], [type="radio"]):not(:checked, :indeterminate) {
+/* A radio counts as indeterminate while its group has no choice, and it is empty then too */
+input:is([type="checkbox"]:not(:indeterminate), [type="radio"]):not(:checked) {
 	background-color: var(--color-app-input);
 }

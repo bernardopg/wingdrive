@@ -18,7 +18,7 @@ The WingDrive Server is a production-ready HTTP server that embeds the WingDrive
 
 Built with Axum, provides:
 - **`GET /health`** - Health check (no auth required)
-- **`POST /rpc`** - JSON-RPC proxy to daemon Unix socket
+- **`POST /rpc`** - JSON-RPC proxy to the daemon on `127.0.0.1`
 - **`GET /*`** - Static asset serving (SPA fallback to index.html)
 
 **Flow:**
@@ -37,11 +37,14 @@ Browser → HTTP Request → Axum Router → Basic Auth Middleware → Handler
 Unlike Tauri (which spawns `wing-daemon` as a child process), the server runs the daemon in-process:
 
 ```rust
+// Fails when another daemon has the data folder or the address.
+let claim = Claim::take(&data_dir, listen).await?;
 tokio::spawn(async move {
-    wing_core::infra::daemon::bootstrap::start_default_server(
-        socket_path,
+    wing_core::infra::daemon::bootstrap::serve_claimed(
+        claim,
         data_dir,
         enable_p2p,
+        std::future::pending(),
     ).await
 });
 ```
@@ -53,9 +56,9 @@ tokio::spawn(async move {
 - Graceful shutdown via `tokio::select!`
 
 **Daemon lifecycle:**
-1. Check if socket already exists (reuse existing daemon)
-2. If not, spawn daemon in background task
-3. Wait for socket file to appear (max 3s)
+1. Look for a daemon of the data folder in its `daemon.lock`, else on `WING_DAEMON_PORT`, and reuse it
+2. If none runs, spawn the daemon in a background task
+3. Wait until it accepts connections (max 30s)
 4. Return handle for graceful shutdown
 
 ### 3. Web Client (`apps/web/`)
@@ -192,8 +195,7 @@ volumes:
 **Data layout:**
 ```
 /data/
-├── daemon/
-│   └── daemon.sock        # Unix socket for RPC
+├── daemon.lock            # Port of the daemon, locked while it runs
 ├── libraries/
 │   └── *.winglibrary/       # SQLite databases
 │       ├── library.db

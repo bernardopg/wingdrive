@@ -25,7 +25,7 @@ import {
 	useState,
 	type ReactNode
 } from 'react';
-import {useLocation, useNavigate} from 'react-router';
+import {useLocation, useNavigate, useNavigationType} from 'react-router';
 import type {
 	SortBy as TabSortBy,
 	ViewMode as TabViewMode
@@ -362,7 +362,10 @@ interface ExplorerContextValue {
 	columnStack: WingPath[];
 	setColumnStack: (columns: WingPath[]) => void;
 
-	// Scroll position (per-tab, stored in TabManager)
+	/**
+	 * Where this visit to the collection was left: the top for a new one, and the
+	 * old place after going back. The tab keeps the last one for a restart.
+	 */
 	scrollPosition: {top: number; left: number};
 	setScrollPosition: (pos: {top: number; left: number}) => void;
 
@@ -447,6 +450,10 @@ const ExplorerContext = createContext<ExplorerContextValue | null>(null);
 
 const NO_FILES: File[] = [];
 
+const TOP = {top: 0, left: 0};
+/** Scroll positions by visit, which is a history entry and the collection it shows. */
+const visitedPositions = new Map<string, {top: number; left: number}>();
+
 /**
  * Whether two lists hold the same file objects in the same order. Views
  * publish a fresh array on most renders; republishing an equal one would
@@ -501,24 +508,6 @@ export function ExplorerProvider({
 		(columns: WingPath[]) => {
 			updateExplorerState(activeTabId, {
 				columnStack: columns.map((c) => JSON.stringify(c))
-			});
-		},
-		[activeTabId, updateExplorerState]
-	);
-
-	const scrollPosition = useMemo(
-		() => ({
-			top: tabState.scrollTop,
-			left: tabState.scrollLeft
-		}),
-		[activeTabId, tabState.scrollTop, tabState.scrollLeft]
-	);
-
-	const setScrollPosition = useCallback(
-		(pos: {top: number; left: number}) => {
-			updateExplorerState(activeTabId, {
-				scrollTop: pos.top,
-				scrollLeft: pos.left
 			});
 		},
 		[activeTabId, updateExplorerState]
@@ -582,6 +571,30 @@ export function ExplorerProvider({
 	].join('|');
 	const collectionKeyRef = useRef(collectionKey);
 	collectionKeyRef.current = collectionKey;
+
+	const visit = `${location.key}|${collectionKey}`;
+	const navigationType = useNavigationType();
+	const {scrollTop, scrollLeft, scrollCollection} = tabState;
+	const scrollPosition = useMemo(() => {
+		const visited = visitedPositions.get(visit);
+		if (visited) return visited;
+		// A restored tab has new history entries, so it finds its place by the collection.
+		return navigationType === 'POP' && scrollCollection === collectionKey
+			? {top: scrollTop, left: scrollLeft}
+			: TOP;
+	}, [visit, navigationType, collectionKey, scrollTop, scrollLeft, scrollCollection]);
+
+	const setScrollPosition = useCallback(
+		(pos: {top: number; left: number}) => {
+			visitedPositions.set(visit, pos);
+			updateExplorerState(activeTabId, {
+				scrollTop: pos.top,
+				scrollLeft: pos.left,
+				scrollCollection: collectionKey
+			});
+		},
+		[visit, collectionKey, activeTabId, updateExplorerState]
+	);
 
 	const [publishedFiles, setPublishedFiles] = useState<{
 		key: string;

@@ -12,7 +12,8 @@
  * 180s, which a cold daemon build exceeds.
  */
 import {execSync, spawn} from 'child_process';
-import {copyFileSync, existsSync} from 'fs';
+import {copyFileSync, existsSync, readFileSync} from 'fs';
+import {connect} from 'net';
 import {platform} from 'os';
 import {dirname, join, resolve} from 'path';
 import {fileURLToPath} from 'url';
@@ -62,10 +63,54 @@ if (!/^[A-Za-z0-9_-]{1,64}$/.test(INSTANCE)) {
 	);
 }
 
-const DAEMON_PORT =
-	6970 +
-	([...Buffer.from(INSTANCE)].reduce((sum, byte) => sum + byte, 0) % 1000);
-const DAEMON_ADDR = `127.0.0.1:${DAEMON_PORT}`;
+const INSTANCE_DIR = join(DATA_DIR, 'instances', INSTANCE);
+
+function readJson(path: string): any {
+	try {
+		return JSON.parse(readFileSync(path, 'utf8'));
+	} catch {
+		return null;
+	}
+}
+
+/** The device ID of the daemon on `port`, or null when none answers. */
+function deviceIdAt(port: number): Promise<string | null> {
+	return new Promise((resolve) => {
+		const socket = connect(port, '127.0.0.1');
+		let answer = '';
+		const finish = () => {
+			socket.destroy();
+			try {
+				resolve(JSON.parse(answer.split('\n')[0]).JsonOk.device_info.id ?? null);
+			} catch {
+				resolve(null);
+			}
+		};
+		socket.setTimeout(5000, finish);
+		socket.on('error', finish);
+		socket.on('end', finish);
+		socket.on('connect', () => {
+			const request = {Query: {method: 'query:core.status', library_id: null, payload: null}};
+			socket.write(JSON.stringify(request) + '\n');
+		});
+		socket.on('data', (chunk) => {
+			answer += chunk;
+			if (answer.includes('\n')) finish();
+		});
+	});
+}
+
+/**
+ * Where this instance's daemon answers. It records its port in daemon.lock
+ * (crates/daemon-address). After a crash another daemon can have that port, so
+ * the device ID decides.
+ */
+async function findDaemon(): Promise<string | null> {
+	const port = readJson(join(INSTANCE_DIR, 'daemon.lock'))?.port;
+	const own = readJson(join(INSTANCE_DIR, 'device.json'))?.id;
+	if (!port || !own || (await deviceIdAt(port)) !== own) return null;
+	return `127.0.0.1:${port}`;
+}
 
 let daemonProcess: any = null;
 let viteProcess: any = null;
@@ -104,31 +149,11 @@ async function main() {
 		shell: IS_WIN
 	});
 
-	// Check if daemon is already running by trying to connect to TCP port
-	let daemonAlreadyRunning = false;
-	console.log(`Checking if daemon is running on ${DAEMON_ADDR}...`);
-	try {
-		const {connect} = await import('net');
-		await new Promise<void>((resolve, reject) => {
-			const client = connect(DAEMON_PORT, '127.0.0.1');
-			client.on('connect', () => {
-				daemonAlreadyRunning = true;
-				client.end();
-				resolve();
-			});
-			client.on('error', () => {
-				reject();
-			});
-			setTimeout(() => reject(), 1000);
-		});
-	} catch (e) {
-		// Connection failed, daemon not running
-		daemonAlreadyRunning = false;
-	}
+	const runningAt = await findDaemon();
 
-	if (daemonAlreadyRunning) {
+	if (runningAt) {
 		console.log(
-			'Daemon already running, skipping build and using existing instance'
+			`Daemon already running at ${runningAt}, skipping build and using existing instance`
 		);
 		startedDaemon = false;
 	} else {
@@ -230,29 +255,15 @@ async function main() {
 
 		// Wait for daemon to be ready
 		console.log('Waiting for daemon to be ready...');
-		for (let i = 0; i < 30; i++) {
-			try {
-				const {connect} = await import('net');
-				await new Promise<void>((resolve, reject) => {
-					const client = connect(DAEMON_PORT, '127.0.0.1');
-					client.on('connect', () => {
-						client.end();
-						resolve();
-					});
-					client.on('error', reject);
-					setTimeout(() => reject(), 500);
-				});
-				console.log(`Daemon ready at ${DAEMON_ADDR}`);
-				break;
-			} catch (e) {
-				if (i === 29) {
-					throw new Error(
-						'Daemon failed to start (connection not available)'
-					);
-				}
-				await new Promise((resolve) => setTimeout(resolve, 1000));
-			}
+		let readyAt: string | null = null;
+		for (let i = 0; i < 30 && !readyAt; i++) {
+			if (i > 0) await new Promise((resolve) => setTimeout(resolve, 1000));
+			readyAt = await findDaemon();
 		}
+		if (!readyAt) {
+			throw new Error('Daemon failed to start (connection not available)');
+		}
+		console.log(`Daemon ready at ${readyAt}`);
 	}
 
 	// Keep running

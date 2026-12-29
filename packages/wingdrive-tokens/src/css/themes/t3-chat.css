@@ -1,5 +1,6 @@
 /* T3 Chat palette from T3 Code (pingdotgg/t3code, MIT). Follows the system light/dark preference. */
 .t3-chat-theme {
+	color-scheme: light;
 	--color-accent: #db2777;
 	--color-accent-faint: #e0478b;
 	--color-accent-deep: #ba2165;
@@ -50,6 +51,7 @@
 }
 @media (prefers-color-scheme: dark) {
 	.t3-chat-theme {
+		color-scheme: dark;
 		--color-accent: #a3004c;
 		--color-accent-faint: #b12667;
 		--color-accent-deep: #8b0041;

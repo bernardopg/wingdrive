@@ -64,7 +64,7 @@ packages/interface/
 │   ├── windows/                  # Auxiliary windows
 │   ├── i18n/                     # i18next setup and en/pt catalogs
 │   ├── hooks/, contexts/, stores/, util/
-│   ├── styles.css                # Global CSS variables
+│   ├── styles.css                # Rules for both clients; each app imports it itself
 │   └── index.tsx                 # Public exports
 ```
 
