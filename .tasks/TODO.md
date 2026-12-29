@@ -52,6 +52,7 @@ Use the [device matrix](../docs/ci/wingdrop-device-matrix.md).
 - [CORE-038](core/CORE-038-stop-needless-statistics-and-protect-libraries-from-a-reset.md) Stop needless statistics and protect shared libraries from a reset
 - [FILE-017](core/FILE-017-finish-a-move-to-an-unknown-disk-and-stop-a-pull-at-once.md) Finish a move to an unknown disk and stop a pull at once
 - [FILE-018](core/FILE-018-keep-unfinished-copies-private-and-out-of-the-index.md) Keep unfinished copies private and out of the index
+- [FILE-019](core/FILE-019-keep-the-old-cloud-file-until-the-new-one-is-complete.md) Keep the old cloud file until the new one is complete
 - [CORE-040](core/CORE-040-look-up-entries-by-path-on-one-device-only.md) Look up entries by path on one device only
 - [CLI-015](core/CLI-015-finish-the-details-of-named-instances.md) Finish the details of named instances and small CLI defects
 
