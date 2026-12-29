@@ -145,7 +145,7 @@ impl Device {
 	async fn catch_up(&self, peer: &Device) {
 		let sync = self.library.sync_service().unwrap();
 		sync.backfill_manager()
-			.catch_up_from_peer(peer.id, None, None)
+			.catch_up_from_peer(peer.id, None)
 			.await
 			.unwrap();
 	}

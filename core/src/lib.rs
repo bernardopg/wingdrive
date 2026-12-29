@@ -212,11 +212,6 @@ impl Core {
 		// have left readable copies that locking would have removed.
 		library::remove_plain_copies(&library::protected_cache_root(&data_dir)).await;
 
-		// Scan for .winglibrary directories before attempting to load
-		info!("Scanning for library directories...");
-		let library_dir_count = libraries.count_library_directories().await;
-		info!("Found {} .winglibrary directories", library_dir_count);
-
 		// Auto-load all libraries with context for job manager initialization
 		info!("Loading existing libraries...");
 		let mut loaded_libraries: Vec<Arc<crate::library::Library>> =
@@ -230,6 +225,10 @@ impl Core {
 					vec![]
 				}
 			};
+
+		// Counted after loading, which removes what a crash left of a library.
+		let library_dir_count = libraries.count_library_directories().await;
+		info!("Found {} .winglibrary directories", library_dir_count);
 
 		// Only create default library if NO .winglibrary directories exist
 		if library_dir_count == 0 {
@@ -249,7 +248,7 @@ impl Core {
 		} else if loaded_libraries.is_empty() {
 			error!(
 				"Found {} library directories but none loaded successfully. \
-				 Waiting for libraries to become available. \
+				 One that another process uses opens when that process ends. \
 				 Check logs and frontend notifications for specific load errors.",
 				library_dir_count
 			);
@@ -505,6 +504,9 @@ impl Core {
 			pm
 		};
 
+		// Last, because a library that opens now expects the services and the network.
+		libraries.open_when_free(&context).await;
+
 		events.emit(Event::CoreStarted);
 
 		Ok(Self {
@@ -660,6 +662,9 @@ impl Core {
 	/// Shutdown the core gracefully
 	pub async fn shutdown(&self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 		info!("Shutting down WingDrive Core...");
+
+		// First, so that no library opens by itself after `close_all`.
+		self.libraries.stop_watching().await?;
 
 		// Networking service is stopped by services.stop_all()
 

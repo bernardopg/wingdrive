@@ -456,7 +456,8 @@ A device that announces a frame and never sends it costs no memory.
 - JSON that would take far more memory than its own size, such as millions of empty objects, is refused.
 
 The sender keeps to the same limits. It moves the records that do not fit to the next page or message, and
-reports an error when an answer cannot be cut. The limits are in `core/src/service/network/protocol/frame.rs`
+reports an error when an answer cannot be cut. A page of the shared log is filled within its limit from the
+start, see [Size of an Answer](/docs/core/library-sync#size-of-an-answer). The limits are in `core/src/service/network/protocol/frame.rs`
 and `sync/frames.rs`.
 
 ### Reliability

@@ -5,10 +5,12 @@
 //! Databases are written by SQLite itself, so a backup of an open library is
 //! consistent per database and a protected one keeps its password.
 //!
-//! Both directions build the result in a hidden folder beside the destination
-//! and rename it into place at the end. A wrong password, a damaged backup or a
-//! crash therefore never leaves a half-written library or backup under a real
-//! name, and nothing that exists is ever overwritten.
+//! Both directions build the result in a hidden folder beside the destination.
+//! A backup is renamed into place at the end. A restored library moves into a
+//! new folder that is locked, as `folder` describes, so another daemon never
+//! opens half of it. A wrong password, a damaged backup or a crash therefore
+//! never leaves a half-written library or backup that looks whole, and nothing
+//! that exists is ever overwritten.
 
 use std::{
 	collections::HashSet,
@@ -32,7 +34,7 @@ use crate::{
 pub const MANIFEST_FILENAME: &str = "backup.json";
 const FORMAT: &str = "wingdrive-library-backup";
 const FORMAT_VERSION: u32 = 1;
-const CONFIG_FILENAME: &str = "library.json";
+pub(super) const CONFIG_FILENAME: &str = "library.json";
 const JOBS_DB_FILENAME: &str = "jobs.db";
 const SYNC_DB_FILENAME: &str = "sync.db";
 
@@ -88,7 +90,7 @@ fn is_database(path: &str) -> bool {
 	) || path.starts_with("archive/")
 }
 
-async fn sync_dir(path: &Path) {
+pub(super) async fn sync_dir(path: &Path) {
 	// Windows cannot open a folder for this; the rename is still atomic there.
 	if let Ok(dir) = tokio::fs::File::open(path).await {
 		let _ = dir.sync_all().await;
@@ -232,7 +234,7 @@ async fn copy_generated(
 }
 
 /// Moves a finished staging folder to its real name, never over something else.
-pub(super) async fn publish(staging: tempfile::TempDir, destination: &Path) -> Result<()> {
+async fn publish(staging: tempfile::TempDir, destination: &Path) -> Result<()> {
 	let (from, to) = (staging.path().to_owned(), destination.to_owned());
 	tokio::task::spawn_blocking(move || rename_no_replace_blocking(&from, &to))
 		.await
