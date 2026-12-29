@@ -9,12 +9,14 @@ use helpers::{
 	create_snapshot_dir, create_test_volume, init_test_tracing, register_device, wait_for_indexing,
 	wait_for_sync, MockTransport, TestConfigBuilder, TestDataDir,
 };
-use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QuerySelect};
+use sea_orm::{
+	ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QuerySelect, Set,
+};
 use std::sync::Arc;
 use tokio::time::Duration;
 use uuid::Uuid;
 use wing_core::{
-	infra::{db::entities, sync::NetworkTransport},
+	infra::{db::entities, event::Event, sync::NetworkTransport},
 	location::{create_location, IndexMode, LocationCreateArgs},
 	service::Service,
 	Core,
@@ -1815,14 +1817,33 @@ async fn test_reconciliation_removes_entries_the_owner_no_longer_has() -> anyhow
 		.exec(bob)
 		.await?;
 
-	harness
+	// The clients and the statistics of Bob hear of what goes.
+	let mut events = harness.library_bob.event_bus().subscribe();
+	let mut reported = || {
+		let mut gone = Vec::new();
+		while let Ok(event) = events.try_recv() {
+			if let Event::ResourceDeleted {
+				resource_type,
+				resource_id,
+			} = event
+			{
+				assert_eq!(resource_type, "file");
+				gone.push(resource_id);
+			}
+		}
+		gone
+	};
+	let backfill = harness
 		.library_bob
 		.sync_service()
 		.unwrap()
 		.backfill_manager()
+		.clone();
+	backfill
 		.reconcile_with_peer(harness.device_alice_id)
 		.await?;
 
+	assert!(reported().contains(&gone.uuid.unwrap()));
 	assert!(
 		!has(bob, "gone").await?,
 		"stale folder survived reconciliation"
@@ -1840,5 +1861,34 @@ async fn test_reconciliation_removes_entries_the_owner_no_longer_has() -> anyhow
 			.is_some_and(|entry| entry.content_id.is_some()),
 		"reconciliation did not bring back 'kept' with its content identity: {kept:?}"
 	);
+
+	// The next deletion comes with a tombstone, while Bob is away.
+	let kept = entities::entry::Entity::find()
+		.filter(entities::entry::Column::Name.eq("kept"))
+		.one(alice)
+		.await?
+		.ok_or_else(|| anyhow::anyhow!("Alice has no 'kept' entry"))?;
+	let device = entities::device::Entity::find()
+		.filter(entities::device::Column::Uuid.eq(harness.device_alice_id))
+		.one(alice)
+		.await?
+		.ok_or_else(|| anyhow::anyhow!("Alice does not know herself"))?;
+	entities::device_state_tombstone::ActiveModel {
+		model_type: Set("entry".to_string()),
+		record_uuid: Set(kept.uuid.unwrap()),
+		device_id: Set(device.id),
+		deleted_at: Set(wing_core::timestamp::Timestamp::now()),
+		..Default::default()
+	}
+	.insert(alice)
+	.await?;
+	wing_core::ops::indexing::DatabaseStorage::delete_subtree(kept.id, alice).await?;
+	reported();
+	let an_hour_ago = wing_core::timestamp::Timestamp::now() - time::Duration::hours(1);
+	backfill
+		.catch_up_from_peer(harness.device_alice_id, Some(an_hour_ago))
+		.await?;
+	assert!(!has(bob, "kept").await?, "the tombstone did not arrive");
+	assert_eq!(reported(), [kept.uuid.unwrap()]);
 	Ok(())
 }

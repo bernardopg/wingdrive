@@ -138,17 +138,22 @@ async fn next_change(events: &mut EventSubscriber, library_id: Uuid) -> bool {
 	}
 }
 
-/// Whether something changed that is not the result of a recalculation.
+/// Whether something changed that the statistics count.
 ///
-/// Each one reports the library with its new statistics. Counting that as a change would
-/// start the next one, for ever and in every open library.
+/// Each recalculation reports the library with its new statistics. Counting that as a
+/// change would start the next one, for ever and in every open library.
 fn is_change(event: &Event) -> bool {
-	matches!(
-		event,
+	match event {
 		Event::ResourceChanged { resource_type, .. }
-			| Event::ResourceChangedBatch { resource_type, .. }
-			if resource_type != LibraryResource::resource_type()
-	)
+		| Event::ResourceChangedBatch { resource_type, .. }
+		| Event::ResourceDeleted { resource_type, .. } => {
+			resource_type != LibraryResource::resource_type()
+		}
+		// Each stands for many changes that have no event of their own: the first sync with a
+		// device or new volumes, and files with too many paths to name them all.
+		Event::Refresh | Event::FilesModified { .. } => true,
+		_ => false,
+	}
 }
 
 #[cfg(test)]
@@ -215,6 +220,38 @@ mod tests {
 		// And the next change starts it again.
 		listener.events.emit(changed("file"));
 		assert_eq!(listener.count(60, false).await, 2);
+		listener.task.abort();
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn every_event_about_what_the_statistics_count_starts_them() {
+		let deleted = |resource_type: &str| Event::ResourceDeleted {
+			resource_type: resource_type.to_string(),
+			resource_id: Uuid::nil(),
+		};
+		let listener = Listener::start();
+		for event in [
+			changed("volume"),
+			Event::ResourceChangedBatch {
+				resource_type: "file".to_string(),
+				resources: serde_json::Value::Null,
+				metadata: None,
+			},
+			deleted("file"),
+			deleted("location"),
+			Event::Refresh,
+			Event::FilesModified {
+				library_id: Uuid::nil(),
+				paths: Vec::new(),
+			},
+		] {
+			listener.events.emit(event.clone());
+			assert_eq!(listener.count(60, false).await, 2, "{event:?}");
+		}
+		for event in [deleted("library"), changed("library"), Event::CoreStarted] {
+			listener.events.emit(event.clone());
+			assert_eq!(listener.count(60, false).await, 0, "{event:?}");
+		}
 		listener.task.abort();
 	}
 

@@ -170,6 +170,15 @@ impl Client {
 		}
 	}
 
+	async fn slug(&self) -> String {
+		let status = self
+			.call(None, "query:core.status", json!(null))
+			.await
+			.unwrap();
+		let slug = status["device_info"]["slug"].as_str();
+		slug.unwrap_or("local").to_string()
+	}
+
 	async fn protection(&self, library: Uuid) -> Value {
 		self.call(
 			None,
@@ -252,11 +261,6 @@ async fn protected_library(client: &Client, root: &Path) -> Library {
 		.await
 		.unwrap();
 	let id: Uuid = created["library_id"].as_str().unwrap().parse().unwrap();
-	let status = client
-		.call(None, "query:core.status", json!(null))
-		.await
-		.unwrap();
-	let slug = status["device_info"]["slug"].as_str().unwrap_or("local");
 
 	let folder = root.join("files");
 	std::fs::create_dir_all(&folder).unwrap();
@@ -272,21 +276,9 @@ async fn protected_library(client: &Client, root: &Path) -> Library {
 		id,
 		path: created["path"].as_str().unwrap().to_string(),
 		folder,
-		slug: slug.to_string(),
+		slug: client.slug().await,
 	};
-	client
-		.call(
-			Some(id),
-			"action:locations.add.input",
-			json!({
-				"path": library.wing_path(&library.folder),
-				"name": "Papers",
-				"mode": "Deep",
-				"job_policies": null,
-			}),
-		)
-		.await
-		.unwrap();
+	library.add_location(client).await;
 	client
 		.call(
 			Some(id),
@@ -326,6 +318,22 @@ async fn protected_library(client: &Client, root: &Path) -> Library {
 }
 
 impl Library {
+	async fn add_location(&self, client: &Client) -> Value {
+		client
+			.call(
+				Some(self.id),
+				"action:locations.add.input",
+				json!({
+					"path": self.wing_path(&self.folder),
+					"name": "Papers",
+					"mode": "Deep",
+					"job_policies": null,
+				}),
+			)
+			.await
+			.unwrap()
+	}
+
 	fn wing_path(&self, path: &Path) -> Value {
 		serde_json::to_value(WingPath::new(self.slug.clone(), path)).unwrap()
 	}
@@ -1198,6 +1206,132 @@ async fn a_deleted_library_is_not_heard_of_again() {
 		.filter(|line| !line.contains("statistics listener stopped"))
 		.collect();
 	assert!(heard.is_empty(), "{heard:#?}");
+	daemon.terminate();
+}
+
+/// A user deletes something and looks at the numbers, which are of before.
+///
+/// They come from `library.json`, as the query for them counts again by itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deletion_updates_the_statistics() {
+	let temp = tempfile::tempdir().unwrap();
+	let root = temp.path().canonicalize().unwrap();
+	// The monitor reports a volume when its free bytes change, which starts the statistics.
+	let daemon = Daemon::start(&root);
+	daemon
+		.client()
+		.call(
+			None,
+			"action:config.app.update.input",
+			json!({ "volume_monitoring_enabled": false }),
+		)
+		.await
+		.unwrap();
+	daemon.terminate();
+	let daemon = Daemon::start_with(&root, |command| {
+		command.env(
+			"RUST_LOG",
+			"info,wing_core::service::statistics_listener=debug",
+		);
+	});
+	let client = daemon.client();
+	let (path, id) = client.create("Counted").await.unwrap();
+	let library = Library {
+		id,
+		path: path.to_str().unwrap().to_string(),
+		folder: root.join("files"),
+		slug: client.slug().await,
+	};
+	std::fs::create_dir(&library.folder).unwrap();
+	for name in ["one.txt", "two.txt", "three.txt"] {
+		std::fs::write(library.folder.join(name), name).unwrap();
+	}
+	let location = library.add_location(&client).await;
+	let tag = client
+		.call(
+			Some(id),
+			"action:tags.create.input",
+			json!({ "canonical_name": "blue", "aliases": [] }),
+		)
+		.await
+		.unwrap();
+
+	let count = |what: &str| {
+		let config = std::fs::read(path.join("library.json")).unwrap();
+		let config: Value = serde_json::from_slice(&config).unwrap();
+		config["statistics"][what].as_u64().unwrap()
+	};
+	until("the library was not counted", async || {
+		count("total_files") == 3 && count("tag_count") == 1
+	})
+	.await;
+	// The listener counts on until nothing changed for a while, which would hide that it
+	// did not hear of a deletion.
+	let is_quiet = || {
+		let log = daemon.log();
+		log.lines()
+			.rev()
+			.filter(|line| line.contains(&id.to_string()))
+			.find(|line| {
+				line.contains("Triggered statistics recalculation")
+					|| line.contains("No changes any more")
+			})
+			.is_some_and(|line| line.contains("No changes any more"))
+	};
+
+	until("the statistics never end", async || is_quiet()).await;
+	client
+		.call(
+			Some(id),
+			"action:files.delete.input",
+			json!({
+				"targets": { "paths": [library.wing_path(&library.folder.join("one.txt"))] },
+				"permanent": true,
+				"recursive": true,
+			}),
+		)
+		.await
+		.unwrap();
+	until("a deleted file still counts", async || {
+		count("total_files") == 2
+	})
+	.await;
+
+	until("the statistics never end", async || is_quiet()).await;
+	std::fs::remove_file(library.folder.join("two.txt")).unwrap();
+	until(
+		"a file that another program deleted still counts",
+		async || count("total_files") == 1,
+	)
+	.await;
+
+	until("the statistics never end", async || is_quiet()).await;
+	client
+		.call(
+			Some(id),
+			"action:tags.delete.input",
+			json!({ "tag_id": tag["tag_id"] }),
+		)
+		.await
+		.unwrap();
+	until("a deleted tag still counts", async || {
+		count("tag_count") == 0
+	})
+	.await;
+
+	until("the statistics never end", async || is_quiet()).await;
+	client
+		.call(
+			Some(id),
+			"action:locations.remove.input",
+			json!({ "location_id": location["location_id"] }),
+		)
+		.await
+		.unwrap();
+	until("a removed location still counts", async || {
+		count("location_count") == 0 && count("total_files") == 0
+	})
+	.await;
 	daemon.terminate();
 }
 
