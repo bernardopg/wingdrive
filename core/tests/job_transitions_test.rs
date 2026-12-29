@@ -1038,13 +1038,13 @@ async fn equal_dispatches_at_the_same_moment_are_one_job() {
 	f.finish().await;
 }
 
-/// Cancel against the start of a job: a client sees the row of a new job at once, and can
-/// cancel it before the task system knows the job.
+/// Cancel against the start of a job, dispatched as a value and by its name: a client sees the row
+/// of a new job at once, and can cancel it before the task system knows the job.
 #[tokio::test]
 async fn a_job_that_is_cancelled_on_its_way_to_a_worker_does_not_run() {
 	let f = Fixture::new("cancel at start").await;
 	let jobs = f.library.jobs();
-	for round in 0..100 {
+	for round in 0..200 {
 		// For a job that starts before its cancel arrives.
 		let actor = format!("round {round}");
 		let stage = stage(&format!("{}/{actor}", f.name));
@@ -1059,10 +1059,15 @@ async fn a_job_that_is_cancelled_on_its_way_to_a_worker_does_not_run() {
 				tokio::task::yield_now().await;
 			}
 		};
-		let ((handle, _), (id, cancelled)) = within("the cancel", async {
-			tokio::join!(f.dispatch(&actor), cancel)
-		})
-		.await;
+		let dispatch = async {
+			if round % 2 == 0 {
+				return f.dispatch(&actor).await.0;
+			}
+			let job = serde_json::json!({ "stage": format!("{}/{actor}", f.name) });
+			jobs.dispatch_by_name(StageJob::NAME, job).await.unwrap()
+		};
+		let (handle, (id, cancelled)) =
+			within("the cancel", async { tokio::join!(dispatch, cancel) }).await;
 		cancelled.unwrap();
 		assert_eq!(handle.id(), id);
 		f.events.until(id, "cancelled").await;
