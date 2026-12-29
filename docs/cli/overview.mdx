@@ -205,8 +205,10 @@ Without `--name`, a location has the name of its folder. `wing location list` pr
 `wing file info ~/Documents/notes.txt` on that computer. `wing file compare`, `wing file duplicates`,
 `wing index` and `wing sync mirror create` take it as well.
 
-A library can give a computer another name than its own, when a second computer already had it. The
-address in the list has the name of the library, and the daemon knows which computer that is.
+When two computers of a library have the same name, the list shows their IDs instead:
+`local://3f2a9c1e-5b0d-4f7a-9a53-0c1f6f0f7a11/home/ana/Documents`. An address with the shared name is
+refused, because it can mean either. `local://local/home/ana/Documents` always means this computer.
+Rename this computer and start its daemon again to get readable addresses back.
 
 A path without an address starts at the current folder of the shell, in every command.
 

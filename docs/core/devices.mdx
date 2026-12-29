@@ -73,7 +73,7 @@ local://home-server/mnt/storage/media/movies/Inception.mkv
 local://work-desktop/C:/Projects/wingdrive/README.md
 ```
 
-The database enforces slug uniqueness with a UNIQUE constraint. If two devices would have the same slug (e.g., both named "MacBook Pro"), one must be renamed before they can sync.
+The database enforces slug uniqueness with a UNIQUE constraint. If two devices have the same slug (e.g., both named "MacBook Pro"), the library gives the second one another, such as `macbook-pro-2`, and both go by their IDs in addresses.
 
 See [Unified Addressing](/docs/core/addressing) for complete details on URI formats and slug resolution.
 
