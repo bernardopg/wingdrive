@@ -204,7 +204,7 @@ export function getJobSubtext(job: JobListItem): string {
     case "completed":
       return i18n.t("dialogs:jobs.completed");
     case "failed":
-      return i18n.t("dialogs:jobs.jobFailed");
+      return job.error_message || i18n.t("dialogs:jobs.jobFailed");
     case "queued":
       return i18n.t("dialogs:jobs.waitingToStart");
     case "paused":

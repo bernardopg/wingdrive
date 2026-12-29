@@ -1,4 +1,5 @@
 import { Pause, Play, X, CaretDown } from "@phosphor-icons/react";
+import clsx from "clsx";
 import { motion } from "framer-motion";
 import type { JobRenderer, JobRendererProps, JobDetailsRendererProps } from "./index";
 import { CopyJobDetails } from "../components/CopyJobDetails";
@@ -174,7 +175,7 @@ function FileCopyCardContent({
 			: job.status === "completed"
 			? t("jobs.completed")
 			: job.status === "failed"
-			? t("jobs.failed")
+			? job.error_message || t("jobs.failed")
 			: job.status === "paused"
 			? t("jobs.paused")
 			: t("jobs.preparing");
@@ -242,7 +243,11 @@ function FileCopyCardContent({
 			{/* Row 2: Rich subtext */}
 			<div className="min-h-0">
 				<span
-					className="text-[10px] text-ink-dull max-w-[200px] truncate block"
+					className={clsx(
+						"text-[10px] text-ink-dull truncate block",
+						job.status !== "failed" && "max-w-[200px]",
+					)}
+					title={subtext}
 					style={{ opacity: 0.7 }}
 				>
 					{subtext}

@@ -110,6 +110,12 @@ test('indexer cards use translated phases instead of daemon messages', () => {
 	).toBe('Processing entries');
 });
 
+test('a failed job says why', () => {
+	const failed = {...job('delete_files'), status: 'failed'} as JobListItem;
+	expect(getJobSubtext({...failed, error_message: 'The disk is full'})).toBe('The disk is full');
+	expect(getJobSubtext(failed)).toBe('Job failed');
+});
+
 describe('a Wingdrop that waits for an answer', () => {
 	const drop = (overrides: Partial<JobListItem>) =>
 		({...job('wingdrop_send'), status: 'running', progress: 0, ...overrides}) as JobListItem;

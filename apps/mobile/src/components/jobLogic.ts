@@ -86,9 +86,10 @@ export function sortJobs<T extends Pick<ExtendedJobListItem, "status" | "created
 }
 
 export function getJobSubtext(
-	job: Pick<ExtendedJobListItem, "status" | "status_message" | "current_phase" | "generic_progress">,
+	job: Pick<ExtendedJobListItem, "status" | "status_message" | "current_phase" | "generic_progress" | "error_message">,
 	itemsLabel: string,
 ): string {
+	if (job.status === "failed" && job.error_message) return job.error_message;
 	if (job.status_message) return job.status_message;
 	if (job.current_phase) return job.current_phase;
 

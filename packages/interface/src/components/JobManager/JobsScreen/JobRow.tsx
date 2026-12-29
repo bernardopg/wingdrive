@@ -50,8 +50,10 @@ export function JobRow({ job, onPause, onResume, onCancel }: JobRowProps) {
 	const awaiting = isAwaitingAcceptance(job);
 	const wingdrop = useWingdropJob(job);
 	const phase = isWingdrop ? null : (localized ?? job.current_phase);
+	const failure = job.status === "failed" ? job.error_message : null;
 	const message =
 		wingdrop ??
+		failure ??
 		(isWingdrop && job.status === "running" ? getJobSubtext(job) : localized ? null : job.status_message);
 
 	// Calculate duration - prefer started_at for accuracy, fallback to created_at
@@ -92,7 +94,10 @@ export function JobRow({ job, onPause, onResume, onCancel }: JobRowProps) {
 						)}
 					</div>
 					{message && (
-						<p className="text-xs text-ink-dull truncate" title={message}>
+						<p
+							className={clsx("text-xs text-ink-dull", failure ? "break-words" : "truncate")}
+							title={message}
+						>
 							{message}
 						</p>
 					)}
