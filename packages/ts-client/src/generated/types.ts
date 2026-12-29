@@ -949,6 +949,18 @@ export type DeleteWhisperModelOutput = {
 	deleted: boolean,
 };
 
+/**  The files that one kind of derivative can be made of. */
+export type DerivativeFormats = {
+	/**  What is made. */
+	kind: SidecarKind,
+	/**  Extensions in lower case. A file with one of them qualifies, whatever is in it. */
+	extensions: string[],
+	/**  What the indexer recognized. A file of one of these kinds qualifies, whatever its name is. */
+	content_kinds: ContentKind[],
+	/**  Files above this size do not qualify. */
+	max_bytes?: number | null,
+};
+
 /**
  *  A device running WingDrive
  * 
@@ -2713,7 +2725,6 @@ export type JobListOutput = {
 /**  Job logging configuration output */
 export type JobLoggingConfigOutput = {
 	enabled: boolean,
-	log_directory: string,
 	max_file_size: number,
 	include_debug: boolean,
 	log_ephemeral_jobs: boolean,
@@ -2755,6 +2766,8 @@ export type JobOutput =
 	skipped_count: number,
 	error_count: number,
 	total_size_bytes: number,
+	/**  Files that were gone, or of which this device could read no copy */
+	missing_count?: number,
 } } | 
 /**  File move/rename operation output */
 { type: "FileMove"; data: {
@@ -2803,12 +2816,16 @@ export type JobOutput =
 	total_processed: number,
 	success_count: number,
 	error_count: number,
+	/**  Files that were gone, or of which this device could read no copy */
+	missing_count?: number,
 } } | 
 /**  Gaussian splat generation output */
 { type: "GaussianSplat"; data: {
 	total_processed: number,
 	success_count: number,
 	error_count: number,
+	/**  Files that were gone, or of which this device could read no copy */
+	missing_count?: number,
 } };
 
 export type JobPauseInput = {
@@ -2824,7 +2841,7 @@ export type JobPauseOutput = {
  *  Job execution policies for a location
  * 
  *  Controls which automated jobs run on this location and their configuration.
- *  This allows per-location customization of thumbnail generation, OCR, speech-to-text, etc.
+ *  This allows per-location customization of thumbnail generation, speech-to-text, etc.
  */
 export type JobPolicies = {
 	/**  An absent override keeps the library defaults. */
@@ -2835,12 +2852,8 @@ export type JobPolicies = {
 	thumbstrip?: ThumbstripPolicy,
 	/**  Proxy/sidecar generation policy (video scrubbing) */
 	proxy?: ProxyPolicy,
-	/**  OCR (text extraction) policy */
-	ocr?: OcrPolicy,
 	/**  Speech-to-text transcription policy */
 	speech_to_text?: SpeechPolicy,
-	/**  Object detection policy (future) */
-	object_detection?: ObjectDetectionPolicy,
 };
 
 export type JobReceipt = {
@@ -2885,7 +2898,11 @@ export type JobStatus =
 "cancelled";
 
 /**  Type of job to trigger for a location */
-export type JobType = "thumbnail" | "thumbstrip" | "ocr" | "speech_to_text" | "object_detection";
+export type JobType = "thumbnail" | "thumbstrip" | "proxy" | 
+/**  Refused: OCR has no engine yet. */
+"ocr" | "speech_to_text" | 
+/**  Refused: nothing detects objects yet. */
+"object_detection";
 
 /**  Latency metrics snapshot */
 export type LatencySnapshot = {
@@ -3511,6 +3528,16 @@ export type ManualCollection = {
 	members: string[],
 };
 
+export type MediaFormatsInput = Record<string, never>;
+
+export type MediaFormatsOutput = {
+	/**
+	 *  One entry for each kind that this daemon can make. A kind that is missing cannot be asked
+	 *  for, whatever the file is.
+	 */
+	derivatives: DerivativeFormats[],
+};
+
 /**  Input for media listing */
 export type MediaListingInput = {
 	/**  The directory path to list media for */
@@ -3857,30 +3884,6 @@ export type OAuthClientsInfo = {
 	app?: AppClientInfo | null,
 	/**  The ID of the client the user saved in this library, if any. */
 	custom_client_id?: string | null,
-};
-
-/**  Object detection policy (for future AI features) */
-export type ObjectDetectionPolicy = {
-	/**  Whether to run object detection on this location */
-	enabled: boolean,
-	/**  Minimum confidence threshold (0.0 - 1.0) */
-	min_confidence: number | null,
-	/**  Categories to detect (empty = all) */
-	categories: string[],
-	/**  Whether to reprocess files that already have object data */
-	reprocess: boolean,
-};
-
-/**  OCR (text extraction) policy */
-export type OcrPolicy = {
-	/**  Whether to run OCR on this location */
-	enabled: boolean,
-	/**  Languages to use for OCR (e.g., ["eng", "spa"]) */
-	languages: string[],
-	/**  Minimum confidence threshold (0.0 - 1.0) */
-	min_confidence: number | null,
-	/**  Whether to reprocess files that already have text */
-	reprocess: boolean,
 };
 
 /**  Mounts or unmounts a Microsoft account's OneDrive. */
@@ -4259,9 +4262,9 @@ export type ProxyPairingConfigOutput = {
 /**  Proxy/sidecar generation policy (video scrubbing) */
 export type ProxyPolicy = {
 	/**  Whether to generate proxy files for this location */
-	enabled: boolean,
+	enabled?: boolean,
 	/**  Whether to regenerate existing proxies */
-	regenerate: boolean,
+	regenerate?: boolean,
 };
 
 /**  Whether a device can store the files it is sent, as it says itself. */
@@ -5016,13 +5019,13 @@ export type SourceSearchHit = {
 /**  Speech-to-text transcription policy */
 export type SpeechPolicy = {
 	/**  Whether to run speech-to-text on this location */
-	enabled: boolean,
+	enabled?: boolean,
 	/**  Language for transcription */
 	language?: string | null,
 	/**  Model to use (e.g., "base", "small", "medium", "large") */
-	model: string,
+	model?: string,
 	/**  Whether to reprocess files that already have transcriptions */
-	reprocess: boolean,
+	reprocess?: boolean,
 };
 
 /**
@@ -5386,30 +5389,40 @@ export type TextHighlight = {
 /**  The built-in theme that gives a custom theme the colors it does not set. */
 export type ThemeBase = "dark" | "light";
 
+/**  Asks for one size of thumbnails of some files. */
 export type ThumbnailInput = {
+	/**
+	 *  Indexed files and folders of this device. A folder stands for every file below it, and an
+	 *  empty list for the whole library.
+	 */
 	paths: string[],
+	/**  The longest side in pixels: 128, 256, 512, 1024 or 2048 */
 	size: number,
-	quality: number,
+	/**
+	 *  From 1 to 100, or `None` for the setting of the library. It counts for the thumbnails that
+	 *  this request makes. One that exists already stays as it is without `force`.
+	 */
+	quality?: number | null,
+	/**  Makes thumbnails again that exist already */
+	force?: boolean,
 };
 
 /**  Thumbnail generation policy */
 export type ThumbnailPolicy = {
 	/**  Whether to generate thumbnails for this location */
-	enabled: boolean,
+	enabled?: boolean,
 	/**  Specific thumbnail sizes to generate (empty = use defaults) */
-	sizes: number[],
-	/**  JPEG quality (0-100) */
-	quality: number,
+	sizes?: number[],
 	/**  Whether to regenerate existing thumbnails */
-	regenerate: boolean,
+	regenerate?: boolean,
 };
 
 /**  Thumbstrip generation policy */
 export type ThumbstripPolicy = {
 	/**  Whether to generate thumbstrips for this location */
-	enabled: boolean,
+	enabled?: boolean,
 	/**  Whether to regenerate existing thumbstrips */
-	regenerate: boolean,
+	regenerate?: boolean,
 };
 
 export type TranscribeAudioInput = {
@@ -6949,6 +6962,7 @@ export type CoreQuery =
   |  { type: 'jobs.remote.for_device'; input: RemoteJobsForDeviceInput; output: RemoteJobsForDeviceOutput }
   |  { type: 'libraries.list'; input: ListLibrariesInput; output: LibraryInfo[] }
   |  { type: 'libraries.protection'; input: LibraryProtectionInput; output: LibraryProtection[] }
+  |  { type: 'media.formats'; input: MediaFormatsInput; output: MediaFormatsOutput }
   |  { type: 'models.whisper.list'; input: ListWhisperModelsInput; output: ListWhisperModelsOutput }
   |  { type: 'network.devices.list'; input: ListPairedDevicesInput; output: ListPairedDevicesOutput }
   |  { type: 'network.pair.status'; input: PairStatusQueryInput; output: PairStatusOutput }
@@ -7187,6 +7201,7 @@ export const WIRE_METHODS = {
     'jobs.remote.for_device': 'query:jobs.remote.for_device',
     'libraries.list': 'query:libraries.list',
     'libraries.protection': 'query:libraries.protection',
+    'media.formats': 'query:media.formats',
     'models.whisper.list': 'query:models.whisper.list',
     'network.devices.list': 'query:network.devices.list',
     'network.pair.status': 'query:network.pair.status',
