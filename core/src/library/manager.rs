@@ -3,10 +3,14 @@
 use super::{
 	config::{LibraryConfig, LibrarySettings, LibraryStatistics, ThumbnailMetadata},
 	error::{LibraryError, Result},
+	folder::{self, State},
 	lock::LibraryLock,
 	sharing::{effective, LibraryProtection},
-	Library, LIBRARY_CONFIG_VERSION, LIBRARY_EXTENSION,
+	Library, LIBRARY_CONFIG_VERSION,
 };
+
+mod waiting;
+use waiting::Waiting;
 
 /// Legacy database filename (for migration)
 const LEGACY_DB_FILENAME: &str = "database.db";
@@ -16,7 +20,7 @@ use crate::{
 	context::CoreContext,
 	device::DeviceManager,
 	infra::{
-		db::{entities, is_encrypted, Database},
+		db::{close_with_timeout, entities, is_encrypted, Database},
 		event::{Event, EventBus, LibraryCreationSource},
 		job::manager::JobManager,
 	},
@@ -26,7 +30,9 @@ use crate::{
 
 use notify::{Config, RecommendedWatcher, RecursiveMode, Watcher};
 use once_cell::sync::OnceCell;
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
+use sea_orm::{
+	ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
+};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -77,29 +83,42 @@ pub struct LibraryManager {
 	/// Core context (needed for opening libraries on filesystem events)
 	context: Arc<RwLock<Option<Arc<CoreContext>>>>,
 
-	/// Library directories a create call is still building. The directory
-	/// watcher sees a new `.winglibrary` folder before its creator has finished
-	/// initializing and opening it; opening it a second time from the watcher
-	/// runs the migrations twice on one database and fights over the lock, so
-	/// the watcher leaves these paths to their creator. A finished creation
-	/// keeps the instant it finished: the watcher's debounced create event
-	/// for the folder can land after that, and by then the creator may have
-	/// closed the library on purpose, so events older than it are skipped.
-	creating: Arc<Mutex<HashMap<PathBuf, Option<std::time::Instant>>>>,
+	/// Library directories this process is creating, opening, closing or deleting.
+	/// The directory watcher sees such a folder change and leaves it alone: opening
+	/// a new one a second time runs the migrations twice on one database, and
+	/// opening a closed one undoes what the user asked for. A finished change
+	/// keeps the instant it finished, because the watcher's debounced event for
+	/// the folder can land after that, so events older than it are skipped.
+	changing: Arc<Mutex<HashMap<PathBuf, Option<std::time::Instant>>>>,
+
+	/// Libraries that open here as soon as another process lets go of them.
+	waiting: Arc<Waiting>,
 }
 
-/// Marks a library path as being created until dropped.
-struct CreationGuard {
-	creating: Arc<Mutex<HashMap<PathBuf, Option<std::time::Instant>>>>,
+/// Marks a library path as being changed by this process until dropped.
+struct ChangeGuard {
+	changing: Arc<Mutex<HashMap<PathBuf, Option<std::time::Instant>>>>,
 	path: PathBuf,
 }
 
-impl Drop for CreationGuard {
+impl Drop for ChangeGuard {
 	fn drop(&mut self) {
-		if let Ok(mut creating) = self.creating.lock() {
-			creating.insert(self.path.clone(), Some(std::time::Instant::now()));
+		if let Ok(mut changing) = self.changing.lock() {
+			changing.insert(self.path.clone(), Some(std::time::Instant::now()));
 		}
 	}
+}
+
+/// What a new library has in it before anybody can open it.
+struct NewLibrary<'a> {
+	id: Uuid,
+	name: String,
+	description: Option<String>,
+	password: Option<&'a crate::infra::db::cipher::LibraryPassword>,
+	/// The device that asked for a shared library. It comes before this one, which
+	/// then sees when both have the same slug and renames itself.
+	first_device: Option<entities::device::ActiveModel>,
+	has_default_wing: bool,
 }
 
 impl LibraryManager {
@@ -130,7 +149,8 @@ impl LibraryManager {
 			is_watching: Arc::new(RwLock::new(false)),
 			watcher_task: Arc::new(RwLock::new(None)),
 			context: Arc::new(RwLock::new(None)),
-			creating: Arc::new(Mutex::new(HashMap::new())),
+			changing: Arc::new(Mutex::new(HashMap::new())),
+			waiting: Default::default(),
 		}
 	}
 
@@ -153,7 +173,8 @@ impl LibraryManager {
 			is_watching: Arc::new(RwLock::new(false)),
 			watcher_task: Arc::new(RwLock::new(None)),
 			context: Arc::new(RwLock::new(None)),
-			creating: Arc::new(Mutex::new(HashMap::new())),
+			changing: Arc::new(Mutex::new(HashMap::new())),
+			waiting: Default::default(),
 		}
 	}
 
@@ -221,52 +242,20 @@ impl LibraryManager {
 		}
 		self.refuse_known_id(library_id).await?;
 
-		// Sanitize name for filesystem
-		let safe_name = sanitize_filename(&name);
-
-		// Use default library location
-		let base_path = self.search_paths.first().cloned().unwrap_or_else(|| {
-			crate::branding::libraries_dir().unwrap_or_else(|| PathBuf::from("."))
-		});
-
-		// Ensure base path exists
-		tokio::fs::create_dir_all(&base_path).await.map_err(|e| {
-			LibraryError::IoError(std::io::Error::new(
-				std::io::ErrorKind::Other,
-				format!("Failed to create libraries directory: {}", e),
-			))
-		})?;
-
-		// Find unique library path
-		let library_path = find_unique_library_path(&base_path, &safe_name).await?;
-
-		let _creating = self.mark_creating(library_path.clone()).await;
-
-		// Create library directory
-		tokio::fs::create_dir_all(&library_path).await?;
-
-		// Initialize library with provided UUID (instead of generating new one)
-		self.initialize_library_with_id(
-			&library_path,
-			library_id,
-			name,
-			description,
-			context.clone(),
+		self.create_in(
+			self.default_location(),
+			NewLibrary {
+				id: library_id,
+				name,
+				description,
+				password: None,
+				first_device: None,
+				has_default_wing: false,
+			},
+			LibraryCreationSource::Manual,
+			context,
 		)
-		.await?;
-
-		// Open the newly created library
-		let library = self.open_library(&library_path, context).await?;
-
-		// Emit event
-		self.event_bus.emit(Event::LibraryCreated {
-			id: library.id(),
-			name: library.name().await,
-			path: library_path.clone(),
-			source: LibraryCreationSource::Manual,
-		});
-
-		Ok(library)
+		.await
 	}
 
 	/// Create library with specific UUID and pre-register an initial device
@@ -307,51 +296,7 @@ impl LibraryManager {
 		}
 		self.refuse_known_id(library_id).await?;
 
-		// Sanitize name for filesystem
-		let safe_name = sanitize_filename(&name);
-
-		// Use default library location
-		let base_path = self.search_paths.first().cloned().unwrap_or_else(|| {
-			crate::branding::libraries_dir().unwrap_or_else(|| PathBuf::from("."))
-		});
-
-		// Ensure base path exists
-		tokio::fs::create_dir_all(&base_path).await.map_err(|e| {
-			LibraryError::IoError(std::io::Error::new(
-				std::io::ErrorKind::Other,
-				format!("Failed to create libraries directory: {}", e),
-			))
-		})?;
-
-		// Find unique library path
-		let library_path = find_unique_library_path(&base_path, &safe_name).await?;
-
-		let _creating = self.mark_creating(library_path.clone()).await;
-
-		// Create library directory
-		tokio::fs::create_dir_all(&library_path).await?;
-
-		// Initialize library with provided UUID
-		self.initialize_library_with_id(
-			&library_path,
-			library_id,
-			name.clone(),
-			description,
-			context.clone(),
-		)
-		.await?;
-
-		// Pre-register the initial device BEFORE opening the library
-		// This ensures when ensure_device_registered runs, it detects the collision
-		let db_path = library_path.join(LIBRARY_DB_FILENAME);
-		let db_url = format!("sqlite://{}?mode=rwc", db_path.display());
-		let db_conn = sea_orm::Database::connect(&db_url)
-			.await
-			.map_err(LibraryError::DatabaseError)?;
-
-		use crate::infra::db::entities;
-
-		use sea_orm::{ActiveModelTrait, Set};
+		use sea_orm::Set;
 
 		let initial_device_model = entities::device::ActiveModel {
 			id: sea_orm::ActiveValue::NotSet,
@@ -386,34 +331,27 @@ impl LibraryManager {
 			sync_enabled: Set(true),
 		};
 
-		initial_device_model
-			.insert(&db_conn)
-			.await
-			.map_err(LibraryError::DatabaseError)?;
+		self.create_in(
+			self.default_location(),
+			NewLibrary {
+				id: library_id,
+				name,
+				description,
+				password: None,
+				first_device: Some(initial_device_model),
+				has_default_wing: true,
+			},
+			LibraryCreationSource::Sync,
+			context,
+		)
+		.await
+	}
 
-		info!(
-			"Pre-registered requesting device {} in library {}",
-			initial_device_id, library_id
-		);
-
-		// Close the temporary connection
-		drop(db_conn);
-
-		// Now open the library (which will call ensure_device_registered for current device)
-		let library = self.open_library(&library_path, context).await?;
-
-		// Create default wing with Quick Access group
-		self.create_default_wing(&library).await?;
-
-		// Emit event - this is a synced library from another device
-		self.event_bus.emit(Event::LibraryCreated {
-			id: library.id(),
-			name: library.name().await,
-			path: library_path.clone(),
-			source: LibraryCreationSource::Sync,
-		});
-
-		Ok(library)
+	/// Where a library goes when the caller names no folder.
+	fn default_location(&self) -> PathBuf {
+		self.search_paths.first().cloned().unwrap_or_else(|| {
+			crate::branding::libraries_dir().unwrap_or_else(|| PathBuf::from("."))
+		})
 	}
 
 	/// Refuses to create a second library with the ID of one that exists.
@@ -435,16 +373,28 @@ impl LibraryManager {
 		}
 	}
 
-	async fn mark_creating(&self, path: PathBuf) -> CreationGuard {
-		let path = creation_key(&path).await;
-		self.creating
+	async fn mark_changing(&self, path: &Path) -> ChangeGuard {
+		let path = creation_key(path).await;
+		self.changing
 			.lock()
-			.expect("creating set poisoned")
+			.expect("changing set poisoned")
 			.insert(path.clone(), None);
-		CreationGuard {
-			creating: self.creating.clone(),
+		ChangeGuard {
+			changing: self.changing.clone(),
 			path,
 		}
+	}
+
+	/// Whether this process is changing the library folder, or was after `event`.
+	async fn changed_here(&self, path: &Path, event: std::time::Instant) -> bool {
+		let key = creation_key(path).await;
+		self.changing
+			.lock()
+			.is_ok_and(|changing| match changing.get(&key) {
+				Some(Some(done)) => *done >= event,
+				Some(None) => true,
+				None => false,
+			})
 	}
 
 	/// Internal library creation with optional sync init
@@ -465,50 +415,58 @@ impl LibraryManager {
 			));
 		}
 
-		// Sanitize name for filesystem
-		let safe_name = sanitize_filename(&name);
+		self.create_in(
+			location.unwrap_or_else(|| self.default_location()),
+			NewLibrary {
+				id: Uuid::new_v4(),
+				name,
+				description: None,
+				password,
+				first_device: None,
+				has_default_wing: true,
+			},
+			LibraryCreationSource::Manual,
+			context,
+		)
+		.await
+	}
 
-		// Determine base path
-		let base_path = location.unwrap_or_else(|| {
-			self.search_paths.first().cloned().unwrap_or_else(|| {
-				crate::branding::libraries_dir().unwrap_or_else(|| PathBuf::from("."))
-			})
-		});
-
-		// Ensure base path exists
+	/// Creates a library in `base_path` and opens it.
+	///
+	/// This process has the library lock from the first file on, and the folder
+	/// counts as a library only once it is complete. See [`folder`].
+	async fn create_in(
+		&self,
+		base_path: PathBuf,
+		new: NewLibrary<'_>,
+		source: LibraryCreationSource,
+		context: Arc<CoreContext>,
+	) -> Result<Arc<Library>> {
 		tokio::fs::create_dir_all(&base_path).await.map_err(|e| {
-			LibraryError::IoError(std::io::Error::new(
-				std::io::ErrorKind::Other,
+			std::io::Error::new(
+				e.kind(),
 				format!("Failed to create libraries directory: {}", e),
-			))
+			)
 		})?;
+		let password = new.password;
+		let (path, lock) = folder::create(&base_path, &sanitize_filename(&new.name)).await?;
+		let _changing = self.mark_changing(&path).await;
 
-		// Find unique library path
-		let library_path = find_unique_library_path(&base_path, &safe_name).await?;
-
-		let _creating = self.mark_creating(library_path.clone()).await;
-
-		// Create library directory
-		tokio::fs::create_dir_all(&library_path).await?;
-
-		// Initialize library
-		self.initialize_library(&library_path, name.to_string(), context.clone(), password)
-			.await?;
-
-		// Open the newly created library
+		if let Err(e) = Self::build(&path, new, &context).await {
+			if let Err(e) = folder::remove(&path, lock).await {
+				warn!("Failed to remove the unfinished library {:?}: {}", path, e);
+			}
+			return Err(e);
+		}
 		let library = self
-			.open_library_with_password(&library_path, context.clone(), password)
+			.open_locked(&path, lock, context.clone(), password)
 			.await?;
 
-		// Create default wing with Quick Access group
-		self.create_default_wing(&library).await?;
-
-		// Emit event
 		self.event_bus.emit(Event::LibraryCreated {
 			id: library.id(),
 			name: library.name().await,
-			path: library_path,
-			source: LibraryCreationSource::Manual,
+			path,
+			source,
 		});
 
 		Ok(library)
@@ -537,12 +495,9 @@ impl LibraryManager {
 			return Err(LibraryError::NotALibrary(path.to_path_buf()));
 		}
 
-		// A lock on a network filesystem waits for the answer of the server.
-		let library_path = path.to_path_buf();
-		let acquired = tokio::task::spawn_blocking(move || LibraryLock::acquire(&library_path))
-			.await
-			.map_err(std::io::Error::other)?;
-		let lock = match acquired {
+		// Before the lock: whoever is refused then sees that this process has it.
+		let _changing = self.mark_changing(path).await;
+		let lock = match folder::lock(path).await {
 			Ok(lock) => lock,
 			// This process holds the lock of every library it has open, so a second
 			// open of one of them reports that instead of blaming another process.
@@ -556,6 +511,19 @@ impl LibraryManager {
 			}
 			Err(e) => return Err(e),
 		};
+		self.open_locked(path, lock, context, password).await
+	}
+
+	/// Opens a library whose lock the caller has.
+	async fn open_locked(
+		&self,
+		path: &Path,
+		lock: LibraryLock,
+		context: Arc<CoreContext>,
+		password: Option<&crate::infra::db::cipher::LibraryPassword>,
+	) -> Result<Arc<Library>> {
+		// Under the lock, so that it cannot open once more after somebody closes it.
+		self.waiting.remove(&waiting::key(path).await);
 
 		// Load config
 		let config_path = path.join("library.json");
@@ -655,6 +623,7 @@ impl LibraryManager {
 			file_sync_service: OnceCell::new(), // Initialized later
 			source_manager: tokio::sync::OnceCell::new(), // Initialized lazily
 			device_cache: Arc::new(std::sync::RwLock::new(device_cache)),
+			closed: Default::default(),
 			_lock: std::sync::Mutex::new(Some(lock)),
 		});
 
@@ -855,12 +824,20 @@ impl LibraryManager {
 			.tempdir_in(&base_path)?;
 		let config = super::backup::stage(backup, &manifest, staging.path(), password).await?;
 
-		let library_path =
-			find_unique_library_path(&base_path, &sanitize_filename(&config.name)).await?;
-		let _creating = self.mark_creating(library_path.clone()).await;
-		super::backup::publish(staging, &library_path).await?;
+		let (library_path, lock) =
+			folder::create(&base_path, &sanitize_filename(&config.name)).await?;
+		let _changing = self.mark_changing(&library_path).await;
+		if let Err(e) = folder::move_in(&library_path, staging.path()).await {
+			if let Err(e) = folder::remove(&library_path, lock).await {
+				warn!(
+					"Failed to remove the unfinished library {:?}: {}",
+					library_path, e
+				);
+			}
+			return Err(e);
+		}
 		info!("Restored library {} to {:?}", id, library_path);
-		self.open_library_with_password(&library_path, context, password)
+		self.open_locked(&library_path, lock, context, password)
 			.await
 	}
 
@@ -958,36 +935,40 @@ impl LibraryManager {
 		}
 	}
 
+	/// Takes a library away from everything outside of it, before it closes.
+	async fn withdraw(&self, id: Uuid) -> Result<(Arc<Library>, ChangeGuard)> {
+		let library = self
+			.get_library(id)
+			.await
+			.ok_or_else(|| LibraryError::NotFound(id.to_string()))?;
+		let changing = self.mark_changing(library.path()).await;
+		// Of two calls at once, one gets it. The map is free again before the library
+		// shuts down: that stops jobs and sync, which may look libraries up and would
+		// wait forever on a held write lock.
+		if self.libraries.write().await.remove(&id).is_none() {
+			return Err(LibraryError::NotFound(id.to_string()));
+		}
+		self.detach_library(&library).await;
+		Ok((library, changing))
+	}
+
 	/// Close a library
 	pub async fn close_library(&self, id: Uuid) -> Result<()> {
-		let library = {
-			let mut libraries = self.libraries.write().await;
-			libraries.remove(&id)
-		};
+		let (library, _changing) = self.withdraw(id).await?;
+		let name = library.name().await;
 
-		if let Some(library) = library {
-			let name = library.name().await;
-			self.detach_library(&library).await;
-
-			// Shutdown the library gracefully
-			if let Err(e) = library.shutdown().await {
-				error!("Error during library shutdown: {}", e);
-				// Continue with close even if shutdown has errors
-			}
-			if library.is_protected() {
-				let copies = super::protected_cache_root(&library.core_context().data_dir)
-					.join(id.to_string());
-				remove_plain_copies(&copies).await;
-			}
-
-			// Emit event
-			self.event_bus.emit(Event::LibraryClosed { id, name });
-
-			info!("Closed library {}", id);
-			Ok(())
-		} else {
-			Err(LibraryError::NotFound(id.to_string()))
+		// Shutdown the library gracefully
+		if let Err(e) = library.shutdown().await {
+			error!("Error during library shutdown: {}", e);
+			// Continue with close even if shutdown has errors
 		}
+		remove_copies_of(&library).await;
+
+		// Emit event
+		self.event_bus.emit(Event::LibraryClosed { id, name });
+
+		info!("Closed library {}", id);
+		Ok(())
 	}
 
 	/// Get an open library by ID
@@ -1030,6 +1011,20 @@ impl LibraryManager {
 
 						if is_library_directory(&path) {
 							info!("Entry is a library directory: {:?}", path);
+							match folder::state(&path).await {
+								Ok(State::Missing) => continue,
+								Ok(State::Empty) => {
+									info!("Nothing in {:?} yet, looking again later", path);
+									self.waiting.add(waiting::key(&path).await, &path);
+									continue;
+								}
+								Ok(State::Unfinished) => {
+									self.waiting.add(waiting::key(&path).await, &path);
+									self.open_if_free(&path, &context).await;
+									continue;
+								}
+								Ok(State::Library) | Err(_) => {}
+							}
 							match self.open_library(&path, context.clone()).await {
 								Ok(_) => {
 									loaded_count += 1;
@@ -1040,39 +1035,10 @@ impl LibraryManager {
 									info!("Library already open, skipping: {:?}", path);
 								}
 								Err(e) => {
-									// Try to load config to get library ID for the event
-									let library_id =
-										LibraryConfig::load(&path.join("library.json"))
-											.await
-											.ok()
-											.map(|config| config.id);
-
-									// Determine error type for frontend categorization
-									let error_type = match &e {
-										LibraryError::DatabaseError(_) => "DatabaseError",
-										// A library.json that does not parse is a config problem too.
-										LibraryError::ConfigError(_)
-										| LibraryError::JsonError(_) => "ConfigError",
-										LibraryError::NotALibrary(_) => "NotALibrary",
-										LibraryError::AlreadyInUse => "AlreadyInUse",
-										LibraryError::StaleLock => "StaleLock",
-										_ => "Unknown",
+									if matches!(e, LibraryError::AlreadyInUse) {
+										self.waiting.add(waiting::key(&path).await, &path);
 									}
-									.to_string();
-
-									error!(
-										"Failed to load library from {:?}: {}. \
-										 Library will be monitored and auto-loaded when issue is resolved.",
-										path, e
-									);
-
-									// Emit event for frontend notification
-									self.event_bus.emit(Event::LibraryLoadFailed {
-										id: library_id,
-										path: path.clone(),
-										error: e.to_string(),
-										error_type,
-									});
+									self.report_load_failure(&path, &e).await;
 								}
 							}
 						} else {
@@ -1088,6 +1054,40 @@ impl LibraryManager {
 		}
 
 		Ok(loaded_count)
+	}
+
+	/// Tells the log and the clients why a library of the libraries folder is closed.
+	async fn report_load_failure(&self, path: &Path, error: &LibraryError) {
+		let id = LibraryConfig::load(&path.join("library.json"))
+			.await
+			.ok()
+			.map(|config| config.id);
+		let error_type = match error {
+			LibraryError::DatabaseError(_) => "DatabaseError",
+			// A library.json that does not parse is a config problem too.
+			LibraryError::ConfigError(_) | LibraryError::JsonError(_) => "ConfigError",
+			LibraryError::NotALibrary(_) => "NotALibrary",
+			LibraryError::AlreadyInUse => "AlreadyInUse",
+			_ => "Unknown",
+		};
+		if matches!(error, LibraryError::AlreadyInUse) {
+			warn!(
+				"The library at {:?} is in use by another process. It opens here when that one ends.",
+				path
+			);
+		} else {
+			error!(
+				"Failed to load library from {:?}: {}. It stays closed until you open it or \
+				 the next start.",
+				path, error
+			);
+		}
+		self.event_bus.emit(Event::LibraryLoadFailed {
+			id,
+			path: path.to_path_buf(),
+			error: error.to_string(),
+			error_type: error_type.to_string(),
+		});
 	}
 
 	/// Close all open libraries
@@ -1118,6 +1118,13 @@ impl LibraryManager {
 				let path = entry.path();
 
 				if is_library_directory(&path) {
+					// Another daemon is creating or deleting it, or is about to.
+					if matches!(
+						folder::state(&path).await,
+						Ok(State::Missing | State::Empty | State::Unfinished)
+					) {
+						continue;
+					}
 					match self.read_library_info(&path).await {
 						Ok(info) => discovered.push(info),
 						Err(e) => {
@@ -1132,6 +1139,9 @@ impl LibraryManager {
 	}
 
 	/// Count .winglibrary directories in search paths without attempting to load them
+	///
+	/// An empty one does not count: a crash right at the start of a creation leaves
+	/// it, and the first start would never make its default library.
 	pub async fn count_library_directories(&self) -> usize {
 		let mut count = 0;
 
@@ -1143,7 +1153,10 @@ impl LibraryManager {
 			match tokio::fs::read_dir(search_path).await {
 				Ok(mut entries) => {
 					while let Some(entry) = entries.next_entry().await.ok().flatten() {
-						if is_library_directory(&entry.path()) {
+						let path = entry.path();
+						if is_library_directory(&path)
+							&& !matches!(folder::state(&path).await, Ok(State::Empty))
+						{
 							count += 1;
 						}
 					}
@@ -1157,26 +1170,19 @@ impl LibraryManager {
 		count
 	}
 
-	/// Initialize a new library directory
-	async fn initialize_library(
-		&self,
-		path: &Path,
-		name: String,
-		context: Arc<CoreContext>,
-		password: Option<&crate::infra::db::cipher::LibraryPassword>,
-	) -> Result<()> {
+	/// Puts everything into the folder of a new library, the `library.json` last.
+	async fn build(path: &Path, new: NewLibrary<'_>, context: &CoreContext) -> Result<()> {
 		// Create subdirectories
 		tokio::fs::create_dir_all(path.join("previews")).await?;
 		tokio::fs::create_dir_all(path.join("exports")).await?;
 		// Virtual Sidecar root (for derivative data linked by Entry/Content IDs)
 		tokio::fs::create_dir_all(path.join("sidecars")).await?;
 
-		// Create configuration
 		let config = LibraryConfig {
 			version: LIBRARY_CONFIG_VERSION,
-			id: Uuid::new_v4(),
-			name,
-			description: None,
+			id: new.id,
+			name: new.name,
+			description: new.description,
 			created_at: crate::timestamp::Timestamp::now(),
 			updated_at: crate::timestamp::Timestamp::now(),
 			settings: LibrarySettings::default(),
@@ -1197,77 +1203,33 @@ impl LibraryManager {
 
 		info!("Initialized encryption key for library '{}'", config.name);
 
-		// Save configuration
-		config.save(&path.join("library.json")).await?;
-
-		// Initialize database
 		let db_path = path.join(LIBRARY_DB_FILENAME);
-		let db = Database::create_with_password(&db_path, password).await?;
+		let db = Database::create_with_password(&db_path, new.password).await?;
+		let filled = async {
+			db.migrate().await?;
+			if let Some(device) = new.first_device {
+				let device = device.insert(db.conn()).await?;
+				info!(
+					"Pre-registered requesting device {} in library {}",
+					device.uuid, config.id
+				);
+			}
+			if new.has_default_wing {
+				Self::create_default_wing(db.conn(), config.id).await?;
+			}
+			Ok::<_, LibraryError>(())
+		}
+		.await;
+		// Closed either way: Windows does not delete a file that is open.
+		if let Err(e) = close_with_timeout(db.conn().clone()).await {
+			warn!("Failed to close the database of a new library: {}", e);
+		}
+		filled?;
 
-		// Run initial migrations
-		db.migrate().await?;
-
-		info!("Library '{}' initialized at {:?}", config.name, path);
-
-		Ok(())
-	}
-
-	/// Initialize a new library directory with a specific UUID (for shared libraries)
-	async fn initialize_library_with_id(
-		&self,
-		path: &Path,
-		library_id: Uuid,
-		name: String,
-		description: Option<String>,
-		context: Arc<CoreContext>,
-	) -> Result<()> {
-		// Create subdirectories
-		tokio::fs::create_dir_all(path.join("previews")).await?;
-		tokio::fs::create_dir_all(path.join("exports")).await?;
-		tokio::fs::create_dir_all(path.join("sidecars")).await?;
-
-		// Create configuration with provided UUID
-		let config = LibraryConfig {
-			version: LIBRARY_CONFIG_VERSION,
-			id: library_id,
-			name,
-			description,
-			created_at: crate::timestamp::Timestamp::now(),
-			updated_at: crate::timestamp::Timestamp::now(),
-			settings: LibrarySettings::default(),
-			statistics: LibraryStatistics::default(),
-		};
-
-		// Initialize encryption key
-		context
-			.key_manager
-			.get_library_key(config.id)
-			.await
-			.map_err(|e| {
-				LibraryError::Other(format!(
-					"Failed to initialize library encryption key: {}",
-					e
-				))
-			})?;
-
+		folder::publish(path, &config).await?;
 		info!(
-			"Initialized encryption key for shared library '{}'",
-			config.name
-		);
-
-		// Save configuration
-		config.save(&path.join("library.json")).await?;
-
-		// Initialize database
-		let db_path = path.join(LIBRARY_DB_FILENAME);
-		let db = Database::create(&db_path).await?;
-
-		// Run initial migrations
-		db.migrate().await?;
-
-		info!(
-			"Shared library '{}' initialized at {:?} with ID {}",
-			config.name, path, library_id
+			"Library '{}' initialized at {:?} with ID {}",
+			config.name, path, config.id
 		);
 
 		Ok(())
@@ -1515,14 +1477,11 @@ impl LibraryManager {
 	/// preventing duplicates during sync. The UUIDs are derived from the pre-Wings
 	/// names (`space`, `space_group`, `space_item`): changing them would give every
 	/// existing library a second default wing.
-	async fn create_default_wing(&self, library: &Arc<Library>) -> Result<()> {
+	async fn create_default_wing(db: &DatabaseConnection, library_id: Uuid) -> Result<()> {
 		use crate::domain::{GroupType, ItemType, Wing, WingGroup, WingItem};
 		use crate::infra::sync::deterministic_library_default_uuid;
 
-		use sea_orm::{ActiveModelTrait, NotSet, Set};
-
-		let db = library.db().conn();
-		let library_id = library.id();
+		use sea_orm::{NotSet, Set};
 
 		// Create default wing with deterministic UUID (same library = same UUID on all devices)
 		let wing_id = deterministic_library_default_uuid(library_id, "space", "All Devices");
@@ -1566,7 +1525,7 @@ impl LibraryManager {
 			.map_err(LibraryError::DatabaseError)?
 			.ok_or_else(|| LibraryError::Other("Wing not found after upsert".to_string()))?;
 
-		info!("Created default wing for library {}", library.id());
+		info!("Created default wing for library {}", library_id);
 
 		// Create wing-level items (Overview, Recents, Favorites, File Kinds,
 		// Sources, Redundancy) - these appear outside groups
@@ -1617,7 +1576,7 @@ impl LibraryManager {
 
 		info!(
 			"Created default wing-level items for library {}",
-			library.id()
+			library_id
 		);
 
 		use crate::infra::db::entities::wing_group::{
@@ -1658,7 +1617,7 @@ impl LibraryManager {
 			.await
 			.map_err(LibraryError::DatabaseError)?;
 
-		info!("Created default Devices group for library {}", library.id());
+		info!("Created default Devices group for library {}", library_id);
 
 		// Create Locations group
 		let locations_group_id =
@@ -1694,10 +1653,7 @@ impl LibraryManager {
 			.await
 			.map_err(LibraryError::DatabaseError)?;
 
-		info!(
-			"Created default Locations group for library {}",
-			library.id()
-		);
+		info!("Created default Locations group for library {}", library_id);
 
 		// Create Volumes group
 		let volumes_group_id =
@@ -1733,7 +1689,7 @@ impl LibraryManager {
 			.await
 			.map_err(LibraryError::DatabaseError)?;
 
-		info!("Created default Volumes group for library {}", library.id());
+		info!("Created default Volumes group for library {}", library_id);
 
 		// Create Tags group
 		let tags_group_id = deterministic_library_default_uuid(library_id, "space_group", "Tags");
@@ -1768,7 +1724,7 @@ impl LibraryManager {
 			.await
 			.map_err(LibraryError::DatabaseError)?;
 
-		info!("Created default Tags group for library {}", library.id());
+		info!("Created default Tags group for library {}", library_id);
 
 		// Create Sources group
 		let sources_group_id =
@@ -1804,7 +1760,7 @@ impl LibraryManager {
 			.await
 			.map_err(LibraryError::DatabaseError)?;
 
-		info!("Created default Sources group for library {}", library.id());
+		info!("Created default Sources group for library {}", library_id);
 
 		Ok(())
 	}
@@ -1956,30 +1912,23 @@ impl LibraryManager {
 
 	/// Delete a library
 	pub async fn delete_library(&self, id: Uuid, delete_data: bool) -> Result<()> {
-		let library = self
-			.get_library(id)
-			.await
-			.ok_or(LibraryError::NotFound(id.to_string()))?;
-
-		// Release the map before shutting down: shutdown stops jobs and sync, which may
-		// look libraries up and would wait forever on a held write lock.
-		self.libraries.write().await.remove(&id);
+		let (library, _changing) = self.withdraw(id).await?;
 
 		// Keeping the data still closes the library, so its jobs, sync service, database
 		// pool and lock file do not outlive its removal from the manager.
-		let deleted_data_flag = if delete_data {
-			library.delete().await?;
-			true
+		let closed = if delete_data {
+			library.delete().await.map(|_| ())
 		} else {
-			library.shutdown().await?;
-			false
+			library.shutdown().await
 		};
+		remove_copies_of(&library).await;
+		closed?;
 
 		// Emit event
 		self.event_bus.emit(Event::LibraryDeleted {
 			id,
 			name: library.name().await,
-			deleted_data: deleted_data_flag,
+			deleted_data: delete_data,
 		});
 
 		info!("Deleted library {}", id);
@@ -2015,11 +1964,8 @@ impl LibraryManager {
 		let tx_clone = tx.clone();
 
 		let libraries = self.libraries.clone();
-		let event_bus = self.event_bus.clone();
 		let is_watching = self.is_watching.clone();
 		let context = self.context.clone();
-		let watch_path_clone = watch_path.clone();
-		let creating = self.creating.clone();
 
 		// Create filesystem watcher
 		let mut watcher = notify::recommended_watcher(
@@ -2111,72 +2057,16 @@ impl LibraryManager {
 						});
 
 						for (path, event_time) in to_create {
-							let key = creation_key(&path).await;
-							// In progress, or finished after this event: either way the
-							// event is the creator's own folder, not one dropped in.
-							let created_here = creating.lock().is_ok_and(|creating| {
-								matches!(creating.get(&key), Some(None))
-									|| matches!(creating.get(&key), Some(Some(done)) if *done >= event_time)
-							});
-							if created_here {
-								debug!("Library {:?} was created here, leaving it to its creator", path);
-								continue;
-							}
-
-							// Check if the library exists and is valid
-							if path.exists() && is_library_directory(&path) {
-								debug!("Processing library create: {:?}", path);
-
-								// Get the context
-								let ctx = match context.read().await.as_ref() {
-									Some(ctx) => ctx.clone(),
-									None => {
-										warn!("Core context not available, skipping library open");
-										continue;
-									}
-								};
-
-								// Load library config to get ID
-								match LibraryConfig::load(&path.join("library.json")).await {
-									Ok(config) => {
-										// Check if already open
-										if libraries.read().await.contains_key(&config.id) {
-											debug!("Library {} already open, skipping", config.id);
-											continue;
-										}
-
-										// Create a temporary LibraryManager to access open_library
-										// We can't call self.open_library directly from spawn
-										let temp_manager = LibraryManager {
-											libraries: libraries.clone(),
-											search_paths: vec![watch_path_clone.clone()],
-											event_bus: event_bus.clone(),
-											volume_manager: ctx.volume_manager.clone(),
-											device_manager: ctx.device_manager.clone(),
-											watcher: Arc::new(RwLock::new(None)),
-											is_watching: Arc::new(RwLock::new(false)),
-											watcher_task: Arc::new(RwLock::new(None)),
-											context: Arc::new(RwLock::new(None)),
-											creating: creating.clone(),
-										};
-
-										match temp_manager.open_library(&path, ctx).await {
-											Ok(library) => {
-												info!("Auto-opened library from filesystem: {} at {:?}", library.id(), path);
-											}
-											Err(LibraryError::AlreadyOpen(id)) => {
-												debug!("Library {} already open", id);
-											}
-											Err(e) => {
-												warn!("Failed to auto-open library from {:?}: {}", path, e);
-											}
-										}
-									}
-									Err(e) => {
-										warn!("Failed to load library config from {:?}: {}", path, e);
-									}
+							// Get the context
+							let ctx = match context.read().await.as_ref() {
+								Some(ctx) => ctx.clone(),
+								None => {
+									warn!("Core context not available, skipping library open");
+									continue;
 								}
-							}
+							};
+							let manager = ctx.libraries().await;
+							manager.open_from_event(&path, event_time, &ctx).await;
 						}
 
 						// Process removes that have been stable for debounce duration
@@ -2212,21 +2102,7 @@ impl LibraryManager {
 										}
 									};
 
-									// Create a temporary LibraryManager to access close_library
-									let temp_manager = LibraryManager {
-										libraries: libraries.clone(),
-										search_paths: vec![watch_path_clone.clone()],
-										event_bus: event_bus.clone(),
-										volume_manager: ctx.volume_manager.clone(),
-										device_manager: ctx.device_manager.clone(),
-										watcher: Arc::new(RwLock::new(None)),
-										is_watching: Arc::new(RwLock::new(false)),
-										watcher_task: Arc::new(RwLock::new(None)),
-										context: Arc::new(RwLock::new(None)),
-										creating: creating.clone(),
-									};
-
-									match temp_manager.close_library(id).await {
+									match ctx.libraries().await.close_library(id).await {
 										Ok(_) => {
 											info!("Auto-closed library {} (directory removed)", id);
 										}
@@ -2248,8 +2124,90 @@ impl LibraryManager {
 		Ok(())
 	}
 
-	/// Stop filesystem watching
+	/// Opens a library that appeared in the libraries folder.
+	async fn open_from_event(
+		&self,
+		path: &Path,
+		event_time: std::time::Instant,
+		context: &Arc<CoreContext>,
+	) {
+		// In progress, or finished after this event: either way the event is
+		// about a change of this process, not about a library dropped in.
+		if self.changed_here(path, event_time).await {
+			debug!("Library {:?} was changed here, leaving it alone", path);
+			return;
+		}
+		let key = waiting::key(path).await;
+		if self.waiting.contains(&key) {
+			return;
+		}
+		match folder::state(path).await {
+			Ok(State::Missing) => return,
+			// Another daemon is at work on it.
+			Ok(State::Empty | State::Unfinished) => {
+				debug!("Library {:?} is not complete, looking again later", path);
+				self.waiting.add(key, path);
+				return;
+			}
+			Ok(State::Library) | Err(_) => {}
+		}
+		debug!("Processing library create: {:?}", path);
+
+		// Load library config to get ID
+		let config = match LibraryConfig::load(&path.join("library.json")).await {
+			Ok(config) => config,
+			Err(e) => {
+				warn!("Failed to load library config from {:?}: {}", path, e);
+				return;
+			}
+		};
+		// Check if already open
+		if self.libraries.read().await.contains_key(&config.id) {
+			debug!("Library {} already open, skipping", config.id);
+			return;
+		}
+
+		let lock = folder::lock(path).await;
+		// Once more, because the lock can take a while. The user may have closed the library
+		// meanwhile, or this process itself has the lock and is opening it.
+		if self.changed_here(path, event_time).await {
+			debug!("Library {:?} was changed here meanwhile", path);
+			return;
+		}
+		let lock = match lock {
+			Ok(lock) => lock,
+			Err(LibraryError::AlreadyInUse) => {
+				info!("{:?} opens here when no other process uses it", path);
+				self.waiting.add(key, path);
+				return;
+			}
+			Err(e) => {
+				warn!("Failed to auto-open library from {:?}: {}", path, e);
+				return;
+			}
+		};
+		match self.open_locked(path, lock, context.clone(), None).await {
+			Ok(library) => {
+				self.attach(&library, context).await;
+				info!(
+					"Auto-opened library from filesystem: {} at {:?}",
+					library.id(),
+					path
+				);
+			}
+			Err(LibraryError::AlreadyOpen(id)) => {
+				debug!("Library {} already open", id);
+			}
+			Err(e) => {
+				warn!("Failed to auto-open library from {:?}: {}", path, e);
+			}
+		}
+	}
+
+	/// Stops opening libraries by itself, when they appear and when they become free.
 	pub async fn stop_watching(&self) -> Result<()> {
+		self.stop_waiting().await;
+
 		if !*self.is_watching.read().await {
 			return Ok(());
 		}
@@ -2276,6 +2234,15 @@ impl LibraryManager {
 	/// Set the core context (needed for opening libraries in watcher)
 	pub async fn set_context(&self, context: Arc<CoreContext>) {
 		*self.context.write().await = Some(context);
+	}
+}
+
+/// Removes what a protected library has readable outside of its folder.
+async fn remove_copies_of(library: &Library) {
+	if library.is_protected() {
+		let copies = super::protected_cache_root(&library.core_context().data_dir)
+			.join(library.id().to_string());
+		remove_plain_copies(&copies).await;
 	}
 }
 
@@ -2319,25 +2286,6 @@ async fn creation_key(path: &Path) -> PathBuf {
 			.unwrap_or_else(|_| path.to_path_buf()),
 		_ => path.to_path_buf(),
 	}
-}
-
-/// Find a unique library path by adding numbers if needed
-async fn find_unique_library_path(base_path: &Path, name: &str) -> Result<PathBuf> {
-	let mut path = base_path.join(format!("{}.{}", name, LIBRARY_EXTENSION));
-	let mut counter = 1;
-
-	while path.exists() {
-		path = base_path.join(format!("{} {}.{}", name, counter, LIBRARY_EXTENSION));
-		counter += 1;
-
-		if counter > 1000 {
-			return Err(LibraryError::Other(
-				"Could not find unique library name".to_string(),
-			));
-		}
-	}
-
-	Ok(path)
 }
 
 #[cfg(test)]

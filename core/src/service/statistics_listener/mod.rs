@@ -64,14 +64,9 @@ impl StatisticsListenerService {
 						warn!(library_id = %id, "Library opened event received but library not found in manager");
 					}
 				}
-				Ok(Event::LibraryClosed { id, .. }) => {
-					debug!(library_id = %id, "Library closed, stopping statistics listener");
-
-					// Remove and abort the listener task
-					if let Some(handle) = listeners.write().unwrap().remove(&id) {
-						handle.abort();
-						info!(library_id = %id, "Statistics listener stopped for library");
-					}
+				Ok(Event::LibraryClosed { id, .. } | Event::LibraryDeleted { id, .. }) => {
+					// The listener ends by itself, with its library.
+					listeners.write().unwrap().remove(&id);
 				}
 				Err(RecvError::Lagged(skipped)) => {
 					warn!(
