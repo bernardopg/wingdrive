@@ -557,9 +557,6 @@ pub async fn run_processing_phase(
 	// Discovery can have taken minutes, and a location added meanwhile owns its folder.
 	state.boundaries = load_boundaries(ctx, location_id, location_root_path).await?;
 	change_detector.skip_nested(&state.boundaries);
-	if let Some(presence) = &presence {
-		change_detector.never_moved(|path| is_on_away_disk(path, presence.away()));
-	}
 
 	state.entry_id_cache.extend(change_detector.directory_ids());
 
@@ -572,6 +569,16 @@ pub async fn run_processing_phase(
 		all_entries.extend(batch);
 	}
 	all_entries.retain(|entry| !state.boundaries.hide(&entry.path));
+
+	if !is_cloud_path && location_root_path != location_actual_path {
+		let top = nesting::tree_top(ctx.library_db(), location_entry_id).await?;
+		change_detector
+			.load_moved_here(ctx.library_db(), top, &all_entries)
+			.await?;
+	}
+	if let Some(presence) = &presence {
+		change_detector.never_moved(|path| is_on_away_disk(path, presence.away()));
+	}
 
 	all_entries.sort_by(|a, b| {
 		let a_depth = a.path.components().count();
