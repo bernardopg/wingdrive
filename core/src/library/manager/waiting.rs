@@ -36,6 +36,8 @@ struct Wait {
 	next_try: Instant,
 	/// What was in a folder that appeared, when somebody last looked.
 	arriving: Option<folder::Contents>,
+	/// The log already says why it does not open.
+	is_reported: bool,
 }
 
 #[derive(Default)]
@@ -64,26 +66,29 @@ impl Waiting {
 			pause: FIRST_PAUSE,
 			next_try: Instant::now() + FIRST_PAUSE,
 			arriving: None,
+			is_reported: false,
 		});
 		self.added.notify_one();
 	}
 
-	/// Adds a library that appeared in the folder.
-	pub(super) fn add_arriving(&self, key: PathBuf, path: &Path, contents: folder::Contents) {
+	/// Adds a library that appeared in the folder. The task looks at what is in it, which can
+	/// take a while, so the caller does not wait for that.
+	pub(super) fn add_arriving(&self, key: PathBuf, path: &Path) {
 		self.list().insert(
 			key,
 			Wait {
 				path: path.to_path_buf(),
 				pause: FIRST_PAUSE,
 				next_try: Instant::now() + COPY_PAUSE,
-				arriving: Some(contents),
+				arriving: Some(Default::default()),
+				is_reported: false,
 			},
 		);
 		self.added.notify_one();
 	}
 
 	fn arriving(&self, key: &Path) -> Option<folder::Contents> {
-		self.list().get(key)?.arriving
+		self.list().get(key)?.arriving.clone()
 	}
 
 	/// Looks at a library that appeared once more after a pause, if it is still on the list.
@@ -94,6 +99,13 @@ impl Waiting {
 			wait.next_try = Instant::now() + COPY_PAUSE;
 			wait.arriving = Some(contents);
 		}
+	}
+
+	/// Whether nobody asked this about the library before, since it is on the list.
+	fn is_first_report(&self, key: &Path) -> bool {
+		self.list()
+			.get_mut(key)
+			.is_some_and(|wait| !std::mem::replace(&mut wait.is_reported, true))
 	}
 
 	/// Whether the library was on the list.
@@ -215,7 +227,7 @@ impl LibraryManager {
 			}
 			Ok(State::Unfinished | State::Library) => {}
 			Err(e) => {
-				debug!("Cannot look at {:?}: {}", path, e);
+				self.cannot_open(key, path, e.into()).await;
 				return None;
 			}
 		}
@@ -235,9 +247,26 @@ impl LibraryManager {
 				None
 			}
 			Err(e) => {
-				debug!("Cannot lock {:?}: {}", path, e);
+				self.cannot_open(key, path, e).await;
 				None
 			}
+		}
+	}
+
+	/// Says once in the log why a library does not open.
+	///
+	/// A server that does not answer can do so later. But no pause gives this user the right
+	/// to a file, so that library leaves the list, and the clients hear of it.
+	async fn cannot_open(&self, key: &Path, path: &Path, error: LibraryError) {
+		let is_final = matches!(&error, LibraryError::IoError(e)
+			if matches!(e.kind(), ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem));
+		if is_final {
+			self.waiting.remove(key);
+			self.report_load_failure(path, &error).await;
+		} else if self.waiting.is_first_report(key) {
+			warn!("Cannot open {:?} yet, trying again: {}", path, error);
+		} else {
+			debug!("Cannot open {:?} yet: {}", path, error);
 		}
 	}
 
@@ -253,11 +282,27 @@ impl LibraryManager {
 			return false;
 		}
 		match folder::contents(path).await {
-			Ok(now) if now == before => false,
-			// An error is a file that went away meanwhile.
-			now => {
-				self.waiting.changed_again(key, now.unwrap_or_default());
+			Ok(now) if now == before => {
+				if let Some((unreadable, reason)) = now.unreadable {
+					warn!(
+						"Cannot look into {:?}: {}. The library opens without it.",
+						unreadable, reason
+					);
+				}
+				false
+			}
+			Ok(now) => {
+				self.waiting.changed_again(key, now);
 				true
+			}
+			// A file went away meanwhile.
+			Err(e) if e.kind() == ErrorKind::NotFound => {
+				self.waiting.changed_again(key, Default::default());
+				true
+			}
+			Err(e) => {
+				warn!("Cannot tell whether {:?} is complete: {}", path, e);
+				false
 			}
 		}
 	}
@@ -362,7 +407,7 @@ mod tests {
 	async fn a_library_that_is_copied_gets_another_look_and_no_longer_pause() {
 		let waiting = Waiting::default();
 		let path = Path::new("/libraries/Copied.winglibrary");
-		waiting.add_arriving(path.to_path_buf(), path, Default::default());
+		waiting.add_arriving(path.to_path_buf(), path);
 		for _ in 0..10 {
 			let asked = Instant::now();
 			waiting.next_try().await;
@@ -371,6 +416,8 @@ mod tests {
 			assert!(waiting.arriving(path).is_some());
 			waiting.changed_again(path, Default::default());
 		}
+		assert!(waiting.is_first_report(path));
+		assert!(!waiting.is_first_report(path), "the log says it twice");
 		// Opened and closed by the user while somebody looked.
 		waiting.remove(path);
 		waiting.changed_again(path, Default::default());

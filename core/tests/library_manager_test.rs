@@ -875,3 +875,39 @@ async fn a_library_opens_when_it_is_copied_completely() -> TestResult {
 	core.shutdown().await?;
 	Ok(())
 }
+
+/// A disk has files that only root may read, and so can a copy.
+///
+/// Root may read them all, so there the library opens in any case.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_library_opens_without_what_nobody_may_read() -> TestResult {
+	use std::os::unix::fs::PermissionsExt;
+
+	let temp = TempDir::new()?;
+	let core = new_core(&temp.path().join("core")).await?;
+	let library = create(&core, "Partly Private").await?;
+	let (id, path) = (library.id(), library.path().to_path_buf());
+	drop(library);
+	core.libraries.close_library(id).await?;
+	let away = temp.path().join("away");
+	std::fs::rename(&path, &away)?;
+	let mode = |mode| std::fs::Permissions::from_mode(mode);
+	for name in ["lost+found", "private"] {
+		std::fs::create_dir(away.join(name))?;
+		std::fs::set_permissions(away.join(name), mode(0o000))?;
+	}
+
+	let mut events = core.events.subscribe();
+	std::fs::rename(&away, &path)?;
+	next_event(&mut events, |event| match event {
+		Event::LibraryOpened { id: opened, .. } if opened == id => Some(()),
+		_ => None,
+	})
+	.await;
+	core.shutdown().await?;
+	for name in ["lost+found", "private"] {
+		std::fs::set_permissions(path.join(name), mode(0o755))?;
+	}
+	Ok(())
+}

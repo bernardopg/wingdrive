@@ -348,3 +348,33 @@ async fn a_copy_that_goes_on_changes_the_contents() {
 		before = after;
 	}
 }
+
+/// Root reads both, so there this only shows that the rest counts.
+#[tokio::test]
+async fn what_nobody_may_read_does_not_hide_the_rest() {
+	let (_dir, path) = folder_with(&[CONFIG_FILENAME, "logs/a", "lost+found/x", "private/x"]);
+	let before = contents(&path).await.unwrap();
+	assert_eq!(before.unreadable, None);
+	fs::write(path.join("lost+found").join("y"), "found").unwrap();
+	assert_eq!(contents(&path).await.unwrap(), before, "lost+found counts");
+
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::PermissionsExt;
+
+		let private = path.join("private");
+		let allow = |mode| fs::set_permissions(&private, fs::Permissions::from_mode(mode)).unwrap();
+		allow(0o000);
+		let is_refused = fs::read_dir(&private).is_err();
+		let before = contents(&path).await.unwrap();
+		fs::write(path.join("logs").join("a"), "something more").unwrap();
+		let after = contents(&path).await.unwrap();
+		allow(0o755);
+		assert_ne!(before, after, "the rest does not count");
+		let refused = is_refused.then_some((private, io::ErrorKind::PermissionDenied));
+		assert_eq!(after.unreadable, refused);
+	}
+
+	let gone = contents(&path.join("gone")).await.unwrap_err();
+	assert_eq!(gone.kind(), io::ErrorKind::NotFound);
+}

@@ -1016,7 +1016,7 @@ impl LibraryManager {
 								}
 								Ok(State::Empty) => {
 									let key = waiting::key(&path).await;
-									self.waiting.add_arriving(key, &path, Default::default());
+									self.waiting.add_arriving(key, &path);
 									let error = LibraryError::EmptyFolder(path.clone());
 									self.report_load_failure(&path, &error).await;
 									continue;
@@ -2183,8 +2183,7 @@ impl LibraryManager {
 		}
 
 		debug!("Library {:?} appeared, looking again later", path);
-		let contents = folder::contents(path).await.unwrap_or_default();
-		self.waiting.add_arriving(key.clone(), path, contents);
+		self.waiting.add_arriving(key.clone(), path);
 		// Whoever opens or closes it here says so first and takes it off the list then, so one
 		// of the two sees the other.
 		if self.changed_here(path, event_time).await {

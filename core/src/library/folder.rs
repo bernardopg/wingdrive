@@ -112,39 +112,60 @@ fn is_mounted(_path: &Path) -> bool {
 
 /// How much is in a folder. If it is not the same a moment later, somebody still copies
 /// the library there.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Contents {
 	entries: u64,
 	bytes: u64,
 	newest: Option<SystemTime>,
+	/// The first path that this user may not look at. The rest still tells whether the
+	/// copy goes on.
+	pub(super) unreadable: Option<(PathBuf, io::ErrorKind)>,
 }
 
+/// `NotFound` means that something went away during the look, so it is not a quiet folder.
 pub(super) async fn contents(path: &Path) -> io::Result<Contents> {
 	let path = path.to_path_buf();
-	tokio::task::spawn_blocking(move || {
-		let mut found = Contents::default();
-		let mut pending = vec![path];
-		while let Some(folder) = pending.pop() {
-			for entry in fs::read_dir(folder)? {
-				let entry = entry?;
-				// Others take the lock for a moment to see whether it is free.
-				if entry.file_name() == LOCK_FILENAME {
+	tokio::task::spawn_blocking(move || contents_blocking(path))
+		.await
+		.map_err(io::Error::other)?
+}
+
+fn contents_blocking(path: PathBuf) -> io::Result<Contents> {
+	let mut found = Contents::default();
+	let mut pending = vec![path];
+	while let Some(folder) = pending.pop() {
+		let entries = match fs::read_dir(&folder) {
+			Err(e) if e.kind() != io::ErrorKind::NotFound => {
+				found.unreadable.get_or_insert((folder, e.kind()));
+				continue;
+			}
+			entries => entries?,
+		};
+		for entry in entries {
+			let entry = entry?;
+			let name = entry.file_name();
+			// Others take the lock for a moment to see whether it is free, and only root can
+			// look into the other one.
+			if name == LOCK_FILENAME || name == LOST_AND_FOUND {
+				continue;
+			}
+			let metadata = match entry.metadata() {
+				Err(e) if e.kind() != io::ErrorKind::NotFound => {
+					found.unreadable.get_or_insert((entry.path(), e.kind()));
 					continue;
 				}
-				let metadata = entry.metadata()?;
-				found.entries += 1;
-				found.newest = found.newest.max(metadata.modified().ok());
-				if metadata.is_dir() {
-					pending.push(entry.path());
-				} else {
-					found.bytes += metadata.len();
-				}
+				metadata => metadata?,
+			};
+			found.entries += 1;
+			found.newest = found.newest.max(metadata.modified().ok());
+			if metadata.is_dir() {
+				pending.push(entry.path());
+			} else {
+				found.bytes += metadata.len();
 			}
 		}
-		Ok(found)
-	})
-	.await
-	.map_err(io::Error::other)?
+	}
+	Ok(found)
 }
 
 /// Takes the library lock, which can wait for the server of a network filesystem.
