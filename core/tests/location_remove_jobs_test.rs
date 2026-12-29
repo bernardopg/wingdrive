@@ -75,3 +75,42 @@ async fn removing_a_location_cancels_its_jobs() -> anyhow::Result<()> {
 
 	harness.shutdown().await
 }
+
+/// The location manager sent a start of its own, with a type that no job has.
+#[tokio::test]
+async fn adding_a_location_announces_its_indexer_once() -> anyhow::Result<()> {
+	use wing_core::infra::{daemon::rpc::RpcServer, event::Event};
+
+	let harness = IndexingHarnessBuilder::new("location_job_started")
+		.disable_watcher()
+		.build()
+		.await?;
+	let folder = harness.create_test_location("New").await?;
+	folder.write_file("a.txt", "a").await?;
+	let mut events = harness.core.events.subscribe();
+	RpcServer::execute_json_operation(
+		"action:locations.add.input",
+		Some(harness.library.id()),
+		serde_json::json!({
+			"path": WingPath::local(folder.path()),
+			"name": "New", "mode": "Shallow", "job_policies": null,
+		}),
+		&harness.core,
+	)
+	.await
+	.map_err(|e| anyhow::anyhow!(e))?;
+
+	let mut started = Vec::new();
+	tokio::time::timeout(std::time::Duration::from_secs(60), async {
+		loop {
+			match events.recv().await.unwrap() {
+				Event::JobStarted { job_type, .. } => started.push(job_type),
+				Event::JobCompleted { job_type, .. } if job_type == "indexer" => return,
+				_ => {}
+			}
+		}
+	})
+	.await?;
+	assert_eq!(started, ["indexer"]);
+	harness.shutdown().await
+}

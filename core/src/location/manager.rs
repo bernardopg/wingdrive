@@ -307,13 +307,6 @@ impl LocationManager {
 			// Emit indexing started event
 			self.events.emit(Event::IndexingStarted { location_id });
 
-			// Get device_id before moving library
-			let device_id = library
-				.core_context()
-				.device_manager
-				.device_id()
-				.unwrap_or_else(|_| uuid::Uuid::nil());
-
 			match self
 				.start_indexing_with_context_and_path(
 					library,
@@ -328,13 +321,6 @@ impl LocationManager {
 						"Started indexing job {} for location '{}'",
 						job_id, display_name
 					);
-
-					// Emit job started event
-					self.events.emit(Event::JobStarted {
-						job_id: job_id.clone(),
-						job_type: "Indexing".to_string(),
-						device_id,
-					});
 
 					job_id
 				}
