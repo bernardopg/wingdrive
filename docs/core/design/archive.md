@@ -12,11 +12,11 @@ Archive is WingDrive's data archival system that indexes external data sources b
 
 - **Hybrid search** - Every archive source combines full-text search (SQLite FTS5) with semantic vector search (LanceDB + FastEmbed) merged via Reciprocal Rank Fusion. Find content by keywords or meaning.
 
-- **Safety screening** - Prompt Guard 2 classifies all indexed text for injection attacks before it enters the search index. Content is trust-tiered (authored, collaborative, external) and screened accordingly. Quarantined records never reach AI agents.
+- **Safety screening** - Waits for a classifier. A stub finds every text safe, so nothing is quarantined today. The parts around it work: each record has a verdict, only records found safe or flagged enter the search index, the source's list marks quarantined ones, and the trust tier of a source (authored, collaborative, external) sets how strict its screening is. The plan is to classify all indexed text for injection attacks and to keep quarantined records from AI agents. This design named Prompt Guard 2 for that. [Safety Screening of Sources](../../design/safety-screening.md) compares it with other choices.
 
 - **Schema-driven sources** - Each data source is a self-contained source with its own SQLite database, vector index, and TOML schema. Schemas auto-generate tables, foreign keys, and search indexes. Sources are portable (copy the folder, it works).
 
-- **AI-ready** - Wingbot queries archived data through structured search APIs with built-in safety metadata. No raw file access, no prompt injection risk.
+- **AI-ready** - Planned: Wingbot queries archived data through structured search APIs with built-in safety metadata, without raw file access. No assistant reads sources today. A classifier will lower the risk of prompt injection, not remove it.
 
 **Use cases:**
 
@@ -413,7 +413,7 @@ Both use the same underlying tech. The prototype's adapter categorization can be
 
 ## Safety, Classification, and Trust
 
-These concepts map well to WingDrive.
+These concepts map well to WingDrive. Trust tiers, verdicts and the mark of a quarantined record exist. The classifier behind the screening does not, see [What is Archive?](#what-is-archive).
 
 - trust tier belongs to the source metadata
 - safety verdict and quality metadata belong to source records

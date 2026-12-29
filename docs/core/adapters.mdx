@@ -362,9 +362,13 @@ inside the file for later records.
 
 ## Safety screening
 
-A text from a service may be written to give instructions to an assistant that reads it. After a
-sync, the source's safety screening reads every record that is new or whose text changed, and gives
-it a verdict:
+A text from a service may be written to give instructions to an assistant that reads it. The safety
+screening is there to find such texts, but **it has no classifier yet**. A stub finds every text safe,
+so no record is flagged or quarantined today. `docs/design/safety-screening.md` compares the choices.
+
+The parts around the classifier work and wait for it: the verdicts, the filter in the search and the
+marks in the app. `Engine::with_screener` takes a real one. After a sync, the classifier gets every
+record that is new or whose text changed, and its verdict decides where the record shows:
 
 | Verdict | Search | Lists and the open item |
 |---|---|---|
@@ -373,15 +377,13 @@ it a verdict:
 | `flagged` | found, with a warning | shown |
 | `quarantined` | never found | shown with a mark: `quarantined` in `sources.list_items`, `sources.get_item` and `sources.related` |
 
-It covers the records of every model, not only the primary one, because the app opens a comment as
-it opens an issue. It reads everything the app can show of a record: the search fields, the fields
-shown as title, text, subtitle and date, and the `external_id`. A text that a search does not index
-is screened too.
+It gets the records of every model, not only the primary one, because the app opens a comment as
+it opens an issue. It gets everything the app can show of a record: the search fields, the fields
+shown as title, text, subtitle and date, and the `external_id`, also a text that a search does not
+index.
 
 Rules and limits:
 
-- **The classifier is a stub.** It finds every text safe, so nothing is quarantined yet. The
-  verdicts, the marks and the search work with a real one, which `Engine::with_screener` takes.
 - A changed text loses its verdict and leaves the search until it is read again. Otherwise a
   service could have a harmless text approved and then put another in its place.
 - A source with `trust_tier = "authored"` holds what the person wrote. Its records become `safe`
@@ -402,9 +404,10 @@ Each source keeps two FTS5 indexes over its `[search] search_fields`. The librar
 the hits best match first, at most `limit` (50 by default, 200 at most). A hit carries the item's
 `id`, `external_id`, `title`, `subtitle`, `date` (from `date_field`), the first 280 characters of
 its `preview`, a `snippet` of the text around the match, the `source_id`, `source_name`,
-`adapter_id` and `data_type`, and `flagged` when the safety screening flagged the record. In the
-snippet, U+0002 and U+0003 wrap each matched term. `sources.get_item` returns one item with its
-whole preview, or `null` when the source has no such item.
+`adapter_id` and `data_type`, and `flagged`, which stays false until the
+[safety screening](#safety-screening) has a classifier. In the snippet, U+0002 and U+0003 wrap each
+matched term. `sources.get_item` returns one item with its whole preview, or `null` when the source
+has no such item.
 
 The query is the text a person typed, not FTS5 syntax. Every word must match, and quotes, `-`, `*`
 and `OR` are searched as text. A word matches in either index. `search_index` stems words with the
@@ -444,7 +447,7 @@ one account or folder of its service, so the list is the scope of the answer. An
 | `source.last_synced` | End of the last sync that finished without an error |
 | `source.status` | `idle`, `syncing`, or `error` when the last sync failed or was interrupted |
 | `source.stale` | The last sync failed or none finished, so changes may be missing |
-| `source.progress` | While a sync runs: `phase` is `importing` with the items stored so far in `done`, then `screening` with the records checked in `done` and all of them in `total`. An adapter does not say how much it will send, so an import has no `total` |
+| `source.progress` | While a sync runs: `phase` is `importing` with the items stored so far in `done`, then `screening` with the records that have a verdict in `done` and all of them in `total`. An adapter does not say how much it will send, so an import has no `total` |
 
 The app shows the progress in place of the item count until a source has finished its first import,
 because "0 items" would read as an empty service. Counts of 3.20 and earlier, which added the records
@@ -454,8 +457,9 @@ A sync that fails still makes the items it had stored searchable. A daemon that 
 library again. `sources.list` and
 `sources.get` return the same `source` fields.
 
-Only records the safety screening let into the index match: a quarantined record is stored but
-never returned. A deleted source returns no hits. A library that never had a source answers with
+Only records with the verdict `safe` or `flagged` are in the index and match. A quarantined record is
+stored but never returned, and there is none until the [safety screening](#safety-screening) has a
+classifier. A deleted source returns no hits. A library that never had a source answers with
 no hits and creates no archive.
 
 An adapter update may add models, fields, relations and search fields; it may not remove or retype
@@ -490,7 +494,8 @@ When both models declare the same `many_to_many`, they share one table that does
 linked whom, and both sides show `links_to`. A relation without records has no group, and a record
 that points at itself is not related to itself.
 
-A record that the [safety screening](#safety-screening) found dangerous has `quarantined` set.
+A record that the [safety screening](#safety-screening) quarantined has `quarantined` set. None has
+it until there is a classifier.
 
 A group also carries the `model`, a `label`, a `count` and its first `items` in the order they
 arrived. The label is the model's name in words: `pull_request` gives `Pull requests`. The app

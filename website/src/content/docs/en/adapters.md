@@ -78,7 +78,9 @@ Below its text, an item lists the records related to it: the comments of an issu
 <figcaption>An item opened from the search.</figcaption>
 </figure>
 
-Every word you type must match, and the start of a word is enough: `tomat` finds *tomatoes*. Items that the safety screening quarantined are never found. In the source's list they carry the mark *Quarantined*.
+Every word you type must match, and the start of a word is enough: `tomat` finds *tomatoes*.
+
+A text from a service can hide instructions for an AI assistant. WingDrive is prepared to keep such items out of the search and to mark them *Quarantined* in the source's list, but **nothing is quarantined yet**: the check that reads the texts is still a placeholder that lets every item pass.
 
 ## What adapters can access
 
