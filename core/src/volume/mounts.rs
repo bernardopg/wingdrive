@@ -12,9 +12,11 @@ use std::path::{Path, PathBuf};
 /// One mounted filesystem: a line of `/proc/self/mountinfo`, or an entry of `getfsstat`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mount {
-	/// Unique while the filesystem stays mounted. On Linux, mounting the same disk again gives
-	/// another one.
+	/// Unique among the filesystems mounted at one moment. Linux gives the number of a filesystem
+	/// that left to the next one, see [`MountTable::with_serial`].
 	id: u64,
+	/// `None` where nobody asked for it, or where the kernel has none.
+	serial: Option<u64>,
 	parent: u64,
 	device: (u32, u32),
 	/// Mounted from a device of this computer, not from the network or a FUSE program.
@@ -72,6 +74,30 @@ impl MountTable {
 				.is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
 	}
 
+	/// `mount` with a number that no other mount gets until the computer restarts.
+	///
+	/// A disk that takes the mount point of another one can also get its mount ID and its device
+	/// number, and then the two have equal lines in the table. This looks at the mount point, so
+	/// ask it only of a filesystem that answers.
+	pub fn with_serial(&self, mount: &Mount) -> Mount {
+		Mount {
+			// Linux 6.8 counts mounts. Linux 5.15 counts disks, which does not tell a disk from
+			// itself when it was away for a moment.
+			serial: mount_number(&mount.point).or_else(|| self.disk_number(mount)),
+			..mount.clone()
+		}
+	}
+
+	/// The kernel adds one for each disk that is connected and each medium that is inserted.
+	fn disk_number(&self, mount: &Mount) -> Option<u64> {
+		let (major, minor) = mount.device;
+		let device = self.block_devices.join(format!("{major}:{minor}"));
+		// A partition is a folder inside the one of its disk, and only the disk has the number.
+		let number = std::fs::read_to_string(device.join("diskseq"))
+			.or_else(|_| std::fs::read_to_string(device.join("../diskseq")));
+		number.ok()?.trim().parse().ok()
+	}
+
 	/// A filesystem mounted over a folder hides the ones mounted below that folder before.
 	fn is_reachable(&self, mount: &Mount) -> bool {
 		let mut current = mount;
@@ -92,6 +118,33 @@ impl MountTable {
 		}
 		true
 	}
+}
+
+#[cfg(target_os = "linux")]
+fn mount_number(point: &Path) -> Option<u64> {
+	use std::os::unix::ffi::OsStrExt;
+
+	let point = std::ffi::CString::new(point.as_os_str().as_bytes()).ok()?;
+	let mut answer = std::mem::MaybeUninit::<libc::statx>::zeroed();
+	// SAFETY: `point` ends in NUL and `answer` has room for the whole structure.
+	let failed = unsafe {
+		libc::statx(
+			libc::AT_FDCWD,
+			point.as_ptr(),
+			libc::AT_NO_AUTOMOUNT | libc::AT_STATX_DONT_SYNC,
+			libc::STATX_MNT_ID_UNIQUE,
+			answer.as_mut_ptr(),
+		)
+	};
+	// SAFETY: every bit pattern is a valid `statx`, and it was zeroed.
+	let answer = unsafe { answer.assume_init() };
+	// An older kernel ignores the question, or answers with the ID that it gives again.
+	(failed == 0 && answer.stx_mask & libc::STATX_MNT_ID_UNIQUE != 0).then_some(answer.stx_mnt_id)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn mount_number(_point: &Path) -> Option<u64> {
+	None
 }
 
 #[cfg(target_os = "linux")]
@@ -158,6 +211,7 @@ fn nest(filesystems: impl Iterator<Item = ([u32; 2], bool, PathBuf)>) -> Vec<Mou
 			.map_or(0, |mount| mount.id);
 		mounts.push(Mount {
 			id: u64::from(device) << 32 | u64::from(kind),
+			serial: None,
 			parent,
 			device: (0, 0),
 			is_local_disk,
@@ -180,6 +234,7 @@ fn parse(table: &str) -> Vec<Mount> {
 			let source = fields.skip_while(|field| *field != "-").nth(2)?;
 			Some(Mount {
 				id,
+				serial: None,
 				parent,
 				device: (major.parse().ok()?, minor.parse().ok()?),
 				is_local_disk: source.starts_with("/dev/"),
@@ -296,6 +351,37 @@ not a mount
 		assert!(!table.lost_its_device(share));
 		std::fs::create_dir(devices.path().join("8:17")).unwrap();
 		assert!(!table.lost_its_device(usb));
+	}
+
+	/// Before Linux 6.8 the disk says whether it is another one: on its own when the whole disk
+	/// is mounted, through its folder when a partition is.
+	#[cfg(unix)]
+	#[test]
+	fn a_disk_has_a_number_that_the_next_one_does_not_get() {
+		let system = tempfile::tempdir().unwrap();
+		let folder = system.path().join("devices/sdb");
+		std::fs::create_dir_all(folder.join("sdb1")).unwrap();
+		std::fs::create_dir(system.path().join("block")).unwrap();
+		let mut table = table(DISKS);
+		table.block_devices = system.path().join("block");
+		let link = |name| {
+			let link = system.path().join("block").join(name);
+			std::os::unix::fs::symlink(folder.join("sdb1"), link).unwrap();
+		};
+		let usb = table.holder(Path::new("/media/ana/My Drive")).unwrap();
+		assert_eq!(table.disk_number(usb), None);
+		link("8:17");
+		assert_eq!(table.disk_number(usb), None, "a kernel without the number");
+		let plug_in = |number: &str| std::fs::write(folder.join("diskseq"), number).unwrap();
+		plug_in("11\n");
+		let first = table.with_serial(usb);
+		assert_eq!(first, table.with_serial(usb));
+		plug_in("12\n");
+		let second = table.with_serial(usb);
+		assert_eq!((first.serial, second.serial), (Some(11), Some(12)));
+		assert_ne!(first, second);
+		let share = table.holder(Path::new("/home/ana/nas")).unwrap();
+		assert_eq!(table.with_serial(share), *share);
 	}
 
 	#[cfg(target_os = "linux")]

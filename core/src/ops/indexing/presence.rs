@@ -149,13 +149,16 @@ impl Presence {
 		let (Some(before), Some(now)) = (&mut self.seen, now) else {
 			return Ok(());
 		};
-		if before.root.0 != now.root.0 {
+		let same = |(mount, disk): &(Mount, Disk), (other, seen): &(Mount, Disk)| {
+			mount == other && disk.is(seen)
+		};
+		if !same(&before.root, &now.root) {
 			return Err(Unavailable {
 				root: self.root.clone(),
 				reason: "its disk was disconnected meanwhile".into(),
 			});
 		}
-		let left = |disk: &(Mount, Disk)| !now.nested.iter().any(|(mount, _)| *mount == disk.0);
+		let left = |disk: &(Mount, Disk)| !now.nested.iter().any(|seen| same(disk, seen));
 		for (_, disk) in before.nested.extract_if(.., |disk| left(disk)) {
 			self.away.push(disk.point.clone());
 			self.missing.push(disk);
@@ -300,16 +303,14 @@ fn read_root(root: &Path) -> io::Result<Option<Seen>> {
 		return Ok(None);
 	};
 	let real = root.canonicalize()?;
-	let with_disk = |mount: &Mount| {
-		let disk = Disk {
-			point: mount.point.clone(),
-			// Only local disks carry the file, and asking a share can take forever.
-			id: mount
-				.is_local_disk
-				.then(|| volume_id(&mount.point))
-				.flatten(),
-		};
-		(mount.clone(), disk)
+	// Only local disks carry the file, and asking a share can take forever.
+	let local = |mount: &Mount| mount.is_local_disk.then(|| table.with_serial(mount));
+	let disk = |mount: &Mount| Disk {
+		point: mount.point.clone(),
+		id: mount
+			.is_local_disk
+			.then(|| volume_id(&mount.point))
+			.flatten(),
 	};
 	let mount = table
 		.holder(&real)
@@ -318,11 +319,12 @@ fn read_root(root: &Path) -> io::Result<Option<Seen>> {
 		return Err(io::Error::other("its disk was removed"));
 	}
 	Ok(Some(Seen {
-		root: with_disk(mount),
+		// Its folder has just answered, so this asks also when it is a share.
+		root: (table.with_serial(mount), disk(mount)),
 		nested: table
 			.below(&real)
 			.filter(|mount| !table.lost_its_device(mount))
-			.map(with_disk)
+			.map(|mount| (local(mount).unwrap_or_else(|| mount.clone()), disk(mount)))
 			.collect(),
 	}))
 }
@@ -476,6 +478,14 @@ mod tests {
 		presence.recheck().await.unwrap();
 		assert!(presence.is_away(&nested.join("photo.jpg")));
 		assert_eq!(presence.away(), [nested]);
+
+		// The identity file says it where the mount table does not.
+		let seen = presence.seen.as_mut().unwrap();
+		let disk = std::mem::replace(&mut seen.root.1.id, Some(Uuid::from_u128(1)));
+		let error = presence.recheck().await.unwrap_err();
+		assert!(error.to_string().contains("disconnected"));
+		presence.seen.as_mut().unwrap().root.1.id = disk;
+		presence.recheck().await.unwrap();
 
 		let other = MountTable::read().unwrap();
 		let other = other.holder(Path::new("/proc")).unwrap().clone();
