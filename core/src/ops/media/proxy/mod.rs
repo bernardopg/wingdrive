@@ -17,7 +17,7 @@ pub use action::GenerateProxyAction;
 pub use config::{ProxyJobConfig, ProxyResolution, ProxyVariantConfig, ProxyVariants};
 pub use error::{ProxyError, ProxyResult};
 pub use generator::{ProxyGenerator, ProxyInfo};
-pub use hardware::{detect_hardware_accel, HardwareAccel};
+pub use hardware::{working_encoder, HardwareAccel};
 pub use job::ProxyJob;
 pub use processor::ProxyProcessor;
 pub use state::{ProxyPhase, ProxyState};
@@ -59,8 +59,8 @@ pub(crate) fn is_proxy_supported(
 /// * `content_uuid` - The UUID of the content identity
 /// * `video_path` - The filesystem path to the video file
 /// * `variants` - The proxy variants to generate
-/// * `use_hardware_accel` - Whether to use hardware acceleration if available
-/// * `regenerate` - Whether to regenerate existing proxies
+/// * `use_hardware_accel` - Whether to use a hardware encoder when one works on this device
+/// * `regenerate` - Makes proxies again that exist already
 ///
 /// # Returns
 /// Number of proxies successfully generated
@@ -103,7 +103,12 @@ pub async fn generate_proxy_for_file(
 		};
 
 		// Generate proxy using generator
-		let generator = ProxyGenerator::new(variant_config.clone(), use_hardware_accel);
+		let hardware = if use_hardware_accel {
+			working_encoder().await
+		} else {
+			None
+		};
+		let generator = ProxyGenerator::new(variant_config.clone(), hardware);
 
 		match generator.generate(video_path, draft.path()).await {
 			Ok(proxy_info) => {
