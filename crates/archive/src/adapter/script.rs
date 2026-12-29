@@ -354,14 +354,22 @@ pub enum SyncOperation {
 
 impl SyncOperation {
 	/// Parse a single JSONL line into a SyncOperation.
+	///
+	/// The error never quotes the line. It holds what the service sent, and errors go to the log.
 	pub fn parse_line(line: &str) -> Result<Self> {
 		let line = line.trim();
 		if line.is_empty() {
 			return Err(Error::AdapterSync("empty JSONL line".into()));
 		}
 
-		let value: serde_json::Value = serde_json::from_str(line)
-			.map_err(|e| Error::AdapterSync(format!("invalid JSON: {e}")))?;
+		let value: serde_json::Value = serde_json::from_str(line).map_err(|e| {
+			// The message of serde can quote the text, its kind and position cannot.
+			let kind = match e.classify() {
+				serde_json::error::Category::Eof => "it ends too early",
+				_ => "a syntax error",
+			};
+			Error::AdapterSync(format!("invalid JSON: {kind} at column {}", e.column()))
+		})?;
 
 		let obj = value
 			.as_object()
@@ -459,10 +467,9 @@ impl SyncOperation {
 					.to_string(),
 			})
 		} else {
-			Err(Error::AdapterSync(format!(
-				"unknown JSONL operation: {}",
-				serde_json::to_string(&value).unwrap_or_default()
-			)))
+			Err(Error::AdapterSync(
+				"the JSON object names no operation".into(),
+			))
 		}
 	}
 }
@@ -806,7 +813,7 @@ async fn store_output(
 		let operation = match SyncOperation::parse_line(&line) {
 			Ok(operation) => operation,
 			Err(e) => {
-				tracing::warn!(line = %line, error = %e, "failed to parse JSONL line");
+				tracing::warn!(length = line.len(), error = %e, "a line of the adapter is no operation");
 				continue;
 			}
 		};
