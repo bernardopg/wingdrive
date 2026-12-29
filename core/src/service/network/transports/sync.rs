@@ -6,7 +6,13 @@
 use crate::{
 	infra::sync::NetworkTransport,
 	library::access::Action,
-	service::network::{protocol::sync::messages::SyncMessage, NetworkingError},
+	service::network::{
+		protocol::{
+			frame,
+			sync::{frames, messages::SyncMessage},
+		},
+		NetworkingError,
+	},
 };
 use anyhow::Result;
 use std::sync::Arc;
@@ -70,7 +76,7 @@ impl NetworkTransport for NetworkingService {
 		);
 
 		// 2. Serialize message to bytes
-		let bytes = serde_json::to_vec(&message)
+		let messages = frames::encode_message(&message)
 			.map_err(|e| anyhow::anyhow!("Failed to serialize sync message: {}", e))?;
 
 		// 3. Get or create connection (with caching for massive performance improvement)
@@ -133,36 +139,33 @@ impl NetworkTransport for NetworkingService {
 			new_conn
 		};
 
-		// Open a unidirectional stream and send the message
-		let mut send = conn
-			.open_uni()
-			.await
-			.map_err(|e| anyhow::anyhow!("Failed to open stream: {}", e))?;
+		// The multiplexer reads one message from each stream.
+		for bytes in &messages {
+			let mut send = conn
+				.open_uni()
+				.await
+				.map_err(|e| anyhow::anyhow!("Failed to open stream: {}", e))?;
 
-		// Write length prefix (required by multiplexer)
-		let len = bytes.len() as u32;
-		send.write_all(&len.to_be_bytes())
-			.await
-			.map_err(|e| anyhow::anyhow!("Failed to write length prefix: {}", e))?;
+			frame::write_frame(&mut send, bytes, frame::MAX_MESSAGE)
+				.await
+				.map_err(|e| {
+					warn!(
+						device_uuid = %target_device,
+						error = %e,
+						"Failed to write sync message to stream"
+					);
+					anyhow::anyhow!("Failed to write message: {}", e)
+				})?;
 
-		// Write message bytes
-		send.write_all(&bytes).await.map_err(|e| {
-			warn!(
-				device_uuid = %target_device,
-				error = %e,
-				"Failed to write sync message to stream"
+			send.finish()
+				.map_err(|e| anyhow::anyhow!("Failed to finish stream: {}", e))?;
+
+			tracing::info!(
+				"Sync message sent successfully to device {} ({} bytes via uni stream)",
+				target_device,
+				bytes.len()
 			);
-			anyhow::anyhow!("Failed to write message: {}", e)
-		})?;
-
-		send.finish()
-			.map_err(|e| anyhow::anyhow!("Failed to finish stream: {}", e))?;
-
-		tracing::info!(
-			"Sync message sent successfully to device {} ({} bytes via uni stream)",
-			target_device,
-			bytes.len()
-		);
+		}
 
 		Ok(())
 	}
@@ -175,7 +178,6 @@ impl NetworkTransport for NetworkingService {
 		target_device: Uuid,
 		request: SyncMessage,
 	) -> Result<SyncMessage> {
-		use tokio::io::{AsyncReadExt, AsyncWriteExt};
 		use tokio::time::{timeout, Duration};
 
 		// Look up NodeId for device UUID
@@ -271,11 +273,7 @@ impl NetworkTransport for NetworkingService {
 		let req_bytes = serde_json::to_vec(&request)
 			.map_err(|e| anyhow::anyhow!("Failed to serialize sync request: {}", e))?;
 
-		let len = req_bytes.len() as u32;
-		send.write_all(&len.to_be_bytes())
-			.await
-			.map_err(|e| anyhow::anyhow!("Failed to send length: {}", e))?;
-		send.write_all(&req_bytes)
+		frame::write_frame(&mut send, &req_bytes, frame::MAX_MESSAGE)
 			.await
 			.map_err(|e| anyhow::anyhow!("Failed to send request: {}", e))?;
 
@@ -287,19 +285,10 @@ impl NetworkTransport for NetworkingService {
 
 		// Read response with timeout
 		let result = timeout(Duration::from_secs(60), async {
-			let mut len_buf = [0u8; 4];
-			recv.read_exact(&mut len_buf)
+			frame::read_frame(&mut recv, frames::answer_limit(&request))
 				.await
-				.map_err(|e| anyhow::anyhow!("Failed to read response length: {}", e))?;
-			let resp_len = u32::from_be_bytes(len_buf) as usize;
-
-			debug!("Receiving sync response of {} bytes", resp_len);
-
-			let mut resp_buf = vec![0u8; resp_len];
-			recv.read_exact(&mut resp_buf)
-				.await
-				.map_err(|e| anyhow::anyhow!("Failed to read response: {}", e))?;
-			Ok::<_, anyhow::Error>(resp_buf)
+				.map_err(|e| anyhow::anyhow!("Failed to read response: {}", e))?
+				.ok_or_else(|| anyhow::anyhow!("The peer closed the stream without a response"))
 		})
 		.await;
 
@@ -315,7 +304,7 @@ impl NetworkTransport for NetworkingService {
 		};
 
 		// Deserialize response
-		let response: SyncMessage = serde_json::from_slice(&resp_buf)
+		let response: SyncMessage = frame::parse_json(&resp_buf)
 			.map_err(|e| anyhow::anyhow!("Failed to deserialize sync response: {}", e))?;
 
 		debug!(

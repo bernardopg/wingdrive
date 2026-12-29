@@ -31,7 +31,6 @@ use crate::{
 		NetworkingError, Result,
 	},
 };
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AccessMessage {
@@ -71,12 +70,8 @@ fn read(records: Vec<String>) -> Vec<Record> {
 		.collect()
 }
 
-/// Largest message about access. It holds one part of the records and the digests
-/// of 80,000, which is ten keys that signed all they can.
-pub(super) const MAX_ACCESS: usize = 12 * 1024 * 1024;
-
 /// Text of records in one message. As JSON it takes at most twice as much, which
-/// leaves room for the digests below [`MAX_ACCESS`].
+/// leaves room for the digests in [`MAX_ACCESS`](super::frame::MAX_ACCESS).
 const PART: usize = 2 * 1024 * 1024;
 
 /// Offers to one device in a row. Each one moves at least one part.
@@ -421,7 +416,7 @@ pub async fn greet(context: &Arc<CoreContext>, device_id: Uuid) {
 
 #[cfg(test)]
 mod tests {
-	use super::*;
+	use super::{super::frame::MAX_ACCESS, *};
 	use crate::library::access::record::{Key, Statement, Subject};
 
 	const LIBRARY: Uuid = Uuid::from_u128(5);

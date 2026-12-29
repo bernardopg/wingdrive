@@ -4,14 +4,17 @@
 //! Solves the problem of multiple libraries trying to register sync handlers
 //! when the protocol registry only allows one handler per protocol name.
 
-use super::{handler::SyncProtocolHandler, messages::SyncMessage};
+use super::{frames, handler::SyncProtocolHandler, messages::SyncMessage};
 use crate::{
 	context::CoreContext,
 	library::access::{authorize, Action, Refused, Resource},
 	service::{
 		network::{
 			device::{DeviceRegistry, DeviceState, PairedPeer},
-			protocol::ProtocolEvent,
+			protocol::{
+				frame::{self, FrameError},
+				ProtocolEvent,
+			},
 			NetworkingError, Result,
 		},
 		sync::{peer::PeerSync, BackfillManager},
@@ -225,8 +228,6 @@ impl crate::service::network::protocol::ProtocolHandler for SyncMultiplexer {
 		mut recv: Box<dyn tokio::io::AsyncRead + Send + Unpin>,
 		remote_node_id: iroh::EndpointId,
 	) {
-		use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
 		// Map node_id to the paired device behind it
 		let from_device = {
 			let registry = self.device_registry.read().await;
@@ -246,25 +247,18 @@ impl crate::service::network::protocol::ProtocolHandler for SyncMultiplexer {
 			}
 		};
 
-		// Read request with length prefix
-		let mut len_buf = [0u8; 4];
-		if let Err(e) = recv.read_exact(&mut len_buf).await {
-			tracing::debug!(
-				"SyncMultiplexer: Failed to read length (likely connection test): {}",
-				e
-			);
-			return;
-		}
-		let req_len = u32::from_be_bytes(len_buf) as usize;
-
-		let mut req_buf = vec![0u8; req_len];
-		if let Err(e) = recv.read_exact(&mut req_buf).await {
-			tracing::error!("SyncMultiplexer: Failed to read request: {}", e);
-			return;
-		}
+		let req_buf = match frame::read_frame(&mut recv, frame::MAX_MESSAGE).await {
+			Ok(Some(request)) => request,
+			// A peer opens a stream without a message to test the connection.
+			Ok(None) | Err(FrameError::Io(_)) => return,
+			Err(e) => {
+				warn!(%from_device, error = %e, "SyncMultiplexer: Refused a sync stream");
+				return;
+			}
+		};
 
 		// Deserialize to get library_id
-		let message: SyncMessage = match serde_json::from_slice(&req_buf) {
+		let message: SyncMessage = match frame::parse_json(&req_buf) {
 			Ok(msg) => msg,
 			Err(e) => {
 				tracing::error!("SyncMultiplexer: Failed to deserialize: {}", e);
@@ -272,7 +266,10 @@ impl crate::service::network::protocol::ProtocolHandler for SyncMultiplexer {
 			}
 		};
 
+		drop(req_buf);
+
 		let library_id = message.library_id();
+		let limit = frames::answer_limit(&message);
 		tracing::debug!(
 			"SyncMultiplexer: Routing message for library {} from device {}",
 			library_id,
@@ -290,24 +287,16 @@ impl crate::service::network::protocol::ProtocolHandler for SyncMultiplexer {
 
 		// Send response if needed
 		if let Some(response) = response_opt {
-			let resp_bytes = match serde_json::to_vec(&response) {
+			let resp_bytes = match frames::encode_answer(response, limit) {
 				Ok(bytes) => bytes,
 				Err(e) => {
 					tracing::error!("SyncMultiplexer: Failed to serialize response: {}", e);
 					return;
 				}
 			};
-
-			let len = resp_bytes.len() as u32;
-			if let Err(e) = send.write_all(&len.to_be_bytes()).await {
-				tracing::error!("SyncMultiplexer: Failed to send response length: {}", e);
-				return;
-			}
-			if let Err(e) = send.write_all(&resp_bytes).await {
+			if let Err(e) = frame::write_frame(&mut send, &resp_bytes, limit).await {
 				tracing::error!("SyncMultiplexer: Failed to send response: {}", e);
-				return;
 			}
-			let _ = send.flush().await;
 		}
 	}
 

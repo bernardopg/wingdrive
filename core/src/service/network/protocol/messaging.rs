@@ -1,7 +1,10 @@
 //! Basic messaging protocol handler
 
 use super::{
-	access::AccessMessage, device_messages::DeviceMessage, library_messages::LibraryMessage,
+	access::AccessMessage,
+	device_messages::DeviceMessage,
+	frame::{self, FrameError, MAX_ACCESS, MAX_MESSAGE},
+	library_messages::LibraryMessage,
 	ProtocolEvent, ProtocolHandler,
 };
 use crate::library::{
@@ -18,11 +21,6 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::RwLock;
 use uuid::Uuid;
-
-/// Largest message frame either side reads. The length prefix comes from the
-/// peer, and unpaired nodes may open messaging streams, so it is checked
-/// before the buffer is allocated.
-const MAX_MESSAGE_SIZE: usize = 16 * 1024 * 1024;
 
 /// How long a request waits for a connection, and then for its reply.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -96,6 +94,16 @@ pub enum Message {
 	Device(DeviceMessage),
 	/// Who may use a library
 	Access(AccessMessage),
+}
+
+impl Message {
+	/// The largest frame for this message, and for the answer to it.
+	fn limit(&self) -> usize {
+		match self {
+			Self::Access(_) => MAX_ACCESS,
+			_ => MAX_MESSAGE,
+		}
+	}
 }
 
 impl MessagingProtocolHandler {
@@ -1076,7 +1084,6 @@ impl MessagingProtocolHandler {
 		envelope: &Message,
 		reply_timeout: Duration,
 	) -> Result<Message> {
-		use tokio::io::{AsyncReadExt, AsyncWriteExt};
 		use tokio::time::timeout;
 
 		// Get or create cached connection
@@ -1085,13 +1092,8 @@ impl MessagingProtocolHandler {
 		})?;
 
 		let msg_data = serde_json::to_vec(envelope).map_err(NetworkingError::Serialization)?;
-		if msg_data.len() > MAX_MESSAGE_SIZE {
-			return Err(NetworkingError::Protocol(format!(
-				"Message of {} bytes exceeds the {} byte limit",
-				msg_data.len(),
-				MAX_MESSAGE_SIZE
-			)));
-		}
+		let limit = envelope.limit();
+		frame::check_size(&msg_data, limit)?;
 
 		let cached = self.open_connection(node_id).await.is_some();
 		let conn = timeout(REQUEST_TIMEOUT, self.connect(endpoint, node_id))
@@ -1122,14 +1124,7 @@ impl MessagingProtocolHandler {
 				NetworkingError::ConnectionFailed(format!("Failed to open stream: {}", e))
 			})?;
 
-			// Send with length prefix
-			let len = msg_data.len() as u32;
-			send.write_all(&len.to_be_bytes())
-				.await
-				.map_err(|e| NetworkingError::Transport(format!("Failed to send length: {}", e)))?;
-			send.write_all(&msg_data)
-				.await
-				.map_err(|e| NetworkingError::Transport(format!("Failed to send data: {}", e)))?;
+			frame::write_frame(&mut send, &msg_data, limit).await?;
 
 			// Properly close stream (Iroh best practice)
 			send.finish().map_err(|e| {
@@ -1138,25 +1133,9 @@ impl MessagingProtocolHandler {
 
 			tracing::debug!("Message sent, waiting for response...");
 
-			let mut len_buf = [0u8; 4];
-			recv.read_exact(&mut len_buf).await.map_err(|e| {
-				NetworkingError::Transport(format!("Failed to read response length: {}", e))
-			})?;
-			let resp_len = u32::from_be_bytes(len_buf) as usize;
-			if resp_len > MAX_MESSAGE_SIZE {
-				return Err(NetworkingError::Protocol(format!(
-					"Response of {} bytes exceeds the {} byte limit",
-					resp_len, MAX_MESSAGE_SIZE
-				)));
-			}
-
-			tracing::debug!("Receiving response of {} bytes", resp_len);
-
-			let mut resp_buf = vec![0u8; resp_len];
-			recv.read_exact(&mut resp_buf).await.map_err(|e| {
-				NetworkingError::Transport(format!("Failed to read response: {}", e))
-			})?;
-			Ok::<_, NetworkingError>(resp_buf)
+			frame::read_frame(&mut recv, limit)
+				.await?
+				.ok_or_else(|| NetworkingError::Transport("Closed without a response".to_string()))
 		})
 		.await;
 
@@ -1164,7 +1143,7 @@ impl MessagingProtocolHandler {
 			NetworkingError::Transport(format!("{TIMED_OUT} after {}s", reply_timeout.as_secs()))
 		})??;
 
-		serde_json::from_slice(&resp_buf).map_err(NetworkingError::Serialization)
+		frame::parse_json(&resp_buf).map_err(NetworkingError::Serialization)
 	}
 
 	/// Handles a Wingdrop message from an authenticated device and returns
@@ -1305,35 +1284,26 @@ impl ProtocolHandler for MessagingProtocolHandler {
 		mut recv: Box<dyn tokio::io::AsyncRead + Send + Unpin>,
 		remote_node_id: EndpointId,
 	) {
-		use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
 		// Simple request-response messaging over streams
 		loop {
-			// Read message length (4 bytes)
-			let mut len_buf = [0u8; 4];
-			match recv.read_exact(&mut len_buf).await {
-				Ok(_) => {}
-				Err(_) => break, // Connection closed
-			}
-			let msg_len = u32::from_be_bytes(len_buf) as usize;
-			if msg_len > MAX_MESSAGE_SIZE {
-				tracing::warn!(
-					%remote_node_id,
-					msg_len,
-					"Closing messaging stream: frame exceeds the size limit"
-				);
-				break;
-			}
-
-			let mut msg_buf = vec![0u8; msg_len];
-			if let Err(e) = recv.read_exact(&mut msg_buf).await {
-				tracing::debug!(%remote_node_id, error = %e, "Failed to read message");
-				break;
-			}
+			let msg_buf = match frame::read_frame(&mut recv, MAX_MESSAGE).await {
+				Ok(Some(message)) => message,
+				Ok(None) | Err(FrameError::Io(_)) => break, // Connection closed
+				Err(e) => {
+					tracing::warn!(%remote_node_id, error = %e, "Closing messaging stream");
+					break;
+				}
+			};
 
 			// Deserialize and handle
-			match serde_json::from_slice::<Message>(&msg_buf) {
+			match frame::parse_json::<Message>(&msg_buf) {
 				Ok(message) => {
+					// What it is about shows only now.
+					let limit = message.limit();
+					if let Err(e) = frame::check_size(&msg_buf, limit) {
+						tracing::warn!(%remote_node_id, error = %e, "Closing messaging stream");
+						break;
+					}
 					// Process message based on type
 					let response = match &message {
 						Message::Ping { timestamp, payload } => {
@@ -1407,14 +1377,10 @@ impl ProtocolHandler for MessagingProtocolHandler {
 
 					// Send response if any
 					if !response.is_empty() {
-						let len = response.len() as u32;
-						if send.write_all(&len.to_be_bytes()).await.is_err() {
+						if let Err(e) = frame::write_frame(&mut send, &response, limit).await {
+							tracing::warn!(%remote_node_id, error = %e, "Failed to answer a message");
 							break;
 						}
-						if send.write_all(&response).await.is_err() {
-							break;
-						}
-						let _ = send.flush().await;
 					}
 				}
 				Err(e) => {

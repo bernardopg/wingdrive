@@ -13,6 +13,8 @@ use crate::{
 	},
 	service::network::{device::PairedPeer, NetworkingError, Result},
 };
+
+use super::frame::{self, FrameError, MAX_MESSAGE};
 use async_trait::async_trait;
 use iroh::EndpointId;
 use std::path::Path;
@@ -137,24 +139,16 @@ impl super::ProtocolHandler for FileDeleteProtocolHandler {
 		mut recv: Box<dyn tokio::io::AsyncRead + Send + Unpin>,
 		remote_node_id: EndpointId,
 	) {
-		use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
 		// Simple request-response over streams
 		loop {
-			// Read message length (4 bytes)
-			let mut len_buf = [0u8; 4];
-			match recv.read_exact(&mut len_buf).await {
-				Ok(_) => {}
-				Err(_) => break, // Connection closed
-			}
-			let msg_len = u32::from_be_bytes(len_buf) as usize;
-
-			// Read message
-			let mut msg_buf = vec![0u8; msg_len];
-			if let Err(e) = recv.read_exact(&mut msg_buf).await {
-				tracing::debug!(%remote_node_id, error = %e, "Failed to read a delete message");
-				break;
-			}
+			let msg_buf = match frame::read_frame(&mut recv, MAX_MESSAGE).await {
+				Ok(Some(message)) => message,
+				Ok(None) | Err(FrameError::Io(_)) => break, // Connection closed
+				Err(e) => {
+					tracing::warn!(%remote_node_id, error = %e, "Closing the delete stream");
+					break;
+				}
+			};
 
 			// Deserialize and handle
 			match rmp_serde::from_slice::<FileDeleteMessage>(&msg_buf) {
@@ -175,14 +169,12 @@ impl super::ProtocolHandler for FileDeleteProtocolHandler {
 					match rmp_serde::to_vec(&response) {
 						Ok(response_data) => {
 							// Send response
-							let len = response_data.len() as u32;
-							if send.write_all(&len.to_be_bytes()).await.is_err() {
+							if frame::write_frame(&mut send, &response_data, MAX_MESSAGE)
+								.await
+								.is_err()
+							{
 								break;
 							}
-							if send.write_all(&response_data).await.is_err() {
-								break;
-							}
-							let _ = send.flush().await;
 						}
 						Err(e) => {
 							tracing::error!(error = %e, "Failed to serialize a delete response");

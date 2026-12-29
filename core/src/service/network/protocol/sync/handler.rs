@@ -3,7 +3,7 @@
 //! Handles incoming sync messages and routes them to the appropriate
 //! PeerSync methods for processing.
 
-use super::messages::{StateRecord, SyncMessage};
+use super::{frames, messages::SyncMessage};
 use crate::{
 	library::SharingGate,
 	service::{
@@ -215,6 +215,7 @@ impl SyncProtocolHandler {
 					batch_size = batch_size,
 					"Processing StateRequest"
 				);
+				let batch_size = batch_size.min(frames::MAX_PAGE_RECORDS);
 
 				// Parse checkpoint to get cursor (timestamp + uuid)
 				let cursor = checkpoint.as_ref().and_then(|chk| {
@@ -253,9 +254,7 @@ impl SyncProtocolHandler {
 
 				// Create checkpoint: "timestamp|uuid" format
 				let next_checkpoint = if has_more {
-					records
-						.last()
-						.map(|r| format!("{}|{}", r.timestamp.to_rfc3339(), r.uuid))
+					frames::checkpoint_after(&records)
 				} else {
 					None
 				};
@@ -310,6 +309,7 @@ impl SyncProtocolHandler {
 					limit = limit,
 					"Processing SharedChangeRequest"
 				);
+				let limit = limit.min(frames::MAX_PAGE_RECORDS);
 
 				// Query peer log
 				let (entries, has_more) = peer_sync
@@ -536,7 +536,7 @@ impl SyncProtocolHandler {
 						since,
 						event_types,
 						correlation_id,
-						limit,
+						limit.min(frames::MAX_EVENT_LOG_ROWS),
 					)
 					.await
 					.map_err(|e| {

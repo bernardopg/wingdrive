@@ -1274,6 +1274,29 @@ async fn records_reach_only_devices_with_access() {
 }
 
 #[tokio::test]
+async fn messages_about_access_have_a_limit_of_their_own() {
+	let f = fixture().await;
+	let friend = f.pair(PairingType::Direct).await;
+	f.give(friend, "viewer").await;
+	let answer_to = async |mebibytes: usize| {
+		let records = AccessMessage::Records {
+			library_id: f.library.id(),
+			records: vec!["x".repeat(1 << 20); mebibytes],
+		};
+		let frame = json_frame(&Message::Access(records));
+		f.send(friend, "messaging", vec![frame]).await
+	};
+	assert!(contains(&answer_to(11).await, b"received"));
+	// Below the limit of other messages, which is 16 MiB.
+	assert!(answer_to(13).await.is_empty(), "the stream ends");
+	assert!(
+		contains(&answer_to(1).await, b"received"),
+		"only the stream"
+	);
+	f.core.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn a_device_that_is_removed_from_the_library_has_no_grant_left() {
 	let f = fixture().await;
 	let friend = f.pair(PairingType::Direct).await;

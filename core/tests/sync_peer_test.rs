@@ -20,7 +20,7 @@ use std::{
 
 use anyhow::{anyhow, Result};
 use helpers::{TwoDeviceHarness, TwoDeviceHarnessBuilder};
-use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;
 use wing_core::{
@@ -928,6 +928,39 @@ fn device_registry(dir: &Path) -> Result<Arc<tokio::sync::RwLock<DeviceRegistry>
 	))))
 }
 
+async fn complete_pairing(
+	registry: &tokio::sync::RwLock<DeviceRegistry>,
+	device_id: Uuid,
+	node: iroh::EndpointId,
+) -> Result<()> {
+	registry
+		.write()
+		.await
+		.complete_pairing(
+			device_id,
+			DeviceInfo {
+				device_id,
+				device_name: "Peer".into(),
+				device_slug: "peer".into(),
+				device_type: DeviceType::Desktop,
+				os_version: "linux".into(),
+				app_version: "3.12.0".into(),
+				network_fingerprint: NetworkFingerprint {
+					node_id: node.to_string(),
+					public_key_hash: "hash".into(),
+				},
+				last_seen: wing_core::timestamp::Timestamp::now(),
+			},
+			SessionKeys::from_shared_secret(vec![9; 32]),
+			None,
+			PairingType::Direct,
+			None,
+			None,
+		)
+		.await?;
+	Ok(())
+}
+
 async fn heartbeat_reply(handler: &SyncProtocolHandler, from: Uuid) -> Result<Uuid> {
 	match handler
 		.handle_sync_message(
@@ -1452,31 +1485,7 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 	// Streams from unknown nodes are closed without an answer.
 	let (reply, _) = stream_exchange(&handler, node, Some(&heartbeat)).await;
 	assert!(reply.is_none());
-	registry
-		.write()
-		.await
-		.complete_pairing(
-			alice,
-			DeviceInfo {
-				device_id: alice,
-				device_name: "Alice".into(),
-				device_slug: "alice".into(),
-				device_type: DeviceType::Desktop,
-				os_version: "linux".into(),
-				app_version: "3.12.0".into(),
-				network_fingerprint: NetworkFingerprint {
-					node_id: node.to_string(),
-					public_key_hash: "hash".into(),
-				},
-				last_seen: wing_core::timestamp::Timestamp::now(),
-			},
-			SessionKeys::from_shared_secret(vec![9; 32]),
-			None,
-			PairingType::Direct,
-			None,
-			None,
-		)
-		.await?;
+	complete_pairing(&registry, alice, node).await?;
 	let (reply, _) = stream_exchange(&handler, node, Some(&heartbeat)).await;
 	let reply: SyncMessage = serde_json::from_slice(&reply.ok_or_else(|| anyhow!("no reply"))?)?;
 	assert!(matches!(reply, SyncMessage::Heartbeat { device_id, .. } if device_id == bob));
@@ -1535,6 +1544,167 @@ async fn stream_exchange_raw(
 	let mut reply = vec![0u8; u32::from_be_bytes(len) as usize];
 	client_read.read_exact(&mut reply).await.ok()?;
 	Some(reply)
+}
+
+/// Sends `request` on a fresh stream and reads the answer while it is written, as one that
+/// is larger than the stream holds would block the handler otherwise.
+async fn ask(
+	handler: &SyncProtocolHandler,
+	node: iroh::EndpointId,
+	request: &SyncMessage,
+) -> Result<SyncMessage> {
+	let request = serde_json::to_vec(request)?;
+	let (mut client, server) = tokio::io::duplex(1 << 16);
+	let (server_read, server_write) = tokio::io::split(server);
+	let exchange = async {
+		client.write_u32(request.len() as u32).await?;
+		client.write_all(&request).await?;
+		let mut reply = vec![0u8; client.read_u32().await? as usize];
+		client.read_exact(&mut reply).await?;
+		Ok::<_, anyhow::Error>(serde_json::from_slice(&reply)?)
+	};
+	let (answer, ()) = tokio::time::timeout(Duration::from_secs(120), async {
+		tokio::join!(
+			exchange,
+			handler.handle_stream(Box::new(server_write), Box::new(server_read), node)
+		)
+	})
+	.await?;
+	answer
+}
+
+/// The peer says how many records it wants. A page stays at the largest batch any version
+/// asks for, and the rest follows on the next one.
+#[tokio::test]
+async fn a_peer_that_asks_for_everything_gets_it_in_pages() -> Result<()> {
+	const PAGE: usize = 25_000;
+
+	let harness = TwoDeviceHarnessBuilder::new("sync_peer_pages")
+		.await?
+		.build()
+		.await?;
+	let (alice, bob) = (harness.device_alice_id, harness.device_bob_id);
+	let library = &harness.library_alice;
+	let fixture = tempfile::tempdir()?;
+	std::fs::write(fixture.path().join("original.txt"), "data")?;
+	harness
+		.add_and_index_location_alice(fixture.path().to_str().unwrap(), "pages")
+		.await?;
+
+	// Entries as the index writes them, all indexed in the same moment.
+	library
+		.db()
+		.conn()
+		.execute_unprepared(&format!(
+			"WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i <= {PAGE})
+			INSERT INTO entries (uuid, name, kind, extension, size, aggregate_size, child_count,
+				file_count, created_at, modified_at, accessed_at, indexed_at, parent_id, volume_id)
+			SELECT randomblob(16), printf('%0250d', i), kind, extension, size, aggregate_size,
+				child_count, file_count, created_at, modified_at, accessed_at, indexed_at, parent_id,
+				volume_id
+			FROM entries, n WHERE name = 'original'"
+		))
+		.await?;
+	let sync = library
+		.sync_service()
+		.ok_or_else(|| anyhow!("alice has no sync service"))?;
+	// A device that confirmed nothing. Bob confirms changes of the harness at any moment, and
+	// the log would then drop the old entries that this test puts into it.
+	let nothing = wing_core::infra::sync::HLC {
+		timestamp: 0,
+		counter: 0,
+		device_id: alice,
+	};
+	sync.peer_sync()
+		.peer_log()
+		.record_ack(Uuid::new_v4(), nothing)
+		.await?;
+	sync.peer_sync()
+		.peer_log()
+		.conn()
+		.execute_unprepared(&format!(
+			"DELETE FROM shared_changes;
+			WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i <= {PAGE})
+			INSERT INTO shared_changes (hlc, model_type, record_uuid, change_type, data, created_at)
+			SELECT printf('%016x-%016x-{alice}', 1, i), 'tag', '{alice}', 'insert',
+				printf('{{\"description\":\"%0500d\"}}', i), '2026-01-01T00:00:00Z'
+			FROM n"
+		))
+		.await?;
+
+	let registry_dir = tempfile::tempdir()?;
+	let registry = device_registry(registry_dir.path())?;
+	let node = iroh::SecretKey::generate().public();
+	complete_pairing(&registry, bob, node).await?;
+	let mut handler = SyncProtocolHandler::new(library.id(), registry);
+	handler.set_peer_sync(sync.peer_sync().clone());
+
+	let entries = entities::entry::Entity::find()
+		.count(library.db().conn())
+		.await? as usize;
+	assert!(entries > PAGE);
+	let mut received = HashSet::new();
+	let mut checkpoint = None;
+	for expected in [PAGE, entries - PAGE] {
+		let answer = ask(
+			&handler,
+			node,
+			&SyncMessage::StateRequest {
+				library_id: library.id(),
+				model_types: vec!["entry".into()],
+				device_id: Some(alice),
+				since: None,
+				checkpoint: checkpoint.take(),
+				batch_size: usize::MAX,
+			},
+		)
+		.await?;
+		let SyncMessage::StateResponse {
+			records,
+			has_more,
+			checkpoint: next,
+			..
+		} = answer
+		else {
+			anyhow::bail!("no page of entries");
+		};
+		assert_eq!(records.len(), expected);
+		assert_eq!(has_more, expected == PAGE);
+		received.extend(records.into_iter().map(|record| record.uuid));
+		checkpoint = next;
+	}
+	assert_eq!(received.len(), entries, "every entry once");
+
+	let mut since = nothing;
+	for expected in [PAGE, 1] {
+		let answer = ask(
+			&handler,
+			node,
+			&SyncMessage::SharedChangeRequest {
+				library_id: library.id(),
+				since_hlc: Some(since),
+				limit: usize::MAX,
+			},
+		)
+		.await?;
+		let SyncMessage::SharedChangeResponse {
+			entries, has_more, ..
+		} = answer
+		else {
+			anyhow::bail!("no page of changes");
+		};
+		// The devices of the harness log changes of their own meanwhile.
+		let inserted: Vec<_> = entries
+			.iter()
+			.filter(|entry| entry.hlc.timestamp == 1)
+			.collect();
+		assert_eq!(inserted.len(), expected);
+		assert!(entries.len() <= PAGE);
+		assert_eq!(has_more, expected == PAGE);
+		since = inserted[expected - 1].hlc;
+	}
+	assert_eq!(since.counter, PAGE as u64 + 1);
+	Ok(())
 }
 
 /// Answers requests with a peer's own protocol handler, as the network would
