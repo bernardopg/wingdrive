@@ -117,23 +117,28 @@ impl SourceManager {
 		if self.stopped.load(Ordering::Acquire) {
 			return;
 		}
+		let earlier = self.screening_task();
+		if let Some(earlier) = &earlier {
+			earlier.abort();
+		}
 		let engine = self.engine.clone();
 		let library_id = self.library_id;
 		let task = tokio::spawn(async move {
+			// It lets go of the source it reads when it has ended, not when it is told to. Until
+			// then this one would leave that source out.
+			if let Some(earlier) = earlier {
+				let _ = earlier.await;
+			}
 			match engine.screen_pending().await {
 				Ok(0) => {}
 				Ok(screened) => info!(%library_id, screened, "Screened stored source records"),
 				Err(e) => warn!(%library_id, error = %e, "Stored source records not screened"),
 			}
 		});
-		let earlier = self
+		*self
 			.screening
 			.lock()
-			.unwrap_or_else(PoisonError::into_inner)
-			.replace(task);
-		if let Some(earlier) = earlier {
-			earlier.abort();
-		}
+			.unwrap_or_else(PoisonError::into_inner) = Some(task);
 	}
 
 	fn screening_task(&self) -> Option<JoinHandle<()>> {
@@ -1159,5 +1164,98 @@ search_fields = ["title", "body"]
 			.update_adapter("fixture")
 			.unwrap_err()
 			.contains("adapter store"));
+	}
+
+	/// Keeps its thread busy with the first question until `answer` sends, as a model that
+	/// computes does, and answers the others at once.
+	struct BusyAtFirst {
+		asked: std::sync::atomic::AtomicUsize,
+		waiting: tokio::sync::Notify,
+		answer: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+	}
+
+	impl wing_archive::Screener for BusyAtFirst {
+		fn version(&self) -> &str {
+			"busy at first"
+		}
+
+		fn screen_batch<'a>(
+			&'a self,
+			texts: Vec<String>,
+		) -> std::pin::Pin<
+			Box<
+				dyn Future<Output = wing_archive::Result<Vec<wing_archive::SafetyVerdict>>>
+					+ Send
+					+ 'a,
+			>,
+		> {
+			Box::pin(async move {
+				if self.asked.fetch_add(1, Ordering::Relaxed) == 0 {
+					self.waiting.notify_one();
+					let _ = self.answer.lock().unwrap().recv();
+				}
+				let safe = wing_archive::SafetyVerdict {
+					score: 0,
+					is_malicious: false,
+				};
+				Ok(vec![safe; texts.len()])
+			})
+		}
+	}
+
+	/// A sync that is cancelled starts the screening again. The source that the earlier one was
+	/// reading must not be skipped because that one has not let go of it yet.
+	#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+	async fn a_screening_that_starts_again_reads_the_source_it_was_reading() {
+		let temp = tempfile::tempdir().unwrap();
+		let installed = temp.path().join("installed");
+		let adapter = installed.join("fixture");
+		std::fs::create_dir_all(&adapter).unwrap();
+		std::fs::write(adapter.join("adapter.toml"), MANIFEST).unwrap();
+		std::fs::write(adapter.join("sync.py"), "").unwrap();
+		let keys = Arc::new(
+			KeyManager::new_with_fallback(temp.path().to_path_buf(), Some(temp.path().join("k")))
+				.unwrap(),
+		);
+		let library = temp.path().join("library");
+		let mut manager = SourceManager::new(library.clone(), installed, keys, Uuid::new_v4())
+			.await
+			.unwrap();
+		let config = json!({"folder": "one"});
+		let source = manager.create_source("One", "fixture", config).await;
+		let source = source.unwrap();
+		let (answer, question) = std::sync::mpsc::channel();
+		let screener = Arc::new(BusyAtFirst {
+			asked: Default::default(),
+			waiting: Default::default(),
+			answer: std::sync::Mutex::new(question),
+		});
+		let engine = Engine::new(EngineConfig {
+			data_dir: library.join("archive"),
+		});
+		let engine = engine.await.unwrap().with_screener(screener.clone());
+		manager.engine = Arc::new(engine);
+		let db = manager.engine.sources().open(&source.id).await.unwrap();
+		let fields = json!({"title": "Plan"});
+		db.upsert("note", "1", &fields).await.unwrap();
+
+		let soon = std::time::Duration::from_secs(10);
+		manager.screen_pending();
+		tokio::time::timeout(soon, screener.waiting.notified())
+			.await
+			.expect("the first screening reads the source");
+		manager.screen_pending();
+		let mut second = manager.screening_task().unwrap();
+		// One that does not wait for the first ends here, without the source.
+		let moment = std::time::Duration::from_millis(300);
+		let ended = tokio::time::timeout(moment, &mut second).await;
+		answer.send(()).unwrap();
+		if ended.is_err() {
+			tokio::time::timeout(soon, second)
+				.await
+				.expect("the second screening ends")
+				.unwrap();
+		}
+		assert_eq!(db.unscreened_count().await.unwrap(), 0);
 	}
 }
