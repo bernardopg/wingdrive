@@ -4503,12 +4503,14 @@ export type ResetDataInput = {
 };
 
 export type ResetDataOutput = {
-	/**  Whether the reset was successful */
+	/**  Whether nothing of the data is left, except for `kept_libraries` */
 	success: boolean,
 	/**  Message describing the result */
 	message: string,
 	/**  Names of the libraries that another WingDrive has open. They were not deleted */
 	kept_libraries?: string[],
+	/**  What could not be deleted and is still in the data folder */
+	remaining?: string[],
 };
 
 /**  Metadata for resource cache updates */
