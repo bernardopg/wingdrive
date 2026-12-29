@@ -46,9 +46,8 @@ use wing_core::{
 		input::CopyMethod,
 		job::{CopyOptions, FileCopyJob, MoveMode},
 	},
-	service::network::protocol::{
-		FileTransferMessage, FileTransferProtocolHandler, ProtocolEvent, ProtocolHandler,
-	},
+	service::network::protocol::{FileTransferMessage, ProtocolEvent, ProtocolHandler},
+	testing::integration_utils::share_folder,
 	Core,
 };
 
@@ -290,7 +289,10 @@ async fn wait_for_paired(core: &Arc<Core>, device: Uuid) -> Result<()> {
 struct Devices {
 	here: Node,
 	there: Node,
+	/// The library of `here`, which runs the jobs
 	library: Arc<Library>,
+	/// The library of `there` that has the shared folders
+	shared: Arc<Library>,
 	rules: Arc<Mutex<Rules>>,
 	steps: Arc<Mutex<Vec<String>>>,
 	dir: TempDir,
@@ -320,7 +322,7 @@ async fn pair_two_devices() -> Result<Devices> {
 			unanswered: Default::default(),
 		}))?;
 	}
-	there
+	let shared = there
 		.core
 		.libraries
 		.create_library("There".to_string(), None, there.core.context.clone())
@@ -357,6 +359,7 @@ async fn pair_two_devices() -> Result<Devices> {
 		here,
 		there,
 		library,
+		shared,
 		rules,
 		steps,
 		dir,
@@ -428,13 +431,7 @@ impl Ended {
 impl Devices {
 	/// Lets `here` read and write below `path` on `there`.
 	async fn share(&self, path: &Path) {
-		let registry = self.there.core.networking().unwrap().protocol_registry();
-		let handler = registry.read().await.get_handler("file_transfer").unwrap();
-		handler
-			.as_any()
-			.downcast_ref::<FileTransferProtocolHandler>()
-			.unwrap()
-			.add_allowed_path(path.to_path_buf());
+		share_folder(&self.shared, path).await;
 	}
 
 	fn set(&self, rules: Rules) {
@@ -459,8 +456,7 @@ impl Devices {
 		ended.await.unwrap()
 	}
 
-	/// Undoes the newest operation on `there`. The folders of these tests belong to no location,
-	/// so any of its libraries may have it.
+	/// Undoes the newest operation on `there`, in whichever of its libraries it is.
 	async fn undo_there(&self) -> Result<()> {
 		for library in self.there.core.libraries.list().await {
 			let receipt = rpc(

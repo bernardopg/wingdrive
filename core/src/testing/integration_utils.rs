@@ -483,8 +483,9 @@ pub async fn share_folder(
 	};
 	use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
+	let own = library.core_context().device_manager.device_id().unwrap();
 	let this_device = device::Entity::find()
-		.filter(device::Column::Uuid.eq(crate::device::get_current_device_id()))
+		.filter(device::Column::Uuid.eq(own))
 		.one(library.db().conn())
 		.await
 		.unwrap()

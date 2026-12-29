@@ -337,8 +337,10 @@ pub(crate) async fn local_location_roots(
 	library: &Library,
 ) -> Result<Vec<PathBuf>, sea_orm::DbErr> {
 	let db = library.db().conn();
+	let own = library.core_context().device_manager.device_id();
+	let own = own.map_err(|error| sea_orm::DbErr::Custom(error.to_string()))?;
 	let Some(device) = entities::device::Entity::find()
-		.filter(entities::device::Column::Uuid.eq(crate::device::get_current_device_id()))
+		.filter(entities::device::Column::Uuid.eq(own))
 		.one(db)
 		.await?
 	else {
