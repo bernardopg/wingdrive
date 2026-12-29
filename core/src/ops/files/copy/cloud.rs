@@ -455,7 +455,7 @@ fn old_names(listed: Vec<String>, own: &HashMap<String, Vec<String>>) -> OldName
 /// Saved in the job's checkpoint before each file a cloud copy writes.
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct CloudCopyCheckpoint {
-	/// Destination of the file being written.
+	/// Destination of the file being written. Empty between two files.
 	writing: Option<String>,
 }
 
@@ -504,6 +504,16 @@ impl<'a> TransferJournal<'a> {
 		self.interrupted.as_deref() == Some(destination.display().as_str())
 	}
 
+	/// Whether the file at `destination` is the part that the stopped run left. What this run
+	/// wrote or moved to the same path since then is complete, and may be the only copy.
+	async fn left_unfinished(&mut self, destination: &Endpoint) -> Result<bool, VolumeError> {
+		if !self.was_writing(destination) {
+			return Ok(false);
+		}
+		let is_old = matches!(self.places.look(destination).await?, Spot::Old(_));
+		Ok(is_old || self.places.own_name(destination).is_none())
+	}
+
 	/// Whether the stopped run copied the file `source` to the file `destination`.
 	async fn has_finished(
 		&self,
@@ -531,7 +541,7 @@ impl<'a> TransferJournal<'a> {
 			if !self.resumed || !files {
 				continue;
 			}
-			if self.was_writing(&candidate) {
+			if self.left_unfinished(&candidate).await? {
 				candidate.remove(existing).await?;
 				return Ok((candidate, false));
 			}
@@ -543,10 +553,12 @@ impl<'a> TransferJournal<'a> {
 		unreachable!("an unbounded counter always finds a free name")
 	}
 
-	async fn writing(&self, destination: &Endpoint) {
+	/// Records the file that is written now, or with `None` that the last one is complete. A
+	/// run after a restart removes the recorded file.
+	async fn writing(&self, destination: Option<&Endpoint>) {
 		if let Some(ctx) = self.ctx {
 			let checkpoint = CloudCopyCheckpoint {
-				writing: Some(destination.display()),
+				writing: destination.map(Endpoint::display),
 			};
 			if let Err(error) = ctx.save_state(&checkpoint).await {
 				ctx.log(format!("Could not record the file being copied: {error}"));
@@ -598,8 +610,9 @@ pub fn transfer_tree<'a, 'j: 'a>(
 			let in_doubt = journal.resumed
 				&& is_move
 				&& old.as_ref().or(own.as_ref()).is_some_and(|it| *it != name);
+			let unfinished = files && journal.left_unfinished(&destination).await?;
 			match (old, own) {
-				(old, _) if files && journal.was_writing(&destination) => {
+				(old, _) if unfinished => {
 					destination.remove(existing).await?;
 					replaced = old;
 				}
@@ -734,12 +747,14 @@ pub fn transfer_tree<'a, 'j: 'a>(
 			return Ok(complete);
 		}
 
-		journal.writing(&destination).await;
+		journal.writing(Some(&destination)).await;
 		let name = destination.display();
 		let bytes = transfer_file(source, &destination, &|done| on_file.bytes(&name, done)).await?;
 		totals.copied += 1;
 		totals.bytes += bytes;
 		totals.settled_bytes += bytes;
+		// Before the source goes, because then this is the only copy.
+		journal.writing(None).await;
 		if is_move {
 			source.remove(EntryKind::File).await?;
 		}
@@ -1690,6 +1705,49 @@ mod tests {
 		);
 		assert_eq!((totals.copied, totals.failed.len()), (4, 0));
 		assert!(source.files().is_empty());
+	}
+
+	/// The stopped run was writing a file whose path another file of the copy leads to as well.
+	/// Only the part that it left is removed, and not what this run puts in its place.
+	#[tokio::test]
+	async fn a_resumed_run_removes_the_unfinished_file_once() {
+		for conflict in EVERY_CHOICE {
+			for is_move in [false, true] {
+				for (path, left) in [
+					("box/Docs/x.txt", Some("x i")),
+					// The service keeps nothing of an upload that stops.
+					("box/Docs/x.txt", None),
+					// "A.txt" could not be read then, so "a.txt" had its place.
+					("box/a.txt", Some("lo")),
+				] {
+					let source = Arc::new(Service::default()).with(&TWINS);
+					let mut target = Service::that_ignores_case();
+					if let Some(left) = left {
+						target = target.with(&[(path, left)]);
+					}
+					let mut journal = after_a_stop(Some(target.at(path)));
+					let (from, to) = (source.at("box"), target.at("box"));
+					transfer(&from, &to, is_move, conflict, &mut journal).await;
+
+					let case = format!("{path}, {left:?}, {conflict:?}, move: {is_move}");
+					let mut expected = all_of(&TWINS);
+					// A copy cannot tell whose "a.txt" is when "A.txt" comes, so it asks.
+					let asks = !is_move && path == "box/a.txt";
+					let replaces = matches!(
+						conflict,
+						Some(
+							FileConflictResolution::Overwrite
+								| FileConflictResolution::AutoModifyName
+						)
+					);
+					if asks && !replaces {
+						expected.retain(|content| content != "upper");
+					}
+					let files = target.files();
+					assert_eq!(target.contents("box"), expected, "{case}: {files:?}");
+				}
+			}
+		}
 	}
 
 	/// A move deletes each source that it finished, so one that is left was not copied. The
