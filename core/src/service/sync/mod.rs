@@ -362,6 +362,20 @@ impl SyncService {
 		result
 	}
 
+	/// Asks a device for what it changed since the last answer that came from it.
+	///
+	/// For a library that could not sync for a while, although the connection never
+	/// broke. The sync loop would do the same, up to a minute later. While the first
+	/// sync still runs there is nothing to add to it.
+	pub async fn catch_up_with(&self, peer: Uuid) -> anyhow::Result<()> {
+		if !self.peer_sync.state().await.is_ready() {
+			return Ok(());
+		}
+		let watermarks = self.peer_sync.get_all_watermarks_for_peer(peer).await?;
+		let oldest = watermarks.into_iter().map(|(_, at)| at).min();
+		self.backfill_manager.catch_up_from_peer(peer, oldest).await
+	}
+
 	/// Main sync loop (spawned as background task)
 	///
 	/// This is the orchestration layer that:

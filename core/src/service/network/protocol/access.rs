@@ -308,9 +308,9 @@ async fn connected_peers(context: &CoreContext) -> Vec<PairedPeer> {
 /// Starts sync with a device that lets this one in as well.
 ///
 /// The first time under these grants it fetches everything. Until then each
-/// side refused the changes of the other one, and a catch-up that asks only for
-/// newer ones would skip them. Later it asks for what is newer: the library may
-/// have been closed or not shared since the devices connected.
+/// side refused the changes of the other one, and an older version may have set
+/// the marks of the catch-up past some of them. Later it asks for what is newer:
+/// the library may have been closed or not shared since the devices connected.
 fn meet(context: &Arc<CoreContext>, library: &Arc<Library>, who: &PairedPeer) {
 	let (context, library, who) = (context.clone(), library.clone(), who.clone());
 	tokio::spawn(async move {
@@ -325,20 +325,19 @@ fn meet(context: &Arc<CoreContext>, library: &Arc<Library>, who: &PairedPeer) {
 			return;
 		}
 		let fetched = async {
+			// A viewer sends nothing. When it becomes an editor, that is another grant,
+			// and everything is fetched then.
+			let sends = role >= Role::Editor;
 			if context.access.has_fetched(&who, library.id()).await? {
-				let peer_sync = sync.peer_sync();
-				return peer_sync
-					.exchange_watermarks_and_catchup(who.device_id)
-					.await;
+				return match sends {
+					true => sync.catch_up_with(who.device_id).await,
+					false => Ok(()),
+				};
 			}
-			{
-				// A viewer sends nothing. When it becomes an editor, that is another
-				// grant, and this runs again.
-				if role >= Role::Editor {
-					sync.fetch_everything_from(who.device_id).await?;
-				}
-				context.access.set_fetched(&who, &library).await?;
+			if sends {
+				sync.fetch_everything_from(who.device_id).await?;
 			}
+			context.access.set_fetched(&who, &library).await?;
 			anyhow::Ok(())
 		};
 		let fetched = fetched.await;

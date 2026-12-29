@@ -131,7 +131,7 @@ The records say what a library allows. Some answers belong to one device and sta
 | Nobody answered yet | A device that was paired directly may put a copy of its own library here, because that shows nothing of this device. One that was only introduced waits for an answer. |
 | Questions | Kept in memory. They end with a restart, and the other device asks again. |
 | Who synchronizes | Two devices that let each other in. One that is let in and has not allowed the other side sends nothing. They find out when they connect, when the records change, when a library opens, when its sharing policy lets devices in again, and when a veto ends. |
-| Changes of the time before | After both have answered, each one asks the other for everything once. The marks of the ordinary catch-up cannot be trusted across a time in which requests were refused. A viewer is not asked, because its changes do not count. |
+| Changes of the time before | After both have answered, each one asks the other for everything once. The ordinary catch-up goes on from marks, and a version before 3.21 may have set them past changes that never arrived. Later comparisons use the ordinary catch-up. A viewer is not asked, because its changes do not count. |
 | Removing a device | Ends its grants in the libraries that this device manages. Ending only the pairing does not, because the key then has no connection. |
 
 ### Recovery
