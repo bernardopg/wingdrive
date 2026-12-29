@@ -68,20 +68,35 @@ pub enum Outcome {
 pub fn own_data(folder: &Path) -> Vec<String> {
 	let is_secrets_copy =
 		|name: &str| name.starts_with(SECRETS_COPY.0) && name.ends_with(SECRETS_COPY.1);
-	let mut names: Vec<_> = fs::read_dir(folder)
+	let kind = |name: &str| {
+		folder
+			.join(name)
+			.symlink_metadata()
+			.map(|data| data.file_type())
+	};
+	let mut names: Vec<_> = names_in(folder)
+		.filter(|name| {
+			OWN_DATA.contains(&name.as_str())
+				|| is_secrets_copy(name)
+				|| (name == "wingdrop" && kind(name).is_ok_and(|kind| kind.is_symlink()))
+		})
+		.collect();
+	// Asked for by name, because the folder can be listed as `Wingdrop`. A link leads to files
+	// that stay.
+	if kind("wingdrop").is_ok_and(|kind| kind.is_dir()) {
+		let records = names_in(&folder.join("wingdrop")).map(|name| format!("wingdrop/{name}"));
+		names.extend(records.filter(|name| WINGDROP_RECORDS.contains(&name.as_str())));
+	}
+	names.sort();
+	names
+}
+
+fn names_in(folder: &Path) -> impl Iterator<Item = String> {
+	fs::read_dir(folder)
 		.into_iter()
 		.flatten()
 		.flatten()
 		.filter_map(|entry| entry.file_name().into_string().ok())
-		.collect();
-	let has_records = names.iter().any(|name| name == "wingdrop");
-	names.retain(|name| OWN_DATA.contains(&name.as_str()) || is_secrets_copy(name));
-	if has_records {
-		let records = WINGDROP_RECORDS.iter().map(|name| (*name).to_string());
-		names.extend(records.filter(|name| folder.join(name).symlink_metadata().is_ok()));
-	}
-	names.sort();
-	names
 }
 
 /// Deletes the data of the instance whose folder is held. The hold keeps a daemon from opening
@@ -195,6 +210,38 @@ mod tests {
 		assert!(kept.iter().all(|path| path.exists()));
 		assert!(at("daemon.lock").exists());
 		assert!(remove_data(&hold).is_empty());
+	}
+
+	/// The two names are one folder on Windows and macOS. `Wingdrop` is the older one here, so that
+	/// it is the name in the list.
+	#[test]
+	fn the_records_of_wingdrop_go_from_a_folder_with_received_files() {
+		let folder = tempfile::tempdir().unwrap();
+		let at = |name: &str| folder.path().join(name);
+		let photo = write(at("Wingdrop").join("photo.jpg"));
+		let records = write(at("wingdrop").join("history").join("1-a.json"));
+		let removed = remove_own_data(folder.path());
+		assert!(
+			matches!(&removed[..], [(name, Outcome::Removed)] if name == "wingdrop/history"),
+			"{removed:?}"
+		);
+		assert!(photo.exists() && !records.exists());
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn records_of_wingdrop_behind_a_link_stay() {
+		let folder = tempfile::tempdir().unwrap();
+		let elsewhere = tempfile::tempdir().unwrap();
+		let records = write(elsewhere.path().join("history").join("1-a.json"));
+		let link = folder.path().join("wingdrop");
+		std::os::unix::fs::symlink(elsewhere.path(), &link).unwrap();
+		let removed = remove_own_data(folder.path());
+		assert!(
+			matches!(&removed[..], [(name, Outcome::Unlinked(_))] if name == "wingdrop"),
+			"{removed:?}"
+		);
+		assert!(records.exists() && link.symlink_metadata().is_err());
 	}
 
 	#[test]
