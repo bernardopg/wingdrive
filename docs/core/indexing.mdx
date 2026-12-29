@@ -153,6 +153,12 @@ Changes are processed in batch transactions. Each batch inserts closure table ro
 
 The processing phase validates that the indexing path stays within location boundaries, preventing catastrophic cross-location deletion if watcher routing bugs send events for the wrong path.
 
+Two rows can never describe one file: `entries` has unique indexes on the folder, name and extension of files, on the folder and name of files without an extension, and on the folder and name of directories.
+
+A scan of one folder needs an entry for that folder in the tree of its location. Without one it fails and stores nothing. The same path on a paired device is another folder.
+
+**A scan that finds nothing** removes every entry of the folder, because all files can be gone. A missing disk leaves an empty folder too, so the scan first checks that the folder is the one that was indexed. Either the identity file on the disk matches, or the folder has the same inode on the same volume. Otherwise the scan fails and keeps the index. A scan of a cloud location that finds nothing keeps the index.
+
 A scan does not enter the folder of a [nested location](/docs/core/locations#nested-locations). That location has scans of its own, with its own mode and exclusions, and the deletion sweep skips its entries.
 
 ### Phase 3: Aggregation
@@ -169,6 +175,8 @@ These aggregates are stored in the entry table:
 - `file_count`: Recursive file count
 
 This enables instant directory size display without traversing descendants.
+
+Hard links to one file count once. Entries with the same inode are looked up on the disk first, because the system gives the inode of a deleted file to the next new one.
 
 ### Phase 4: Content Identification
 **Used by: Persistent Only**

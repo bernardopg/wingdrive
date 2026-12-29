@@ -10,6 +10,7 @@ import {
 	findLocationRoot,
 	SEARCH_PAGE_SIZE,
 	searchAvailability,
+	filteredSortField,
 	searchSortField,
 	type SearchRequest
 } from './searchQuery';
@@ -125,7 +126,15 @@ describe('searchSortField', () => {
 	it('maps explorer sorts', () => {
 		expect(searchSortField('modified')).toBe('ModifiedAt');
 		expect(searchSortField('size')).toBe('Size');
-		expect(searchSortField('type')).toBe('Relevance');
+		expect(searchSortField('created')).toBe('CreatedAt');
+		expect(searchSortField('type')).toBe('Type');
+		expect(searchSortField('datetaken')).toBe('Relevance');
+	});
+
+	it('gives a filtered view the same orders, and the size without one', () => {
+		expect(filteredSortField('type')).toBe('Type');
+		expect(filteredSortField('created')).toBe('CreatedAt');
+		expect(filteredSortField('datetaken')).toBe('Size');
 	});
 });
 

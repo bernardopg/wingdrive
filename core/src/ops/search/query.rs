@@ -19,6 +19,7 @@ use crate::{
 };
 
 use sea_orm::{
+	sea_query::{Expr, Func, SimpleExpr},
 	ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait, JoinType,
 	PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, RelationTrait, Select, Statement,
 };
@@ -1068,6 +1069,14 @@ impl FileSearchQuery {
 				"modified_at" => query = query.order_by(entry::Column::ModifiedAt, order),
 				"created_at" => query = query.order_by(entry::Column::CreatedAt, order),
 				"indexed_at" => query = query.order_by(entry::Column::IndexedAt, order),
+				"is_folder" => query = query.order_by(entry::Column::Kind.eq(1), order),
+				"extension" => {
+					let extension = Func::coalesce([
+						Expr::col((entry::Entity, entry::Column::Extension)).into(),
+						Expr::value(""),
+					]);
+					query = query.order_by(SimpleExpr::from(Func::lower(extension)), order);
+				}
 				_ => {}
 			}
 		}
