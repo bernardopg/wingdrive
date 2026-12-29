@@ -1808,6 +1808,12 @@ async fn device_file_of_the_daemon_sets_this_process_identity() {
 
 const RUN: &str = "550e8400-e29b-41d4-a716-4466554400aa";
 
+/// The folder of `--to /mnt/backup` as the command sends it. Windows adds the drive.
+fn backup() -> String {
+	let folder = std::path::absolute("/mnt/backup").unwrap();
+	folder.display().to_string()
+}
+
 fn protect_preview() -> Value {
 	json!({
 		"plan": "plan-1", "can_start": true, "problem": null, "target": "/mnt/backup",
@@ -1856,7 +1862,7 @@ async fn a_dry_run_shows_the_plan_and_starts_nothing() {
 	printed.lacks("Cannot start");
 	assert_eq!(
 		daemon.payload("query:redundancy.protect_preview"),
-		json!({ "selection": "AtRisk", "target": "/mnt/backup", "limit": 20 })
+		json!({ "selection": "AtRisk", "target": backup(), "limit": 20 })
 	);
 	assert!(daemon
 		.payloads("action:redundancy.protect.input")
@@ -1891,7 +1897,7 @@ async fn protect_sends_back_the_plan_that_it_showed() {
 	.has(&format!("Started run {RUN} as job {TAG}"));
 	assert_eq!(
 		daemon.payload("action:redundancy.protect.input"),
-		json!({ "selection": { "Run": LIBRARY }, "target": "/mnt/backup", "plan": "plan-1" })
+		json!({ "selection": { "Run": LIBRARY }, "target": backup(), "plan": "plan-1" })
 	);
 }
 
@@ -1927,7 +1933,7 @@ async fn protect_explains_why_nothing_can_be_copied() {
 			],
 		)
 		.await
-		.failed_with("Nothing was copied to /mnt/backup")
+		.failed_with(&format!("Nothing was copied to {}", backup()))
 		.failed_with(message);
 		assert!(daemon
 			.payloads("action:redundancy.protect.input")
@@ -1952,13 +1958,18 @@ async fn runs_name_the_files_that_are_still_at_risk() {
 		.start()
 		.await;
 	let printed = human(&daemon, &["wing", "redundancy", "runs", "--run", RUN]).await;
+	let quoted = if cfg!(windows) {
+		"\"/mnt/My Backup\""
+	} else {
+		"'/mnt/My Backup'"
+	};
 	printed.ok();
 	for text in [
 		"failed",
 		"1 of 5 files, 1.0 KB",
 		"/home/sam/a.jpg: the copy did not match the file and was deleted (one bad byte)",
 		"and 1 more",
-		&format!("wing redundancy protect --to '/mnt/My Backup' --retry {RUN}"),
+		&format!("wing redundancy protect --to {quoted} --retry {RUN}"),
 	] {
 		printed.has(text);
 	}
