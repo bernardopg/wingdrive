@@ -3,6 +3,7 @@
 use crate::library::Library;
 use crate::ops::indexing::processor::{ProcessorEntry, ProcessorResult};
 use crate::ops::indexing::state::EntryKind;
+use crate::ops::{media::formats, sidecar::SidecarKind};
 use anyhow::Result;
 use serde_json::Value;
 use std::sync::Arc;
@@ -74,29 +75,16 @@ impl ThumbstripProcessor {
 			return false;
 		}
 
-		// Only video files - check both MIME type and extension
-		let is_video = entry
-			.mime_type
-			.as_ref()
-			.map_or(false, |m| m.starts_with("video/"))
-			|| entry
-				.mime_type
-				.as_ref()
-				.and_then(|ext| {
-					// Common video extensions
-					matches!(
-						ext.to_lowercase().as_str(),
-						"mp4" | "mov" | "avi" | "mkv" | "webm" | "flv" | "wmv" | "m4v"
-					)
-					.then_some(true)
-				})
-				.unwrap_or(false);
-
-		if !is_video {
+		let supported = formats::cover_type(
+			&SidecarKind::Thumbstrip,
+			entry.mime_type.as_deref(),
+			entry.size,
+		);
+		if !supported {
 			debug!("Not a video file (mime: {:?}), skipping", entry.mime_type);
 		}
 
-		is_video
+		supported
 	}
 
 	pub async fn process(
@@ -122,16 +110,6 @@ impl ThumbstripProcessor {
 				"Entry has no content_id".to_string(),
 			));
 		};
-
-		let mime_type = entry
-			.mime_type
-			.as_ref()
-			.ok_or_else(|| anyhow::anyhow!("Entry has no MIME type"))?;
-
-		if !mime_type.starts_with("video/") {
-			debug!("Thumbstrips only supported for video files");
-			return Ok(ProcessorResult::success(0, 0));
-		}
 
 		debug!("→ Generating thumbstrip for: {}", entry.path.display());
 

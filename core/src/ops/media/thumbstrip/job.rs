@@ -3,11 +3,11 @@
 use super::processor::ThumbstripProcessor;
 use super::{ThumbstripJobConfig, ThumbstripPhase, ThumbstripState};
 use crate::{
-	infra::{
-		db::entities::entry,
-		job::{prelude::*, traits::DynJob},
+	infra::job::{prelude::*, traits::DynJob},
+	ops::{
+		media::{request_key, source},
+		sidecar::types::SidecarKind,
 	},
-	ops::{indexing::processor::ProcessorEntry, media::request_key, sidecar::types::SidecarKind},
 };
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
@@ -65,7 +65,7 @@ impl ThumbstripJob {
 		}
 
 		// Query for video entries with MIME types in one go
-		let mut query = entry::Entity::find()
+		let videos = entry::Entity::find()
 			.select_only()
 			.column_as(entry::Column::Id, "entry_id")
 			.column_as(mime_type::Column::MimeType, "mime_type")
@@ -78,16 +78,23 @@ impl ThumbstripJob {
 			.filter(content_identity::Column::KindId.eq(2)) // Video kind
 			.filter(content_identity::Column::Uuid.is_not_null());
 
-		// Filter by specific entry IDs if provided
-		if let Some(ref ids) = self.entry_ids {
-			query = query.filter(entry::Column::Uuid.is_in(ids.clone()));
+		let mut results = Vec::new();
+		for ids in source::parts(self.entry_ids.as_deref()) {
+			let mut query = videos.clone();
+			if let Some(ids) = ids {
+				query = query.filter(entry::Column::Uuid.is_in(ids.iter().copied()));
+			}
+			results.extend(
+				query
+					.into_model::<EntryWithMimeType>()
+					.all(db)
+					.await
+					.map_err(|e| JobError::execution(format!("Database query failed: {}", e)))?,
+			);
 		}
-
-		let results = query
-			.into_model::<EntryWithMimeType>()
-			.all(db)
-			.await
-			.map_err(|e| JobError::execution(format!("Database query failed: {}", e)))?;
+		if let Some(ids) = &self.entry_ids {
+			self.state.missing_count = source::count_gone(db, ids).await?;
+		}
 
 		ctx.log(format!("Found {} video entries", results.len()));
 
@@ -135,6 +142,8 @@ pub struct ThumbstripJobOutput {
 	pub total_processed: usize,
 	pub success_count: usize,
 	pub error_count: usize,
+	/// Files that are gone, or of which this device can read no copy now
+	pub missing_count: usize,
 }
 
 impl From<ThumbstripJobOutput> for JobOutput {
@@ -144,6 +153,7 @@ impl From<ThumbstripJobOutput> for JobOutput {
 			"total_processed": output.total_processed,
 			"success_count": output.success_count,
 			"error_count": output.error_count,
+			"missing_count": output.missing_count,
 		}))
 	}
 }
@@ -184,37 +194,14 @@ impl JobHandler for ThumbstripJob {
 		while self.state.processed < total {
 			ctx.check_interrupt().await?;
 
-			let (entry_id, path, mime_type) = &self.state.entries[self.state.processed];
-
-			// Load entry model
-			let entry_model = entry::Entity::find_by_id(*entry_id)
-				.one(ctx.library_db())
-				.await?
-				.ok_or_else(|| JobError::execution("Entry not found"))?;
-
-			// Build processor entry
-			let proc_entry = ProcessorEntry {
-				id: *entry_id,
-				uuid: entry_model.uuid,
-				path: path.clone(),
-				kind: crate::ops::indexing::state::EntryKind::File,
-				size: entry_model.size as u64,
-				content_id: entry_model.content_id,
-				mime_type: mime_type.clone(),
-			};
-
-			// Check if processor should run
-			if !processor.should_process(&proc_entry) {
-				ctx.log(format!(
-					"Processor.should_process returned false for {} (mime: {:?})",
-					path.display(),
-					mime_type
-				));
+			let file = &self.state.entries[self.state.processed];
+			let path = &file.1;
+			let Some(proc_entry) = source::for_job(&ctx, &SidecarKind::Thumbstrip, file).await?
+			else {
+				self.state.missing_count += 1;
 				self.state.processed += 1;
 				continue;
-			}
-
-			ctx.log(format!("Processor will process: {}", path.display()));
+			};
 
 			// Process entry using processor
 			match processor.process(ctx.library_db(), &proc_entry).await {
@@ -256,14 +243,15 @@ impl JobHandler for ThumbstripJob {
 
 		self.state.phase = ThumbstripPhase::Complete;
 		ctx.log(format!(
-			"Thumbstrip complete: {} success, {} errors",
-			self.state.success_count, self.state.error_count
+			"Thumbstrip complete: {} success, {} errors, {} without a readable copy",
+			self.state.success_count, self.state.error_count, self.state.missing_count
 		));
 
 		Ok(ThumbstripJobOutput {
 			total_processed: self.state.processed,
 			success_count: self.state.success_count,
 			error_count: self.state.error_count,
+			missing_count: self.state.missing_count,
 		})
 	}
 

@@ -11,9 +11,11 @@
 //! - Blurhash generation for image placeholders
 
 pub mod blurhash;
+pub mod formats;
 pub mod metadata_extractor;
 pub mod ocr;
 pub mod proxy;
+pub(crate) mod source;
 pub mod splat;
 
 pub mod speech;

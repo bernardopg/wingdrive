@@ -21,13 +21,18 @@ use serde_json::json;
 use uuid::Uuid;
 use wing_core::{
 	infra::{
+		action::LibraryAction,
+		daemon::rpc::RpcServer,
 		db::entities::{self, sidecar, sidecar_availability},
 		job::{output::JobOutput, types::JobStatus},
 	},
 	location::IndexMode,
 	ops::{
 		media::{
-			proxy::{generate_proxy_for_file, ProxyJob, ProxyJobConfig, ProxyVariants},
+			proxy::{
+				action::{GenerateProxyAction, GenerateProxyInput},
+				generate_proxy_for_file, ProxyJob, ProxyJobConfig, ProxyVariants,
+			},
 			splat::{GaussianSplatJob, GaussianSplatJobConfig},
 			thumbnail::{
 				ThumbnailJob, ThumbnailJobConfig, ThumbnailVariantConfig, ThumbnailVariants,
@@ -205,6 +210,19 @@ impl Fixture {
 		std::env::set_var("PATH", &self.search_path);
 		self.harness.shutdown().await
 	}
+}
+
+/// Reads the report of a proxy job: made, failed, and left out for want of a readable copy.
+fn proxy_counts(output: JobOutput) -> (u64, u64, u64) {
+	let JobOutput::Custom(report) = output else {
+		panic!("unexpected output {output:?}");
+	};
+	let count = |name: &str| report[name].as_u64().unwrap();
+	(
+		count("success_count"),
+		count("error_count"),
+		count("missing_count"),
+	)
 }
 
 async fn output(handle: wing_core::infra::job::handle::JobHandle) -> Result<JobOutput> {
@@ -478,8 +496,10 @@ async fn one_claim_covers_everyone_who_wants_the_same_file() -> Result<()> {
 	assert!(draft.path().exists());
 
 	// A copy of a source that is not on a local disk goes to the same place.
-	let copy = f.manager.scratch_file(&library.id()).await?;
+	let copy = f.manager.scratch_file(&library.id(), Some("png")).await?;
 	assert_eq!(copy.path().parent(), draft.folder().parent());
+	// The image decoder goes by the extension.
+	assert_eq!(copy.path().extension(), Some("png".as_ref()));
 	drop(copy);
 	assert_eq!(f.scratch(), [draft.path()]);
 
@@ -528,6 +548,267 @@ async fn one_claim_covers_everyone_who_wants_the_same_file() -> Result<()> {
 		)
 		.await;
 	assert!(ocr.is_err());
+	f.finish().await
+}
+
+/// VSS-007: one file that was gone failed the whole job.
+#[tokio::test]
+async fn a_resumed_job_leaves_out_files_that_are_gone_and_finishes_the_others() -> Result<()> {
+	let f = Fixture::new("sidecar_gone").await?;
+	let library = &f.harness.library;
+	let db = library.db().conn();
+	let more = f.harness.create_test_location("more").await?;
+	for name in ["b", "c", "d"] {
+		let bytes = [MP4_HEADER, name.as_bytes()].concat();
+		std::fs::write(more.path().join(format!("{name}.mp4")), bytes)?;
+	}
+	more.index("More", IndexMode::Content).await?;
+
+	let jobs = library.jobs();
+	f.tools.hold(true);
+	let handle = jobs.dispatch(ProxyJob::with_defaults()).await?;
+	eventually("half of the file is written", async || {
+		partial_files(&[&f.sidecars()]).len() == 1
+	})
+	.await;
+	let released = async {
+		eventually("the job heard of the pause", async || {
+			handle.status() == JobStatus::Paused
+		})
+		.await;
+		f.tools.hold(false);
+	};
+	let (paused, ()) = tokio::join!(jobs.pause_job(handle.id()), released);
+	paused?;
+	assert_eq!(f.tools.runs("ffmpeg"), 1);
+
+	// Of the three that are left, one loses its row, one its bytes, and one stays.
+	let mut left = Vec::new();
+	for video in entities::entry::Entity::find()
+		.filter(entities::entry::Column::Extension.eq("mp4"))
+		.find_also_related(entities::content_identity::Entity)
+		.all(db)
+		.await?
+	{
+		let (entry, content) = (video.0, video.1.unwrap().uuid.unwrap());
+		if !f.file(content, &PROXY).await.exists() {
+			left.push((entry, content));
+		}
+	}
+	assert_eq!(left.len(), 3);
+	wing_core::ops::indexing::DatabaseStorage::delete_entries_by_id(&[left[0].0.id], db).await?;
+	let folder = if left[1].0.name == "clip" {
+		"media"
+	} else {
+		"more"
+	};
+	let path = f.harness.temp_path().join(folder);
+	std::fs::remove_file(path.join(format!("{}.mp4", left[1].0.name)))?;
+
+	jobs.resume_job(handle.id()).await?;
+	assert_eq!(proxy_counts(output(handle).await?), (2, 0, 2));
+	assert!(is_whole(&f.file(left[2].1, &PROXY).await));
+	assert_eq!(f.tools.runs("ffmpeg"), 2);
+
+	// A request for a file that is gone says so in its report too.
+	let gone = ProxyJob::for_entries(vec![left[0].0.uuid.unwrap()], ProxyJobConfig::default());
+	assert_eq!(
+		proxy_counts(output(jobs.dispatch(gone).await?).await?),
+		(0, 0, 1)
+	);
+	let gone = GaussianSplatJob::new(GaussianSplatJobConfig {
+		entry_uuid: Some(Uuid::new_v4()),
+		..Default::default()
+	});
+	assert!(matches!(
+		output(jobs.dispatch(gone).await?).await?,
+		JobOutput::GaussianSplat {
+			success_count: 0,
+			error_count: 0,
+			missing_count: 1,
+			..
+		}
+	));
+	f.finish().await
+}
+
+/// VSS-007: the source was the first file with the content, wherever it was.
+#[tokio::test]
+async fn the_source_is_a_copy_that_this_device_can_read() -> Result<()> {
+	let f = Fixture::new("sidecar_source").await?;
+	let library = &f.harness.library;
+	let db = library.db().conn();
+	let media = f.harness.temp_path().join("media");
+	let more = f.harness.create_test_location("more").await?;
+	std::fs::copy(media.join("photo.png"), more.path().join("again.png"))?;
+	more.index("More", IndexMode::Content).await?;
+	let entry = async |name: &str| {
+		entities::entry::Entity::find()
+			.filter(entities::entry::Column::Name.eq(name))
+			.one(db)
+			.await
+			.unwrap()
+			.expect("an indexed file")
+	};
+	let (first, again) = (entry("photo").await, entry("again").await);
+	assert_eq!(first.content_id, again.content_id);
+
+	// The first one is gone, as on a disk that was unplugged.
+	std::fs::rename(media.join("photo.png"), media.join("elsewhere"))?;
+	assert!(matches!(
+		f.ask(f.photo, &GRID).await,
+		SidecarResult::Pending
+	));
+	f.wait_until_ready(f.photo, &GRID).await;
+
+	// The other one belongs to another device, whose paths can look like the ones here.
+	let theirs = Uuid::new_v4();
+	let volume = entities::volume::Entity::find_by_id(again.volume_id.unwrap())
+		.one(db)
+		.await?
+		.unwrap();
+	let device = entities::device::Entity::find().one(db).await?.unwrap();
+	let mut device: entities::device::ActiveModel = device.into();
+	device.id = sea_orm::ActiveValue::NotSet;
+	device.uuid = Set(theirs);
+	device.slug = Set("theirs".into());
+	device.insert(db).await?;
+	let mut volume: entities::volume::ActiveModel = volume.into();
+	volume.id = sea_orm::ActiveValue::NotSet;
+	volume.uuid = Set(Uuid::new_v4());
+	volume.fingerprint = Set("theirs".into());
+	volume.device_id = Set(theirs);
+	let volume = volume.insert(db).await?;
+	let mut row: entities::entry::ActiveModel = again.clone().into();
+	row.volume_id = Set(Some(volume.id));
+	row.update(db).await?;
+
+	// Without a readable copy no job starts, and a job for everything says how many it left out.
+	assert!(matches!(
+		f.ask(f.photo, &SPLAT).await,
+		SidecarResult::Pending
+	));
+	assert_eq!(f.jobs("gaussian_splat").await, 0);
+	let all = GaussianSplatJob::new(GaussianSplatJobConfig::default());
+	assert!(matches!(
+		output(library.jobs().dispatch(all).await?).await?,
+		JobOutput::GaussianSplat {
+			success_count: 0,
+			error_count: 0,
+			missing_count: 2,
+			..
+		}
+	));
+	assert_eq!(f.tools.runs("sharp"), 0);
+	let error = GenerateProxyAction::new(GenerateProxyInput {
+		entry_uuid: entry("clip").await.uuid.unwrap(),
+		resolution: None,
+		force: false,
+		use_hardware_accel: Some(false),
+	});
+	std::fs::remove_file(media.join("clip.mp4"))?;
+	let error = error
+		.execute(library.clone(), f.harness.core.context.clone())
+		.await
+		.unwrap_err();
+	assert!(error.to_string().contains("can read no copy"), "{error}");
+
+	// With the disk back, the next request makes it.
+	std::fs::rename(media.join("elsewhere"), media.join("photo.png"))?;
+	assert!(matches!(
+		f.ask(f.photo, &SPLAT).await,
+		SidecarResult::Pending
+	));
+	f.wait_until_ready(f.photo, &SPLAT).await;
+	f.finish().await
+}
+
+/// VSS-007: the policy of a location could ask for proxies again and nothing listened, and no
+/// job existed for the button that the interface shows.
+#[tokio::test]
+async fn a_location_makes_its_proxies_and_makes_them_again_when_told_to() -> Result<()> {
+	let f = Fixture::new("sidecar_policy").await?;
+	let library = &f.harness.library;
+	let location = entities::location::Entity::find()
+		.one(library.db().conn())
+		.await?
+		.unwrap()
+		.uuid;
+	let call = async |method: &str, input: serde_json::Value| {
+		RpcServer::execute_json_operation(method, Some(library.id()), input, &f.harness.core).await
+	};
+	let run = async || -> Result<(u64, u64, u64)> {
+		let input = json!({ "location_id": location, "job_type": "proxy" });
+		let started = call("action:locations.triggerJob.input", input)
+			.await
+			.map_err(|e| anyhow::anyhow!(e))?;
+		let id = serde_json::from_value(started["job_id"].clone())?;
+		let job = library.jobs().get_job(id).await;
+		Ok(proxy_counts(output(job.expect("a live job")).await?))
+	};
+	let set = async |policy: serde_json::Value| {
+		let input = json!({ "id": location, "name": null, "job_policies": { "proxy": policy } });
+		call("action:locations.update.input", input).await.unwrap();
+	};
+
+	assert!(run().await.unwrap_err().to_string().contains("disabled"));
+	set(json!({ "enabled": true })).await;
+	assert_eq!(run().await?, (1, 0, 0));
+	assert_eq!(run().await?, (1, 0, 0));
+	assert_eq!(f.tools.runs("ffmpeg"), 1, "the proxy existed");
+	set(json!({ "enabled": true, "regenerate": true })).await;
+	assert_eq!(run().await?, (1, 0, 0));
+	assert_eq!(f.tools.runs("ffmpeg"), 2);
+	f.finish().await
+}
+
+/// VSS-007: `reprocess` had no effect. This stops at the model, which is not here, and CI builds
+/// the core without it. Run it with `--features speech-to-text`.
+#[cfg(feature = "speech-to-text")]
+#[tokio::test]
+async fn a_transcript_is_made_again_only_when_told_to() -> Result<()> {
+	use wing_core::ops::{
+		indexing::{processor::ProcessorEntry, state::EntryKind},
+		media::speech::SpeechToTextProcessor,
+	};
+
+	let f = Fixture::new("sidecar_transcript").await?;
+	let library = &f.harness.library;
+	let db = library.db().conn();
+	let clip = entities::entry::Entity::find()
+		.filter(entities::entry::Column::Name.eq("clip"))
+		.one(db)
+		.await?
+		.unwrap();
+	let draft = f
+		.manager
+		.begin(
+			library,
+			&f.clip,
+			&SidecarKind::Transcript,
+			&SidecarVariant::new("srt"),
+			&SidecarFormat::Text,
+			false,
+		)
+		.await?
+		.expect("nothing made it yet");
+	std::fs::write(draft.path(), "1")?;
+	f.manager.publish(library, draft).await?;
+
+	let source = ProcessorEntry {
+		id: clip.id,
+		uuid: clip.uuid,
+		path: f.harness.temp_path().join("media/clip.mp4"),
+		kind: EntryKind::File,
+		size: clip.size as u64,
+		content_id: clip.content_id,
+		mime_type: Some("video/mp4".into()),
+	};
+	let processor = || SpeechToTextProcessor::new(library.clone());
+	assert_eq!(processor().process(db, &source).await?.artifacts_created, 0);
+	let again = processor().with_regenerate(true).process(db, &source).await;
+	let error = again.unwrap_err();
+	assert!(error.to_string().contains("not downloaded"), "{error}");
 	f.finish().await
 }
 

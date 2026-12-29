@@ -29,25 +29,6 @@ use std::sync::Arc;
 use tracing::{debug, warn};
 use uuid::Uuid;
 
-/// Videos above this size are too slow to encode for a preview.
-pub(crate) const MAX_FILE_SIZE_GB: u64 = 5;
-
-/// Check if a file can have a proxy, from its extension or MIME type and its size
-pub(crate) fn is_proxy_supported(
-	file_type: Option<&str>,
-	size: u64,
-	max_file_size_gb: u64,
-) -> bool {
-	size / (1024 * 1024 * 1024) <= max_file_size_gb
-		&& file_type.is_some_and(|file_type| {
-			file_type.starts_with("video/")
-				|| matches!(
-					file_type.to_lowercase().as_str(),
-					"mp4" | "mov" | "avi" | "mkv" | "webm" | "flv" | "wmv" | "m4v"
-				)
-		})
-}
-
 /// Generate proxy for a single video file
 ///
 /// This function generates proxy variants for a single file and registers

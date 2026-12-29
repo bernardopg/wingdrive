@@ -95,12 +95,3 @@ pub async fn check_sharp_available() -> Result<bool> {
 
 	Ok(output.is_ok())
 }
-
-/// Check if an image type is supported for splat generation
-pub fn is_splat_supported(mime_type: &str) -> bool {
-	// SHARP supports common image formats
-	matches!(
-		mime_type,
-		"image/jpeg" | "image/png" | "image/webp" | "image/bmp" | "image/tiff"
-	)
-}

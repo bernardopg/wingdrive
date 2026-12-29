@@ -33,6 +33,10 @@ pub struct ThumbnailStats {
 	pub error_count: u64,
 	pub total_size_bytes: u64,
 	pub thumbnails_size_bytes: u64,
+	/// Files that were gone, or of which this device could read no copy. Last, because older
+	/// MessagePack checkpoints omit it.
+	#[serde(default)]
+	pub missing_count: u64,
 }
 
 /// State for thumbnail generation job
@@ -77,7 +81,10 @@ impl ThumbnailState {
 	}
 
 	pub fn total_processed(&self) -> u64 {
-		self.stats.generated_count + self.stats.skipped_count + self.stats.error_count
+		self.stats.generated_count
+			+ self.stats.skipped_count
+			+ self.stats.error_count
+			+ self.stats.missing_count
 	}
 
 	pub fn progress_percentage(&self) -> f32 {
