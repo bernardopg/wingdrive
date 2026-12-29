@@ -6,6 +6,7 @@ pub mod file_delete;
 pub mod file_transfer;
 pub(crate) mod folder_tree;
 pub(crate) mod frame;
+pub(crate) mod incoming_copy;
 pub mod job_activity;
 pub mod library_messages;
 pub mod messaging;

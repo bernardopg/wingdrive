@@ -333,7 +333,7 @@ async fn canonical(path: &Path) -> PathBuf {
 }
 
 /// The folders of the locations this device holds for a library.
-pub(super) async fn local_location_roots(
+pub(crate) async fn local_location_roots(
 	library: &Library,
 ) -> Result<Vec<PathBuf>, sea_orm::DbErr> {
 	let db = library.db().conn();

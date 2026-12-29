@@ -34,7 +34,9 @@ use wing_core::{
 	service::network::{
 		device::{DeviceInfo, DeviceType, PairingType, SessionKeys},
 		protocol::{
-			file_transfer::{FileMetadata, FileTransferMessage, TransferMode},
+			file_transfer::{
+				CopyAnswer, CopyStep, FileMetadata, FileTransferMessage, TransferMode,
+			},
 			messaging::Message,
 			sync::messages::SyncMessage,
 			AccessMessage, FileDeleteProtocolHandler, JobActivityMessage, LibraryMessage,
@@ -218,6 +220,11 @@ fn file_frame(message: &FileTransferMessage) -> Vec<u8> {
 	[vec![0], framed(rmp_serde::to_vec(message).unwrap())].concat()
 }
 
+fn copy_frame(step: CopyStep) -> Vec<u8> {
+	let copy_id = Uuid::from_u128(77);
+	file_frame(&FileTransferMessage::Copy { copy_id, step })
+}
+
 fn json_frame(message: &impl Serialize) -> Vec<u8> {
 	framed(serde_json::to_vec(message).unwrap())
 }
@@ -388,6 +395,39 @@ fn rules() -> Vec<(&'static str, &'static str, Rule)> {
 		),
 		("file_transfer", "TargetsResponse", Harmless(answer)),
 		("file_transfer", "FolderContents", Harmless(answer)),
+		("file_transfer", "TransferLandedAs", Harmless(answer)),
+		("file_transfer", "Copy", Elsewhere("its steps are below")),
+		("file_transfer", "CopyAnswer", Harmless(answer)),
+		(
+			"copy",
+			"Open",
+			Asks(|_, path, _| {
+				let folder = path.parent().unwrap().to_string_lossy().into();
+				let landed = vec!["report.txt".into()];
+				vec![copy_frame(CopyStep::Open { folder, landed })]
+			}),
+		),
+		(
+			"copy",
+			"Landed",
+			Elsewhere("a_copy_stops_when_the_access_ends"),
+		),
+		(
+			"copy",
+			"Begin",
+			Elsewhere("a_copy_stops_when_the_access_ends"),
+		),
+		("copy", "Continue", Harmless("the file behind it asks")),
+		(
+			"copy",
+			"End",
+			Harmless("puts back what this device set aside for the copy"),
+		),
+		(
+			"copy",
+			"Close",
+			Harmless("forgets a copy of the same device"),
+		),
 		(
 			"sync",
 			"StateChange",
@@ -691,6 +731,7 @@ async fn every_entry_of_the_network_asks_and_a_refusal_reveals_nothing() {
 		("library", variants::<LibraryMessage>(Some("type"))),
 		("access", variants::<AccessMessage>(Some("type"))),
 		("file_transfer", variants::<FileTransferMessage>(None)),
+		("copy", variants::<CopyStep>(None)),
 		("sync", variants::<SyncMessage>(None)),
 		("job_activity", variants::<JobActivityMessage>(None)),
 		("pairing", variants::<PairingMessage>(None)),
@@ -723,6 +764,7 @@ async fn every_entry_of_the_network_asks_and_a_refusal_reveals_nothing() {
 		};
 		let handler = match protocol {
 			"library" => "messaging",
+			"copy" => "file_transfer",
 			other => other,
 		};
 		let asked = f.core.context.access.times_asked();
@@ -1037,6 +1079,61 @@ async fn access_that_ends_stops_a_file_on_its_way() {
 	.await
 	.unwrap();
 	assert_eq!(names(&f.folder), BTreeSet::from(["report.txt".into()]));
+	f.core.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_copy_stops_when_the_access_ends() {
+	let f = fixture().await;
+	let friend = f.pair(PairingType::Direct).await;
+	f.give(friend, "editor").await;
+	let step = async |step: CopyStep| {
+		let answer = f
+			.send(friend, "file_transfer", vec![copy_frame(step)])
+			.await;
+		match rmp_serde::from_slice(&answer[5..]).unwrap() {
+			FileTransferMessage::CopyAnswer(answer) => answer,
+			other => panic!("unexpected {other:?}"),
+		}
+	};
+	let text = |path: &Path| path.to_string_lossy().into_owned();
+	let open = || CopyStep::Open {
+		folder: text(&f.folder),
+		landed: Vec::new(),
+	};
+	let replace = |item: u64, path: &Path| CopyStep::Begin {
+		item,
+		path: text(path),
+		folder: false,
+		replace: true,
+	};
+	let end = |item: u64| CopyStep::End {
+		item,
+		arrived: false,
+	};
+	let refused = |answer: CopyAnswer| matches!(answer, CopyAnswer::Refused { .. });
+	let report = f.folder.join("report.txt");
+
+	assert!(matches!(step(open()).await, CopyAnswer::Ready { .. }));
+	assert!(
+		refused(step(replace(1, &f.folder)).await),
+		"a whole location"
+	);
+	assert!(matches!(
+		step(replace(2, &report)).await,
+		CopyAnswer::Ready { .. }
+	));
+	assert!(!report.exists(), "set aside");
+	// The access ends in the middle. What was set aside still comes back, and the
+	// copy that is open does nothing new.
+	f.give(friend, "viewer").await;
+	assert_eq!(step(end(2)).await, CopyAnswer::PutBack);
+	assert!(f.can_read(friend).await);
+	assert!(refused(step(replace(3, &report)).await));
+	let names = vec!["report.txt".into()];
+	assert!(refused(step(CopyStep::Landed { names }).await));
+	assert!(refused(step(open()).await));
+	assert_eq!(std::fs::read(&report).unwrap(), b"the report");
 	f.core.shutdown().await.unwrap();
 }
 
