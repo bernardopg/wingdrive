@@ -90,6 +90,10 @@ A link is removed as a link. When `libraries` is a link to another disk, the lib
 stay. When the folder of the instance itself is a link, `wing` deletes nothing and tells you where it
 leads.
 
+Another computer or a container can share the `libraries` folder. A library that WingDrive has open there
+stays, and `wing` names it. When something cannot be deleted, `wing` goes on with the rest, names what is
+left and exits with 1.
+
 A daemon of version 3.20 or earlier has no lock. `wing` waits until it has closed its databases, but
 cannot keep one from starting during the reset. Do not start one then. On a filesystem without file
 locks nothing shows whether a daemon runs, so `wing` refuses to reset.

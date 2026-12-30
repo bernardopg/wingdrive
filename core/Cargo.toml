@@ -212,7 +212,7 @@ flate2 = "1"
 xz2 = "0.1"
 bzip2 = "0.6.1"
 rars = { version = "0.13.4", default-features = false, features = ["write"] }
-sevenz-rust2 = { version = "0.28.0", default-features = false, features = ["compress", "util"] }
+sevenz-rust2 = { version = "0.29.0", default-features = false, features = ["compress", "util"] }
 
 [build-dependencies]
 wing-time = { path = "../crates/time" }

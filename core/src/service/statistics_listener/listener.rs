@@ -1,19 +1,22 @@
 //! Per-library background listener that recalculates statistics while ResourceEvents flow
 
 use crate::{
+	domain::{resource::Identifiable, Library as LibraryResource},
 	infra::event::{Event, EventBus, EventSubscriber},
 	library::Library,
 };
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::broadcast::error::RecvError;
-use tokio::time::{interval, sleep};
-use tracing::{debug, error, info, warn};
+use tokio::time::{interval_at, sleep, Instant, MissedTickBehavior};
+use tracing::{debug, info, warn};
+use uuid::Uuid;
 
 /// Duration to wait between recalculations while events are flowing
 const RECALCULATION_INTERVAL: Duration = Duration::from_secs(5);
 
-/// Duration to wait for new events before stopping the listener
+/// Duration to wait for new events before stopping the recalculations
 /// If no events arrive within this window, we consider the "activity burst" finished
 const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -35,231 +38,229 @@ pub fn spawn_statistics_listener(
 ) -> tokio::task::JoinHandle<()> {
 	let library_id = library.id();
 	let closed = library.closed().clone();
+	let events = event_bus.subscribe();
 
 	tokio::spawn(async move {
-		let listening = listen(library, event_bus);
-		if closed.run_until_cancelled(listening).await.is_none() {
-			info!(library_id = %library_id, "Library closed, statistics listener stopped");
+		info!(library_id = %library_id, "Spawning statistics recalculation listener");
+		let listening = listen(events, library_id, move || {
+			let library = library.clone();
+			async move {
+				match library.recalculate_statistics().await {
+					Ok(()) => {
+						debug!(library_id = %library_id, "Triggered statistics recalculation")
+					}
+					Err(e) => warn!(
+						library_id = %library_id,
+						error = %e,
+						"Failed to trigger statistics recalculation"
+					),
+				}
+			}
+		});
+		match closed.run_until_cancelled(listening).await {
+			None => info!(library_id = %library_id, "Library closed, statistics listener stopped"),
+			Some(()) => {
+				info!(library_id = %library_id, "Event bus closed, statistics listener stopped")
+			}
 		}
 	})
 }
 
-async fn listen(library: Arc<Library>, event_bus: Arc<EventBus>) {
-	let library_id = library.id();
-	let library_name = library.name().await;
-
-	info!(
-		library_id = %library_id,
-		library_name = %library_name,
-		"Spawning statistics recalculation listener"
-	);
-
-	let mut subscriber = event_bus.subscribe();
-
-	// Wait for first ResourceChanged event to start
-	loop {
-		match subscriber.recv().await {
-			Ok(event) => {
-				if is_resource_changed_event(&event) {
-					debug!(
-						library_id = %library_id,
-						library_name = %library_name,
-						"First ResourceChanged event detected, starting active recalculation mode"
-					);
-					break;
-				}
-			}
-			Err(RecvError::Lagged(skipped)) => {
-				warn!(
-					library_id = %library_id,
-					library_name = %library_name,
-					skipped = skipped,
-					"Event subscriber lagged, some events were skipped"
-				);
-				// Continue listening
-			}
-			Err(RecvError::Closed) => {
-				info!(
-					library_id = %library_id,
-					library_name = %library_name,
-					"Event bus closed, statistics listener shutting down"
-				);
-				return;
-			}
-		}
-	}
-
-	// Main loop: active recalculation while events are flowing
-	loop {
-		if let Err(e) =
-			run_active_recalculation_cycle(&library, &mut subscriber, library_id, &library_name)
-				.await
-		{
-			error!(
-				library_id = %library_id,
-				library_name = %library_name,
-				error = %e,
-				"Error in statistics recalculation cycle"
-			);
-		}
-
-		// After an active cycle ends (idle timeout), wait for next ResourceChanged event
-		debug!(
-			library_id = %library_id,
-			library_name = %library_name,
-			"Active recalculation cycle ended, waiting for next ResourceChanged event"
-		);
-
-		loop {
-			match subscriber.recv().await {
-				Ok(event) => {
-					if is_resource_changed_event(&event) {
-						debug!(
-							library_id = %library_id,
-							library_name = %library_name,
-							"New ResourceChanged event detected, restarting active recalculation"
-						);
-						break; // Restart active recalculation
-					}
-				}
-				Err(RecvError::Lagged(skipped)) => {
-					warn!(
-						library_id = %library_id,
-						library_name = %library_name,
-						skipped = skipped,
-						"Event subscriber lagged during idle wait"
-					);
-				}
-				Err(RecvError::Closed) => {
-					info!(
-						library_id = %library_id,
-						library_name = %library_name,
-						"Event bus closed, statistics listener shutting down"
-					);
-					return;
-				}
-			}
+/// Calls `recalculate` during each burst of changes, until the event bus closes.
+async fn listen<F: Future<Output = ()>>(
+	mut events: EventSubscriber,
+	library_id: Uuid,
+	recalculate: impl Fn() -> F,
+) {
+	while next_change(&mut events, library_id).await {
+		if !follow_burst(&mut events, library_id, &recalculate).await {
+			return;
 		}
 	}
 }
 
-/// Run one active recalculation cycle while events are flowing
+/// Recalculates at once, then every 5 seconds until nothing changed for 10 seconds.
 ///
-/// Recalculates statistics every 5 seconds while ResourceChanged events arrive.
-/// Returns when no events have been received for 10 seconds (idle timeout).
-async fn run_active_recalculation_cycle(
-	library: &Arc<Library>,
-	subscriber: &mut EventSubscriber,
-	library_id: uuid::Uuid,
-	library_name: &str,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-	let mut recalc_interval = interval(RECALCULATION_INTERVAL);
-	recalc_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-
-	// Trigger immediate recalculation at start of active cycle
-	if let Err(e) = library.recalculate_statistics().await {
-		warn!(
-			library_id = %library_id,
-			library_name = %library_name,
-			error = %e,
-			"Failed to trigger statistics recalculation"
-		);
-	} else {
-		debug!(
-			library_id = %library_id,
-			library_name = %library_name,
-			"Triggered statistics recalculation at start of active cycle"
-		);
-	}
-
-	let mut last_event_time = tokio::time::Instant::now();
-	let mut event_count = 0u64;
+/// The later rounds are for what the first one missed, because an event can come before
+/// the last write of its change. Returns `false` when the event bus closed.
+async fn follow_burst<F: Future<Output = ()>>(
+	events: &mut EventSubscriber,
+	library_id: Uuid,
+	recalculate: &impl Fn() -> F,
+) -> bool {
+	recalculate().await;
+	let mut again = interval_at(
+		Instant::now() + RECALCULATION_INTERVAL,
+		RECALCULATION_INTERVAL,
+	);
+	again.set_missed_tick_behavior(MissedTickBehavior::Skip);
+	// One timer for the whole burst. A new one in each round never got to its end, as the
+	// shorter interval always came first.
+	let idle = sleep(IDLE_TIMEOUT);
+	tokio::pin!(idle);
 
 	loop {
 		tokio::select! {
-			// Check for idle timeout
-			_ = sleep(IDLE_TIMEOUT) => {
-				let elapsed_since_last_event = tokio::time::Instant::now() - last_event_time;
-				if elapsed_since_last_event >= IDLE_TIMEOUT {
-					info!(
-						library_id = %library_id,
-						library_name = %library_name,
-						event_count = event_count,
-						"No events for {} seconds, ending active recalculation cycle",
-						IDLE_TIMEOUT.as_secs()
-					);
-					break; // End active cycle
-				}
+			biased;
+			() = &mut idle => {
+				debug!(library_id = %library_id, "No changes any more, statistics are done");
+				return true;
 			}
-
-			// Recalculation interval tick
-			_ = recalc_interval.tick() => {
-				if let Err(e) = library.recalculate_statistics().await {
-					warn!(
-						library_id = %library_id,
-						library_name = %library_name,
-						error = %e,
-						"Failed to trigger periodic statistics recalculation"
-					);
-				} else {
-					debug!(
-						library_id = %library_id,
-						library_name = %library_name,
-						event_count = event_count,
-						"Triggered periodic statistics recalculation"
-					);
+			// Before the changes, which can come without a pause.
+			_ = again.tick() => recalculate().await,
+			changed = next_change(events, library_id) => {
+				if !changed {
+					return false;
 				}
-			}
-
-			// Listen for events
-			result = subscriber.recv() => {
-				match result {
-					Ok(event) => {
-						if is_resource_changed_event(&event) {
-							last_event_time = tokio::time::Instant::now();
-							event_count += 1;
-
-							// Log every 100 events to show activity without spam
-							if event_count % 100 == 0 {
-								debug!(
-									library_id = %library_id,
-									library_name = %library_name,
-									event_count = event_count,
-									"Processed {} ResourceChanged events in this cycle",
-									event_count
-								);
-							}
-						}
-					}
-					Err(RecvError::Lagged(skipped)) => {
-						warn!(
-							library_id = %library_id,
-							library_name = %library_name,
-							skipped = skipped,
-							"Event subscriber lagged during active recalculation"
-						);
-						last_event_time = tokio::time::Instant::now();
-					}
-					Err(RecvError::Closed) => {
-						info!(
-							library_id = %library_id,
-							library_name = %library_name,
-							"Event bus closed during active recalculation"
-						);
-						return Err("Event bus closed".into());
-					}
-				}
+				idle.as_mut().reset(Instant::now() + IDLE_TIMEOUT);
 			}
 		}
 	}
-
-	Ok(())
 }
 
-/// Check if an event is a ResourceChanged event
-fn is_resource_changed_event(event: &Event) -> bool {
-	matches!(
-		event,
-		Event::ResourceChanged { .. } | Event::ResourceChangedBatch { .. }
-	)
+/// Waits for a change that can matter to the statistics. `false` means that the event bus
+/// closed.
+async fn next_change(events: &mut EventSubscriber, library_id: Uuid) -> bool {
+	loop {
+		match events.recv().await {
+			Ok(event) if is_change(&event) => return true,
+			Ok(_) => {}
+			Err(RecvError::Lagged(skipped)) => {
+				warn!(
+					library_id = %library_id,
+					skipped = skipped,
+					"Event subscriber lagged, some events were skipped"
+				);
+				return true;
+			}
+			Err(RecvError::Closed) => return false,
+		}
+	}
+}
+
+/// Whether something changed that the statistics count.
+///
+/// Each recalculation reports the library with its new statistics. Counting that as a
+/// change would start the next one, for ever and in every open library.
+fn is_change(event: &Event) -> bool {
+	match event {
+		Event::ResourceChanged { resource_type, .. }
+		| Event::ResourceChangedBatch { resource_type, .. }
+		| Event::ResourceDeleted { resource_type, .. } => {
+			resource_type != LibraryResource::resource_type()
+		}
+		// Each stands for many changes that have no event of their own: the first sync with a
+		// device or new volumes, and files with too many paths to name them all.
+		Event::Refresh | Event::FilesModified { .. } => true,
+		_ => false,
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use std::sync::atomic::{AtomicUsize, Ordering};
+
+	fn changed(resource_type: &str) -> Event {
+		Event::ResourceChanged {
+			resource_type: resource_type.to_string(),
+			resource: serde_json::Value::Null,
+			metadata: None,
+		}
+	}
+
+	/// The listener with recalculations that only count, and report the library like the
+	/// real ones.
+	struct Listener {
+		events: Arc<EventBus>,
+		count: Arc<AtomicUsize>,
+		task: tokio::task::JoinHandle<()>,
+	}
+
+	impl Listener {
+		fn start() -> Self {
+			let events = Arc::new(EventBus::default());
+			let count = Arc::new(AtomicUsize::new(0));
+			let (bus, counter) = (events.clone(), count.clone());
+			let task = tokio::spawn(listen(events.subscribe(), Uuid::nil(), move || {
+				counter.fetch_add(1, Ordering::SeqCst);
+				bus.emit(changed(LibraryResource::resource_type()));
+				std::future::ready(())
+			}));
+			Self {
+				events,
+				count,
+				task,
+			}
+		}
+
+		/// Recalculations during the next `seconds`, with `change` at the start of each.
+		async fn count(&self, seconds: u64, change: bool) -> usize {
+			let before = self.count.load(Ordering::SeqCst);
+			for _ in 0..seconds {
+				if change {
+					self.events.emit(changed("tag"));
+				}
+				tokio::time::sleep(Duration::from_secs(1)).await;
+			}
+			self.count.load(Ordering::SeqCst) - before
+		}
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn one_change_does_not_keep_the_statistics_busy() {
+		let listener = Listener::start();
+		assert_eq!(listener.count(60, false).await, 0, "nothing changed");
+
+		// At once and after five seconds. It used to be 13, and 12 in every minute after.
+		listener.events.emit(changed("tag"));
+		assert_eq!(listener.count(60, false).await, 2);
+		assert_eq!(listener.count(600, false).await, 0, "it never stops");
+
+		// And the next change starts it again.
+		listener.events.emit(changed("file"));
+		assert_eq!(listener.count(60, false).await, 2);
+		listener.task.abort();
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn every_event_about_what_the_statistics_count_starts_them() {
+		let deleted = |resource_type: &str| Event::ResourceDeleted {
+			resource_type: resource_type.to_string(),
+			resource_id: Uuid::nil(),
+		};
+		let listener = Listener::start();
+		for event in [
+			changed("volume"),
+			Event::ResourceChangedBatch {
+				resource_type: "file".to_string(),
+				resources: serde_json::Value::Null,
+				metadata: None,
+			},
+			deleted("file"),
+			deleted("location"),
+			Event::Refresh,
+			Event::FilesModified {
+				library_id: Uuid::nil(),
+				paths: Vec::new(),
+			},
+		] {
+			listener.events.emit(event.clone());
+			assert_eq!(listener.count(60, false).await, 2, "{event:?}");
+		}
+		for event in [deleted("library"), changed("library"), Event::CoreStarted] {
+			listener.events.emit(event.clone());
+			assert_eq!(listener.count(60, false).await, 0, "{event:?}");
+		}
+		listener.task.abort();
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn changes_that_go_on_are_counted_every_five_seconds() {
+		let listener = Listener::start();
+		assert_eq!(listener.count(58, true).await, 12);
+		// The end of the burst is counted too.
+		assert_eq!(listener.count(60, false).await, 2);
+		listener.task.abort();
+	}
 }

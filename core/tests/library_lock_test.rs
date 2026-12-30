@@ -28,6 +28,7 @@ use wing_core::{
 		client::DaemonClient,
 		types::{DaemonRequest, DaemonResponse},
 	},
+	library::LibraryLock,
 };
 
 const PASSWORD: &str = "pw-marker-71f3c0";
@@ -169,6 +170,15 @@ impl Client {
 		}
 	}
 
+	async fn slug(&self) -> String {
+		let status = self
+			.call(None, "query:core.status", json!(null))
+			.await
+			.unwrap();
+		let slug = status["device_info"]["slug"].as_str();
+		slug.unwrap_or("local").to_string()
+	}
+
 	async fn protection(&self, library: Uuid) -> Value {
 		self.call(
 			None,
@@ -251,11 +261,6 @@ async fn protected_library(client: &Client, root: &Path) -> Library {
 		.await
 		.unwrap();
 	let id: Uuid = created["library_id"].as_str().unwrap().parse().unwrap();
-	let status = client
-		.call(None, "query:core.status", json!(null))
-		.await
-		.unwrap();
-	let slug = status["device_info"]["slug"].as_str().unwrap_or("local");
 
 	let folder = root.join("files");
 	std::fs::create_dir_all(&folder).unwrap();
@@ -271,21 +276,9 @@ async fn protected_library(client: &Client, root: &Path) -> Library {
 		id,
 		path: created["path"].as_str().unwrap().to_string(),
 		folder,
-		slug: slug.to_string(),
+		slug: client.slug().await,
 	};
-	client
-		.call(
-			Some(id),
-			"action:locations.add.input",
-			json!({
-				"path": library.wing_path(&library.folder),
-				"name": "Papers",
-				"mode": "Deep",
-				"job_policies": null,
-			}),
-		)
-		.await
-		.unwrap();
+	library.add_location(client).await;
 	client
 		.call(
 			Some(id),
@@ -325,6 +318,22 @@ async fn protected_library(client: &Client, root: &Path) -> Library {
 }
 
 impl Library {
+	async fn add_location(&self, client: &Client) -> Value {
+		client
+			.call(
+				Some(self.id),
+				"action:locations.add.input",
+				json!({
+					"path": self.wing_path(&self.folder),
+					"name": "Papers",
+					"mode": "Deep",
+					"job_policies": null,
+				}),
+			)
+			.await
+			.unwrap()
+	}
+
 	fn wing_path(&self, path: &Path) -> Value {
 		serde_json::to_value(WingPath::new(self.slug.clone(), path)).unwrap()
 	}
@@ -978,13 +987,22 @@ async fn a_second_daemon_never_sees_half_of_a_new_library() {
 		let path = libraries.join(format!("{name}.winglibrary"));
 		let creator = first.client();
 		let creating = tokio::spawn(async move { creator.create(name).await });
-		// The kernel lock comes a moment after its file.
-		let is_locked = || wing_core::library::LibraryLock::is_locked(&path);
+		// The lock comes a moment after its file. To ask for the lock is to hold it for a
+		// moment, which can keep the daemon from getting it. The text only names who has it.
+		let owner = || {
+			let info = LibraryLock::read_lock_info(&path).ok().flatten();
+			info.map(|info| info.process_id)
+		};
 		first.freeze_when(name, || {
-			path.join(step).exists() && (step != ".winglibrary.lock" || is_locked())
+			path.join(step).exists()
+				&& (step != ".winglibrary.lock" || owner() == Some(first.child.id()))
 		});
 
-		assert!(is_locked(), "{name}: a file is there before the lock");
+		assert!(
+			LibraryLock::is_locked(&path) && owner() == Some(first.child.id()),
+			"{name}: a file is there before the lock, whose owner is {:?}",
+			owner()
+		);
 		let is_whole = path.join("library.json").exists();
 		until("the second daemon never looked at the folder", async || {
 			let log = second.log();
@@ -1097,7 +1115,7 @@ async fn a_second_daemon_never_sees_half_of_a_deleted_library() {
 			"the deletion was over before it was cut"
 		);
 		assert!(
-			wing_core::library::LibraryLock::is_locked(&path),
+			LibraryLock::is_locked(&path),
 			"the lock went before the files"
 		);
 		if let Some(second) = &second {
@@ -1140,7 +1158,8 @@ async fn a_deleted_library_is_not_heard_of_again() {
 		log[after..]
 			.lines()
 			.filter(|line| {
-				line.contains("Triggered periodic") && line.contains(&library.to_string())
+				line.contains("Triggered statistics recalculation")
+					&& line.contains(&library.to_string())
 			})
 			.count()
 	};
@@ -1187,5 +1206,239 @@ async fn a_deleted_library_is_not_heard_of_again() {
 		.filter(|line| !line.contains("statistics listener stopped"))
 		.collect();
 	assert!(heard.is_empty(), "{heard:#?}");
+	daemon.terminate();
+}
+
+/// A user deletes something and looks at the numbers, which are of before.
+///
+/// They come from `library.json`, as the query for them counts again by itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deletion_updates_the_statistics() {
+	let temp = tempfile::tempdir().unwrap();
+	let root = temp.path().canonicalize().unwrap();
+	// The monitor reports a volume when its free bytes change, which starts the statistics.
+	let daemon = Daemon::start(&root);
+	daemon
+		.client()
+		.call(
+			None,
+			"action:config.app.update.input",
+			json!({ "volume_monitoring_enabled": false }),
+		)
+		.await
+		.unwrap();
+	daemon.terminate();
+	let daemon = Daemon::start_with(&root, |command| {
+		command.env(
+			"RUST_LOG",
+			"info,wing_core::service::statistics_listener=debug",
+		);
+	});
+	let client = daemon.client();
+	let (path, id) = client.create("Counted").await.unwrap();
+	let library = Library {
+		id,
+		path: path.to_str().unwrap().to_string(),
+		folder: root.join("files"),
+		slug: client.slug().await,
+	};
+	std::fs::create_dir(&library.folder).unwrap();
+	for name in ["one.txt", "two.txt", "three.txt"] {
+		std::fs::write(library.folder.join(name), name).unwrap();
+	}
+	let location = library.add_location(&client).await;
+	let tag = client
+		.call(
+			Some(id),
+			"action:tags.create.input",
+			json!({ "canonical_name": "blue", "aliases": [] }),
+		)
+		.await
+		.unwrap();
+
+	let count = |what: &str| {
+		let config = std::fs::read(path.join("library.json")).unwrap();
+		let config: Value = serde_json::from_slice(&config).unwrap();
+		config["statistics"][what].as_u64().unwrap()
+	};
+	until("the library was not counted", async || {
+		count("total_files") == 3 && count("tag_count") == 1
+	})
+	.await;
+	// The listener counts on until nothing changed for a while, which would hide that it
+	// did not hear of a deletion.
+	let is_quiet = || {
+		let log = daemon.log();
+		log.lines()
+			.rev()
+			.filter(|line| line.contains(&id.to_string()))
+			.find(|line| {
+				line.contains("Triggered statistics recalculation")
+					|| line.contains("No changes any more")
+			})
+			.is_some_and(|line| line.contains("No changes any more"))
+	};
+
+	until("the statistics never end", async || is_quiet()).await;
+	client
+		.call(
+			Some(id),
+			"action:files.delete.input",
+			json!({
+				"targets": { "paths": [library.wing_path(&library.folder.join("one.txt"))] },
+				"permanent": true,
+				"recursive": true,
+			}),
+		)
+		.await
+		.unwrap();
+	until("a deleted file still counts", async || {
+		count("total_files") == 2
+	})
+	.await;
+
+	until("the statistics never end", async || is_quiet()).await;
+	std::fs::remove_file(library.folder.join("two.txt")).unwrap();
+	until(
+		"a file that another program deleted still counts",
+		async || count("total_files") == 1,
+	)
+	.await;
+
+	until("the statistics never end", async || is_quiet()).await;
+	client
+		.call(
+			Some(id),
+			"action:tags.delete.input",
+			json!({ "tag_id": tag["tag_id"] }),
+		)
+		.await
+		.unwrap();
+	until("a deleted tag still counts", async || {
+		count("tag_count") == 0
+	})
+	.await;
+
+	until("the statistics never end", async || is_quiet()).await;
+	client
+		.call(
+			Some(id),
+			"action:locations.remove.input",
+			json!({ "location_id": location["location_id"] }),
+		)
+		.await
+		.unwrap();
+	until("a removed location still counts", async || {
+		count("location_count") == 0 && count("total_files") == 0
+	})
+	.await;
+	daemon.terminate();
+}
+
+/// A daemon that dies during a backup or a restore. Its next start removes the copy.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cut_backup_and_a_cut_restore_leave_nothing() {
+	let temp = tempfile::tempdir().unwrap();
+	let root = temp.path().canonicalize().unwrap();
+	let daemon = Daemon::start(&root);
+	let client = daemon.client();
+	let (path, id) = client.create("Saved").await.unwrap();
+	// Each file is flushed to the disk, so this takes long enough to be cut.
+	let many = path.join("sidecars/many");
+	std::fs::create_dir_all(&many).unwrap();
+	for file in 0..500 {
+		std::fs::write(many.join(format!("{file}.webp")), "x").unwrap();
+	}
+	let backups = root.join("backups");
+	std::fs::create_dir(&backups).unwrap();
+	let hidden = |folder: &Path| -> Vec<PathBuf> {
+		std::fs::read_dir(folder)
+			.unwrap()
+			.map(|entry| entry.unwrap().path())
+			.filter(|path| {
+				let name = path.file_name().unwrap().to_str().unwrap();
+				name.starts_with(".wing-")
+			})
+			.collect()
+	};
+	let export = |client: Client, name: &str| {
+		let destination = backups.join(name);
+		tokio::spawn(async move {
+			client
+				.call(
+					Some(id),
+					"action:libraries.export.input",
+					json!({
+						"library_id": id,
+						"export_path": destination,
+						"include_thumbnails": true,
+						"include_previews": false,
+					}),
+				)
+				.await
+		})
+	};
+	let whole = export(client.clone(), "whole");
+	whole.await.unwrap().unwrap();
+	assert_eq!(hidden(&backups), Vec::<PathBuf>::new());
+
+	let cut = export(client.clone(), "cut");
+	daemon.freeze_when("the copied files of the backup", || {
+		hidden(&backups)
+			.first()
+			.is_some_and(|hidden| hidden.join("sidecars/many").exists())
+	});
+	daemon.kill();
+	cut.await.unwrap().unwrap_err();
+	assert_eq!(
+		hidden(&backups).len(),
+		1,
+		"the crash left nothing to clean up"
+	);
+
+	let daemon = Daemon::start(&root);
+	let client = daemon.client();
+	assert_eq!(hidden(&backups), Vec::<PathBuf>::new());
+	assert!(!backups.join("cut").exists());
+	assert!(client.has_open(id).await);
+
+	// The library itself has to go first, as only one with its ID can be here.
+	client
+		.call(
+			None,
+			"action:libraries.delete.input",
+			json!({ "library_id": id, "delete_data": true }),
+		)
+		.await
+		.unwrap();
+	let restore = |client: Client| {
+		let backup = backups.join("whole");
+		tokio::spawn(async move {
+			client
+				.call(
+					None,
+					"action:libraries.restore.input",
+					json!({ "backup_path": backup }),
+				)
+				.await
+		})
+	};
+	let cut = restore(client.clone());
+	let libraries = path.parent().unwrap();
+	daemon.freeze_when("the copied files of the library", || {
+		many.exists()
+			|| hidden(libraries)
+				.first()
+				.is_some_and(|hidden| hidden.join("sidecars/many").exists())
+	});
+	daemon.kill();
+	cut.await.unwrap().unwrap_err();
+	let daemon = Daemon::start(&root);
+	assert_eq!(hidden(libraries), Vec::<PathBuf>::new());
+	assert!(!path.exists(), "half of the restored library stays");
+	restore(daemon.client()).await.unwrap().unwrap();
+	assert!(daemon.client().has_open(id).await);
+	assert_eq!(std::fs::read_dir(&many).unwrap().count(), 500);
 	daemon.terminate();
 }

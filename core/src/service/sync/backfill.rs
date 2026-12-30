@@ -1024,11 +1024,16 @@ impl BackfillManager {
 						.await;
 
 					// Apply deletions via registry
-					for uuid in deleted_uuids {
-						crate::infra::sync::registry::apply_deletion(&model_type, uuid, db.clone())
-							.await
-							.map_err(|e| anyhow::anyhow!("{}", e))?;
+					for uuid in &deleted_uuids {
+						crate::infra::sync::registry::apply_deletion(
+							&model_type,
+							*uuid,
+							db.clone(),
+						)
+						.await
+						.map_err(|e| anyhow::anyhow!("{}", e))?;
 					}
+					self.peer_sync.report_deleted(&model_type, &deleted_uuids);
 
 					current_checkpoint.update(chk.clone(), 0.5); // TODO: Calculate actual progress
 					current_checkpoint.save().await?;
@@ -1105,6 +1110,7 @@ impl BackfillManager {
 				.await
 				.map_err(|e| anyhow::anyhow!("{}", e))?;
 		}
+		self.peer_sync.report_deleted(model_type, &stale);
 
 		if stale.is_empty() {
 			debug!(peer = %peer, model_type, "Reconciliation found nothing stale");
@@ -1377,8 +1383,10 @@ impl BackfillManager {
 	/// Removes what a peer no longer has, which its rows cannot show.
 	async fn apply_deletions(&self, deleted: Vec<DeletedRecord>) -> Result<()> {
 		let mut entries = Vec::with_capacity(deleted.len());
+		let mut models = std::collections::HashMap::new();
 		for record in deleted {
 			if crate::infra::sync::registry::is_shared(&record.model_type).await {
+				models.insert(record.record_uuid, record.model_type.clone());
 				entries.push(SharedChangeEntry {
 					hlc: record.hlc,
 					model_type: record.model_type,
@@ -1388,7 +1396,16 @@ impl BackfillManager {
 				});
 			}
 		}
-		self.apply_state_rows(entries).await.map(|_| ())
+		let mut gone: std::collections::HashMap<_, Vec<Uuid>> = Default::default();
+		for uuid in self.apply_state_rows(entries).await? {
+			if let Some(model_type) = models.get(&uuid) {
+				gone.entry(model_type).or_default().push(uuid);
+			}
+		}
+		for (model_type, records) in gone {
+			self.peer_sync.report_deleted(model_type, &records);
+		}
+		Ok(())
 	}
 
 	/// Applies rows of a full state and returns the records that changed here.

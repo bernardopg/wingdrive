@@ -188,6 +188,7 @@ async fn drive_backend_covers_every_volume_operation() -> TestResult {
 		big.len() as u64
 	);
 	assert_eq!(fake.state.lock().unwrap().drop_chunks, 0);
+	assert_eq!(fake.state.lock().unwrap().open_sessions(), 0);
 	assert!(fake.state.lock().unwrap().status_queries >= 1);
 	let reports = reports.into_inner().unwrap();
 	assert!(reports.windows(2).all(|w| w[0] <= w[1]), "{reports:?}");
