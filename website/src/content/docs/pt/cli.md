@@ -31,7 +31,7 @@ wing location rescan <location>
 wing location remove <location>
 ```
 
-Nas versões posteriores à 3.20.0, use `wing location accept-disk <id-do-local>` para comparar o índice com o disco novo. A comparação verifica apenas caminhos e tamanhos. Confira as diferenças antes de acrescentar `--apply`. Arquivos ausentes no disco novo saem do índice junto com as tags. Se alguma varredura não começar, o WingDrive já terá aceitado o disco. Execute `wing location rescan <id-do-local>` para cada local indicado no aviso.
+A partir da versão 3.21.0, use `wing location accept-disk <id-do-local>` para comparar o índice com o disco novo. A comparação verifica apenas caminhos e tamanhos. Confira as diferenças antes de acrescentar `--apply`. Arquivos ausentes no disco novo saem do índice junto com as tags. Se alguma varredura não começar, o WingDrive já terá aceitado o disco. Execute `wing location rescan <id-do-local>` para cada local indicado no aviso.
 
 Use `wing library create Arquivo --password` para criar uma biblioteca com bancos de dados criptografados.
 Depois de reiniciar o daemon, execute `wing library open /caminho/Arquivo.winglibrary --password`.
@@ -99,7 +99,7 @@ wing job cancel <job>
 
 ## Rede, dispositivos e volumes
 
-Os comandos `wing access` exigem uma versão posterior à 3.20.0 nos dois dispositivos. Veja [como conceder acesso à biblioteca](/pt/docs/devices/#o-que-um-dispositivo-pareado-pode-ver).
+Os comandos `wing access` exigem a versão 3.21.0 ou posterior nos dois dispositivos. Veja [como conceder acesso à biblioteca](/pt/docs/devices/#o-que-um-dispositivo-pareado-pode-ver).
 
 ```bash
 wing network status

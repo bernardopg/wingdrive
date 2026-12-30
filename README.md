@@ -45,18 +45,11 @@
 
 WingDrive brings folders, external drives and cloud volumes into one library. The index records file information while your originals stay in place. You can search and organize local files without a WingDrive account.
 
-## Latest release, 3.20.0
+## Latest release, 3.21.0
 
-You can copy entire folders between devices, including empty files and folders. The receiving
-device asks before replacing a file. Pair with the twelve words even when discovery is blocked.
-On iPhone, open received files in WingDrive, share them or save photos to your photo library.
-Update both ends of a transfer. Older receivers cannot answer a conflict prompt or receive a folder.
+You can choose which libraries each paired device may view or edit, verify a second copy on another disk and resume interrupted transfers.
 
-[Release notes](https://github.com/bernardopg/wingdrive/releases/tag/v3.20.0) · [Changelog](CHANGELOG.md)
-
-## Changes since 3.20.0
-
-These changes are in development. They are absent from the 3.20.0 downloads.
+[Release notes](https://github.com/bernardopg/wingdrive/releases/tag/v3.21.0) · [Changelog](CHANGELOG.md)
 
 - **Library access.** Pairing alone no longer opens a library. Choose a manager and confirm the same code on the other devices. Keep the manager available. If you lose it, you cannot change access yet. Read the [upgrade steps](docs/core/library-access.mdx) before updating.
 - **File protection.** Preview a second copy on an independent disk. WingDrive verifies it and updates the index before it counts. An unfinished copy does not count. See [redundancy](docs/core/redundancy.mdx).

@@ -7,7 +7,7 @@ group: Usando o WingDrive
 
 O WingDrive conecta diretamente seus próprios dispositivos. Não há um servidor WingDrive intermediário: as conexões usam Iroh/QUIC, com criptografia de ponta a ponta.
 
-**Vai atualizar da versão 3.20.0 ou anterior?** As perguntas sobre acesso à biblioteca aparecem nas versões posteriores à 3.20.0. Atualize todos os dispositivos juntos e [escolha quem gerencia a biblioteca](#depois-de-atualizar-da-versão-320-ou-anterior) antes de retomar a sincronização.
+**Vai atualizar da versão 3.20.0 ou anterior?** As perguntas sobre acesso à biblioteca aparecem a partir da versão 3.21.0. Atualize todos os dispositivos juntos e [escolha quem gerencia a biblioteca](#depois-de-atualizar-da-versão-320-ou-anterior) antes de retomar a sincronização.
 
 ## Emparelhe dois dispositivos
 
@@ -117,6 +117,8 @@ Um dispositivo fica com o que já copiou, mesmo depois que você tira o acesso d
 Um **viewer** (leitor) lê. Um **editor** também adiciona, altera e exclui. Compartilhar uma biblioteca com um dispositivo faz dele um editor.
 
 ### Depois de atualizar da versão 3.20 ou anterior
+
+Se um dispositivo ainda usa a versão 3.20.0 ou anterior, ele não pede que você confirme quem gerencia a biblioteca. Ele continua permitindo que todos os dispositivos pareados acessem as bibliotecas dele. Atualize esse dispositivo para que as novas regras também protejam os arquivos dele.
 
 Uma biblioteca que está em vários dispositivos espera duas respostas. Até lá, os dispositivos não sincronizam nem abrem arquivos uns dos outros. Nada se perde, e as mudanças desse período chegam depois.
 
