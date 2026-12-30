@@ -884,8 +884,8 @@ async fn delete_partial(
 
 /// Deletes unfinished copies that earlier runs had to leave on this disk.
 ///
-/// This run may have taken over a file that another one is copying right now. Its temporary file
-/// is on record like a leftover, so the list is read when nobody copies.
+/// The job of another run can be cancelled while it still copies. Its temporary file is on record
+/// like a leftover then, so the list is read when nobody copies.
 async fn delete_leftovers(ctx: &JobContext<'_>, target: &Target) -> JobResult<()> {
 	let library = ctx.library();
 	hold::at("cleaning", &target.root).await;

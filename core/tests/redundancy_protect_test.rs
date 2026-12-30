@@ -1084,35 +1084,126 @@ async fn links_and_mounts_cannot_lead_a_copy_to_another_place() -> Result<()> {
 	Ok(())
 }
 
+/// Two runs with the same two files. The first one is held at a step of its first copy, and the
+/// second one has started.
+struct TwoRuns {
+	lab: Lab,
+	contents: [Vec<u8>; 2],
+	/// The unfinished copy of the first run.
+	partial: PathBuf,
+	first: Value,
+	second: Value,
+}
+
+impl TwoRuns {
+	async fn with_first_at(step: &str) -> Result<Self> {
+		let contents = [content(20, 200_000), content(22, 150_000)];
+		let files: [(&str, &[u8]); 2] = [("a.jpg", &contents[0]), ("b.jpg", &contents[1])];
+		let lab = Lab::new(&files).await?;
+		lab.hold(step)?;
+		let first = lab.begin(json!("AtRisk")).await?;
+		let partial = lab.held(step).await;
+		lab.hold("cleaning")?;
+		let second = lab.begin(json!("AtRisk")).await?;
+		lab.held("cleaning").await;
+		Ok(Self {
+			lab,
+			contents,
+			partial,
+			first,
+			second,
+		})
+	}
+
+	async fn job(&self, step: &str, run: &Value) -> Result<()> {
+		let job = json!({ "job_id": run["job_id"] });
+		let method = format!("action:jobs.{step}.input");
+		self.lab.rpc(&method, job).await?;
+		Ok(())
+	}
+
+	/// Waits for a run that has to protect both files.
+	async fn protects_both(&self, run: &Value) -> Result<()> {
+		let run = self.lab.end(run).await?;
+		assert_eq!(run["job_status"], "completed", "{run}");
+		assert_eq!(run["protected_count"], 2, "{run}");
+		assert_eq!(run["retried_count"], 0, "{run}");
+		self.one_copy_of_each("after the run").await
+	}
+
+	async fn one_copy_of_each(&self, when: &str) -> Result<()> {
+		for content in &self.contents {
+			self.lab.assert_one_copy(content, when);
+		}
+		assert_eq!(self.lab.files("AtRisk").await?, [] as [String; 0], "{when}");
+		Ok(())
+	}
+}
+
+/// The defect: the second run took the files over, so the first one ended without them, and nobody
+/// had them when the second one was cancelled.
 #[tokio::test]
-async fn a_second_run_does_not_touch_what_the_first_one_writes() -> Result<()> {
+async fn a_second_run_that_is_cancelled_takes_nothing_from_the_first() -> Result<()> {
 	if !can_mount() {
 		return Ok(());
 	}
-	let photo = content(20, 200_000);
-	let lab = Lab::new(&[("photo.jpg", &photo)]).await?;
-	lab.hold("written")?;
-	let first = lab.begin(json!("AtRisk")).await?;
-	let partial = lab.held("written").await;
-
-	// The second run takes the file over and cleans up before it copies.
-	lab.hold("cleaning")?;
-	let second = lab.begin(json!("AtRisk")).await?;
-	lab.held("cleaning").await;
+	let runs = TwoRuns::with_first_at("written").await?;
 	// The pause ends only when the job is past the point where it would delete the file, or
 	// waits for its turn there.
-	lab.pause(&second, "cleaning").await?;
-	assert!(partial.exists(), "the first run still writes this file");
+	runs.lab.pause(&runs.second, "cleaning").await?;
+	assert!(
+		runs.partial.exists(),
+		"the first run still writes this file"
+	);
+	runs.job("cancel", &runs.second).await?;
+	assert!(
+		runs.partial.exists(),
+		"the first run still writes this file"
+	);
 
-	lab.release("written")?;
-	let run = lab.end(&first).await?;
-	assert_eq!(run["job_status"], "completed", "{run}");
-	assert_eq!(run["protected_count"], 1, "{run}");
-	let job = json!({ "job_id": second["job_id"] });
-	lab.rpc("action:jobs.resume.input", job).await?;
-	assert_eq!(lab.end(&second).await?["protected_count"], 1);
-	lab.assert_one_copy(&photo, "after both runs");
+	runs.lab.release("written")?;
+	runs.protects_both(&runs.first).await?;
+	// The cancelled run has nothing left to try again.
+	let cancelled = runs.lab.run(&runs.second).await?;
+	assert_eq!(cancelled["waiting_count"], 0, "{cancelled}");
+	assert_eq!(cancelled["failed_count"], 0, "{cancelled}");
 	Ok(())
+}
+
+#[tokio::test]
+async fn a_second_run_that_is_paused_finds_the_copies_of_the_first() -> Result<()> {
+	if !can_mount() {
+		return Ok(());
+	}
+	let runs = TwoRuns::with_first_at("written").await?;
+	runs.lab.pause(&runs.second, "cleaning").await?;
+	assert!(
+		runs.partial.exists(),
+		"the first run still writes this file"
+	);
+	runs.lab.release("written")?;
+	runs.protects_both(&runs.first).await?;
+	assert_eq!(runs.lab.run(&runs.second).await?["waiting_count"], 2);
+
+	runs.job("resume", &runs.second).await?;
+	runs.protects_both(&runs.second).await
+}
+
+#[tokio::test]
+async fn a_run_that_waits_finds_the_copies_of_one_that_finished_first() -> Result<()> {
+	if !can_mount() {
+		return Ok(());
+	}
+	let runs = TwoRuns::with_first_at("planned").await?;
+	runs.lab.pause(&runs.first, "planned").await?;
+	runs.lab.release("cleaning")?;
+	runs.protects_both(&runs.second).await?;
+	let waiting = runs.lab.run(&runs.first).await?;
+	assert_eq!(waiting["waiting_count"], 2, "{waiting}");
+	assert_eq!(waiting["retried_count"], 0, "{waiting}");
+
+	runs.job("resume", &runs.first).await?;
+	runs.protects_both(&runs.first).await
 }
 
 #[tokio::test]

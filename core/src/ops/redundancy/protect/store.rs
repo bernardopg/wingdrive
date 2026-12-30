@@ -39,16 +39,28 @@ pub(super) fn db(library: &Library) -> &DatabaseConnection {
 	library.jobs().database().conn()
 }
 
-/// Jobs that can still make copies. A cancelled job leaves no row, or one that says so.
+/// Held from the first row of a run until its job is on record, and while a run takes files over.
+/// In between, the run looks like one whose job never came to be.
+pub(super) static STARTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Statuses of a job that can still make copies. A cancelled job leaves no row, or one that says
+/// so.
+const LIVE: [JobStatus; 3] = [JobStatus::Queued, JobStatus::Running, JobStatus::Paused];
+
+/// Condition on `protect_file` for the runs whose job cannot make copies anymore.
+fn cannot_go_on() -> String {
+	let live = LIVE.map(|status| format!("'{status}'")).join(",");
+	format!(
+		"run_id NOT IN (SELECT r.id FROM protect_run r JOIN jobs j ON j.id = r.job_id \
+		 WHERE j.status IN ({live}))"
+	)
+}
+
 async fn live_jobs(db: &impl ConnectionTrait) -> Result<HashSet<String>, DbErr> {
 	let ids = jobs::Entity::find()
 		.select_only()
 		.column(jobs::Column::Id)
-		.filter(jobs::Column::Status.is_in([
-			JobStatus::Queued.to_string(),
-			JobStatus::Running.to_string(),
-			JobStatus::Paused.to_string(),
-		]))
+		.filter(jobs::Column::Status.is_in(LIVE.map(|status| status.to_string())))
 		.into_tuple::<String>()
 		.all(db)
 		.await?;
@@ -120,15 +132,23 @@ pub(super) async fn create(
 ///
 /// The job does this when it starts. A run whose job never started must not take the files away
 /// from the run that can still retry them. Repeating it changes nothing.
+///
+/// A run that is still working, or paused, keeps its files, because the new one can be cancelled or
+/// lose its disk. When both get to a file, the second one finds the copy of the first.
 pub(super) async fn take_over(db: &DatabaseConnection, run: Uuid) -> Result<(), DbErr> {
+	let _started = STARTING.lock().await;
 	let run = run.to_string();
 	db.execute_raw(Statement::from_sql_and_values(
 		DbBackend::Sqlite,
-		"UPDATE protect_file SET state = ? \
-		 WHERE state IN (?, ?, ?) AND run_id <> ? AND EXISTS ( \
-		   SELECT 1 FROM protect_file mine \
-		   WHERE mine.entry = protect_file.entry AND mine.run_id = ? \
-		     AND mine.id > protect_file.id)",
+		format!(
+			"UPDATE protect_file SET state = ? \
+			 WHERE state IN (?, ?, ?) AND run_id <> ? AND EXISTS ( \
+			   SELECT 1 FROM protect_file mine \
+			   WHERE mine.entry = protect_file.entry AND mine.run_id = ? \
+			     AND mine.id > protect_file.id) \
+			 AND {}",
+			cannot_go_on()
+		),
 		[
 			RETRIED.into(),
 			WAITING.into(),
@@ -205,7 +225,7 @@ pub(super) async fn finish(db: &DatabaseConnection, run: Uuid) -> Result<(), DbE
 
 /// The next file of a run without a result, after the one with this ID.
 ///
-/// Read one at a time, because a run that starts meanwhile can take files over.
+/// Read one at a time, because a run can have many and only the last state of a row counts.
 pub(super) async fn next(
 	db: &DatabaseConnection,
 	run: Uuid,
@@ -242,7 +262,7 @@ pub(super) async fn fail_rest(
 	Ok(())
 }
 
-/// Files that a run left without a verified copy and that no later run took over.
+/// Files that a run left without a verified copy and that no other run took over or protected.
 pub(super) async fn unprotected(db: &DatabaseConnection, run: Uuid) -> Result<Vec<Uuid>, DbErr> {
 	Ok(protect_file::Entity::find()
 		.filter(protect_file::Column::RunId.eq(run.to_string()))
@@ -274,12 +294,15 @@ pub(super) async fn copying(
 }
 
 /// Closes a file whose content is on two disks. `copy` is None when somebody else made the copy.
+///
+/// Other runs that gave up on the file stop offering it for a retry. One that still has to look at
+/// it finds out by itself.
 pub(super) async fn protected(
 	db: &DatabaseConnection,
 	file: i64,
 	copy: Option<&Path>,
 ) -> Result<(), DbErr> {
-	protect_file::ActiveModel {
+	let row = protect_file::ActiveModel {
 		id: Set(file),
 		state: Set(PROTECTED.into()),
 		partial: Set(None),
@@ -288,11 +311,28 @@ pub(super) async fn protected(
 	}
 	.update(db)
 	.await?;
+	db.execute_raw(Statement::from_sql_and_values(
+		DbBackend::Sqlite,
+		format!(
+			"UPDATE protect_file SET state = ? WHERE entry = ? AND run_id <> ? \
+			 AND (state = ? OR (state IN (?, ?) AND {}))",
+			cannot_go_on()
+		),
+		[
+			RETRIED.into(),
+			row.entry.into(),
+			row.run_id.into(),
+			FAILED.into(),
+			WAITING.into(),
+			COPYING.into(),
+		],
+	))
+	.await?;
 	Ok(())
 }
 
-/// Closes a file that stays at risk, unless a later run took it over. A temporary file that could
-/// not be deleted stays on record.
+/// Closes a file that stays at risk, unless another run protected it meanwhile. A temporary file
+/// that could not be deleted stays on record.
 pub(super) async fn failed(
 	db: &DatabaseConnection,
 	file: i64,
@@ -316,8 +356,8 @@ pub(super) async fn failed(
 /// Temporary files that no run deletes by itself anymore: their file was closed while the disk was
 /// away, or the job was cancelled before it could clean up after a crash.
 ///
-/// The files of a job that can continue are its own business. One that a later run took over can
-/// still be written to, so ask only while no copy is made.
+/// The files of a job that can continue are its own business. A job that is cancelled right now can
+/// still write to one, so ask only while no copy is made.
 pub(super) async fn leftovers(db: &DatabaseConnection) -> Result<Vec<(i64, String)>, DbErr> {
 	let live = live_jobs(db).await?;
 	let live_runs: HashSet<String> = protect_run::Entity::find()
@@ -649,19 +689,86 @@ mod tests {
 		assert_eq!(left(later).await, files[..1], "a later run keeps its files");
 	}
 
+	/// The defect: a run that started took the files of one that was still working, and then it
+	/// could be cancelled. The first run ended as completed without them.
 	#[tokio::test]
-	async fn a_file_that_a_later_run_took_over_cannot_fail_here_anymore() {
+	async fn only_a_run_that_cannot_go_on_gives_its_files_up() {
 		let records = Records::new().await;
-		let first = records.run(&[1], Some(JobStatus::Running)).await;
-		let row = records.copy(first, "partial").await;
+		let files = [Uuid::from_u128(1), Uuid::from_u128(2)];
+		let left = async |run| unprotected(&records.db, run).await.unwrap();
+		for status in LIVE {
+			let first = records.run(&[1, 2], Some(status)).await;
+			records.copy(first, "partial").await;
+			let second = records.run(&[1, 2], Some(JobStatus::Running)).await;
+			take_over(&records.db, second).await.unwrap();
+			assert_eq!(left(first).await, files, "{status}");
+			let counts = counts(&records.db, &first.to_string()).await.unwrap();
+			assert_eq!((counts.waiting, counts.retried), (2, 0), "{status}");
+			assert_eq!(records.leftovers().await, [] as [String; 0], "{status}");
+			forget_partial(&records.db, records.first(first).await.id)
+				.await
+				.unwrap();
+		}
+		for status in [
+			None,
+			Some(JobStatus::Completed),
+			Some(JobStatus::Failed),
+			Some(JobStatus::Cancelled),
+		] {
+			let first = records.run(&[1, 2], status).await;
+			let second = records.run(&[1], Some(JobStatus::Queued)).await;
+			take_over(&records.db, second).await.unwrap();
+			assert_eq!(left(first).await, files[1..], "{status:?}");
+		}
+	}
+
+	/// A run has no job for a moment, and must not look like one that a crash left behind.
+	#[tokio::test]
+	async fn a_run_that_is_starting_keeps_its_files() {
+		let records = Records::new().await;
+		let starting = STARTING.lock().await;
+		let first = records.run(&[1], None).await;
 		let second = records.run(&[1], Some(JobStatus::Running)).await;
-		take_over(&records.db, second).await.unwrap();
+		let mut taking = std::pin::pin!(take_over(&records.db, second));
+		let early = tokio::time::timeout(std::time::Duration::from_millis(300), &mut taking).await;
+		assert!(early.is_err(), "it did not wait");
+		assert_eq!(records.first(first).await.state, WAITING);
+		drop(starting);
+		taking.await.unwrap();
+	}
+
+	/// Runs that gave up on a file must not offer it for a retry when another one protected it.
+	#[tokio::test]
+	async fn a_protected_file_is_at_risk_in_no_other_run() {
+		let records = Records::new().await;
+		let left = async |run| unprotected(&records.db, run).await.unwrap();
+		let files = [Uuid::from_u128(1), Uuid::from_u128(2)];
+		let paused = records.run(&[1], Some(JobStatus::Paused)).await;
+		let gave_up = records.run(&[1, 2], Some(JobStatus::Running)).await;
+		let row = records.first(gave_up).await.id;
 		failed(&records.db, row, ProtectProblem::WriteFailed, None)
 			.await
 			.unwrap();
-		assert_eq!(records.first(first).await.state, RETRIED);
-		// The copy is a fact, whoever asked for it.
+		let run = records.run(&[1], Some(JobStatus::Running)).await;
+		// It ended after the other run started, and before that one got to the file.
+		let ended = records.run(&[1, 2], Some(JobStatus::Cancelled)).await;
+
+		let row = records.first(run).await.id;
 		protected(&records.db, row, None).await.unwrap();
-		assert_eq!(records.first(first).await.state, PROTECTED);
+		assert_eq!(left(run).await, [] as [Uuid; 0]);
+		assert_eq!(left(gave_up).await, files[1..]);
+		assert_eq!(left(ended).await, files[1..]);
+		assert_eq!(
+			left(paused).await,
+			files[..1],
+			"it finds the copy by itself"
+		);
+		assert_eq!(records.first(run).await.state, PROTECTED);
+
+		// The paused run comes to the file later. A result does not change anymore.
+		let row = records.first(paused).await.id;
+		protected(&records.db, row, None).await.unwrap();
+		assert_eq!(records.first(run).await.state, PROTECTED);
+		assert_eq!(records.first(gave_up).await.state, RETRIED);
 	}
 }

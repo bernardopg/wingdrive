@@ -214,7 +214,7 @@ fn render_run(run: &ProtectRun) {
 	}
 	if run.retried_count > 0 {
 		add(
-			"Moved to a later run",
+			"Went to another run",
 			format!("{} files", run.retried_count),
 		);
 	}

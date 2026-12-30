@@ -285,7 +285,7 @@ describe('second copies', () => {
 		for (const text of [
 			'/home/sam/Photos/beach.jpg',
 			'the copy did not match the file and was deleted',
-			'1 file moved to a later run',
+			'1 file went to another run',
 			'and 1 more file',
 			'Finished'
 		]) {

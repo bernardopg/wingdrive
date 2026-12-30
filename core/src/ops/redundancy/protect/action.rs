@@ -83,6 +83,7 @@ impl LibraryAction for ProtectAction {
 		}
 		let database = |error: sea_orm::DbErr| ActionError::Internal(error.to_string());
 		let jobs = store::db(&library);
+		let _starting = store::STARTING.lock().await;
 		let run_id = store::create(jobs, &target.folder, &target.disk, &plan.files)
 			.await
 			.map_err(database)?;
