@@ -63,6 +63,10 @@ Add a device name or ID after `list` to filter both. Each pending request includ
 For manager or library requests, pass that ID to `wing access accept` or `wing access refuse`.
 For a device asking what it may see, use `wing access grant` or `wing access revoke` with its device ID.
 
+With `--library`, `grant` and `revoke` keep the other libraries’ roles, including
+those managed by another computer. If you name a library managed elsewhere,
+run the command on its manager to change access.
+
 If a device has access to everything, granting or revoking one library switches it to a list
 of selected libraries. The CLI asks before it stops sharing future libraries automatically.
 Pass `--yes` only when you intend to make that change.

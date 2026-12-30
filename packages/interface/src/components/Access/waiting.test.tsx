@@ -220,6 +220,8 @@ describe('the lasting entry', () => {
 	});
 
 	test('lists several questions, and one that is answered leaves the list', async () => {
+		// Closing the first dialog can open the next one before click() returns.
+		seenQuestions.add('setup:library-1', 'request:request-2', 'device:tablet');
 		const {daemon, state} = await open({
 			requests: [accessRequest({question: managerQuestion({library_id: 'other', library_name: 'Films'})}), second],
 			library: libraryAccess({devices: [thisDevice, libraryDevice()]}),
@@ -227,7 +229,6 @@ describe('the lasting entry', () => {
 		});
 		await waitForText('Server wants to manage “Films”');
 		await click(button('Not now'));
-		seenQuestions.add('setup:library-1', 'request:request-2', 'device:tablet');
 		await waitFor(() => dialogManager.getComponents().length === 0, 'the question to close');
 		await click(button('Waiting for your answer: 4 questions'));
 		const items = () => [...document.querySelectorAll('[role=dialog] li')].map((item) => item.textContent);

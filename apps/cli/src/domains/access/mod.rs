@@ -259,10 +259,16 @@ fn with_library(current: &DeviceAccess, library: Uuid, role: Option<Role>) -> De
 	let mut libraries: Vec<LibraryRole> = current
 		.libraries
 		.iter()
-		.filter(|known| known.library_id != library && known.can_change)
+		.filter(|known| known.library_id != library)
 		.filter_map(|known| {
-			// What every paired device has was not given to this one.
-			let role = known.given.filter(|role| *role < Role::Manager)?;
+			// Keep explicit grants here. Elsewhere the core compares the requested
+			// role to the effective one when reporting what it could not change.
+			let keep = if known.can_change {
+				known.given
+			} else {
+				known.role
+			};
+			let role = keep.filter(|role| *role < Role::Manager)?;
 			Some(LibraryRole {
 				library_id: known.library_id,
 				role,

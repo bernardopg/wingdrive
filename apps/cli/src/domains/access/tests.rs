@@ -41,20 +41,25 @@ fn one_library_changes_and_the_others_keep_their_role() {
 		library(1, Some(Role::Viewer), Some(Role::Editor), true),
 		library(2, Some(Role::Editor), None, true),
 		library(3, None, None, true),
-		// Every paired device has it, or another computer decides about it.
 		library(4, None, Some(Role::Viewer), true),
 		library(5, Some(Role::Editor), None, false),
+		library(6, Some(Role::Viewer), Some(Role::Editor), false),
+		library(7, Some(Role::Manager), None, false),
+		library(8, None, None, false),
 	]);
 	let with = |id: u128, role| chosen(with_library(&current, Uuid::from_u128(id), role));
+	let (view, edit) = (Role::Viewer, Role::Editor);
 	assert_eq!(
-		with(1, Some(Role::Editor)),
-		[(2, Role::Editor), (1, Role::Editor)]
+		with(1, Some(edit)),
+		[(2, edit), (5, edit), (6, edit), (1, edit)]
 	);
-	assert_eq!(with(2, None), [(1, Role::Viewer)]);
+	assert_eq!(with(2, None), [(1, view), (5, edit), (6, edit)]);
 	assert_eq!(
-		with(3, Some(Role::Viewer)),
-		[(1, Role::Viewer), (2, Role::Editor), (3, Role::Viewer)]
+		with(3, Some(view)),
+		[(1, view), (2, edit), (5, edit), (6, edit), (3, view)]
 	);
+	// A request about a library managed elsewhere must still reach its manager check.
+	assert_eq!(with(5, None), [(1, view), (2, edit), (6, edit)]);
 }
 
 fn registered(id: u128, name: &str, paired: bool, this_device: bool) -> LibraryDevice {

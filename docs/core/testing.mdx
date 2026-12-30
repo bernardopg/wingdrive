@@ -1271,9 +1271,10 @@ test('favorite sends the new state', async () => {
 - Assert what the user sees and what was sent to the daemon. Do not assert markup or class names.
 - Do not replace hooks or contexts with `mock.module`: module mocks leak into other test files.
   The harness replaces one module only, the file-type icon map, which needs Vite.
-- CI runs each test file in its own process and takes the list from the `bun test` lines in
-  `.github/workflows/ci.yml`. A new test file runs in CI, and counts toward coverage, only after
-  you add its line there.
+- When testing a queue of dialogs, mark previously seen questions before mounting the
+  component. Closing a dialog can open the next one before `click` returns.
+- Add each test file to `scripts/ci-frontend-tests.txt`. The CI runner
+  `scripts/ci-frontend-tests.sh` starts a fresh Bun process for each file.
 - Run one file with `bun test packages/interface/src/<path>.test.tsx`. Measure the package with
   `scripts/coverage-frontend.sh` followed by `scripts/coverage-report.py`.
 
