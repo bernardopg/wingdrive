@@ -221,8 +221,10 @@ impl MountTable {
 
 	/// The kernel adds one for each disk that is connected and each medium that is inserted.
 	fn disk_number(&self, mount: &Mount) -> Option<u64> {
-		let (major, minor) = mount.device;
-		let device = self.block_devices.join(format!("{major}:{minor}"));
+		let device = self
+			.system
+			.join("sys/dev/block")
+			.join(self.device_number(mount)?);
 		// A partition is a folder inside the one of its disk, and only the disk has the number.
 		let number = std::fs::read_to_string(device.join("diskseq"))
 			.or_else(|_| std::fs::read_to_string(device.join("../diskseq")));
@@ -516,11 +518,11 @@ not a mount
 		let system = tempfile::tempdir().unwrap();
 		let folder = system.path().join("devices/sdb");
 		std::fs::create_dir_all(folder.join("sdb1")).unwrap();
-		std::fs::create_dir(system.path().join("block")).unwrap();
-		let mut table = table(DISKS);
-		table.block_devices = system.path().join("block");
+		let devices = system.path().join("sys/dev/block");
+		std::fs::create_dir_all(&devices).unwrap();
+		let table = MountTable::recorded(DISKS, system.path());
 		let link = |name| {
-			let link = system.path().join("block").join(name);
+			let link = devices.join(name);
 			std::os::unix::fs::symlink(folder.join("sdb1"), link).unwrap();
 		};
 		let usb = table.holder(Path::new("/media/ana/My Drive")).unwrap();

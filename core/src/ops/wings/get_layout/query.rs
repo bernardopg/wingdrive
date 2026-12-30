@@ -79,7 +79,7 @@ impl LibraryQuery for WingLayoutQuery {
 		let mut wing_items = Vec::new();
 
 		for item_model in wing_item_models {
-			let item_type = ItemType::read(&item_model, db)
+			let item_type = ItemType::read(&item_model, db, library.this_device())
 				.await
 				.map_err(|e| QueryError::Internal(e.to_string()))?;
 
@@ -155,7 +155,7 @@ impl LibraryQuery for WingLayoutQuery {
 			let mut items = Vec::new();
 
 			for item_model in item_models {
-				let item_type = ItemType::read(&item_model, db)
+				let item_type = ItemType::read(&item_model, db, library.this_device())
 					.await
 					.map_err(|e| QueryError::Internal(e.to_string()))?;
 

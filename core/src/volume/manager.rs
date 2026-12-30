@@ -864,6 +864,7 @@ impl VolumeManager {
 		Self::merge_detected(
 			device_id,
 			volumes,
+			reported_space,
 			path_cache,
 			events,
 			library_manager,
@@ -878,6 +879,7 @@ impl VolumeManager {
 	async fn merge_detected(
 		device_id: uuid::Uuid,
 		volumes: &RwLock<HashMap<VolumeFingerprint, Volume>>,
+		reported_space: &RwLock<HashMap<VolumeFingerprint, u64>>,
 		path_cache: &RwLock<HashMap<PathBuf, VolumeFingerprint>>,
 		events: &Arc<EventBus>,
 		library_manager: &RwLock<Option<Weak<LibraryManager>>>,
@@ -3056,15 +3058,21 @@ mod tests {
 			volume
 		};
 		let detect = async |volume: Volume| {
+			let report = (volume.fingerprint.clone(), volume.available_space);
 			VolumeManager::merge_detected(
 				device_id,
 				&manager.volumes,
+				&manager.reported_space,
 				&manager.path_cache,
 				&manager.events,
 				&manager.library_manager,
 				vec![volume],
 			)
 			.await;
+			assert_eq!(
+				*manager.reported_space.read().await,
+				HashMap::from([report])
+			);
 			let there = manager.volume_for_path(&place.join("photos")).await;
 			assert_eq!(
 				there.as_ref().map(|volume| &volume.fingerprint),

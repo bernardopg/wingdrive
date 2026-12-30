@@ -211,7 +211,6 @@ impl SyncMessage {
 			| SyncMessage::AckSharedChanges { .. }
 			| SyncMessage::Heartbeat { .. }
 			| SyncMessage::WatermarkExchangeRequest { .. }
-			| SyncMessage::WatermarkExchangeResponse { .. }
 			| SyncMessage::EventLogRequest { .. }
 			| SyncMessage::EventLogResponse { .. }
 			| SyncMessage::Error { .. } => Action::Read,

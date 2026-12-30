@@ -307,7 +307,11 @@ impl Presence {
 			};
 			if has_left {
 				self.away.push(point.clone());
-				self.missing.push(Disk { point, id: None });
+				self.missing.push(Disk {
+					point,
+					id: None,
+					filesystem: None,
+				});
 			}
 		}
 		Ok(())

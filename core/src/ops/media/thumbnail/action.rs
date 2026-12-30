@@ -11,7 +11,7 @@ use crate::{
 	infra::action::{error::ActionError, LibraryAction},
 	ops::{indexing::path_resolver::PathResolver, media::source, sidecar::SidecarKind},
 };
-use sea_orm::{DatabaseConnection, DbBackend, FromQueryResult, Statement};
+use sea_orm::{DbBackend, FromQueryResult, Statement};
 use specta::Type;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -86,7 +86,7 @@ impl LibraryAction for ThumbnailAction {
 		let job = if paths.is_empty() {
 			ThumbnailJob::new(config)
 		} else {
-			ThumbnailJob::for_entries(files_at(library.db().conn(), &paths).await?, config)
+			ThumbnailJob::for_entries(files_at(&library, &paths).await?, config)
 		};
 		let job_handle = library
 			.jobs()
@@ -104,15 +104,20 @@ impl LibraryAction for ThumbnailAction {
 crate::register_library_action!(ThumbnailAction, "media.thumbnail");
 
 /// The indexed files at `paths` and below the folders among them, each one once.
-async fn files_at(db: &DatabaseConnection, paths: &[PathBuf]) -> Result<Vec<Uuid>, ActionError> {
+async fn files_at(
+	library: &crate::library::Library,
+	paths: &[PathBuf],
+) -> Result<Vec<Uuid>, ActionError> {
 	#[derive(FromQueryResult)]
 	struct Row {
 		uuid: Uuid,
 	}
 
+	let db = library.db().conn();
+	let this_device = library.this_device();
 	let mut files = std::collections::BTreeSet::new();
 	for path in paths {
-		let entry = PathResolver::resolve_to_entry(db, &WingPath::local(path))
+		let entry = PathResolver::resolve_to_entry(db, this_device, &WingPath::local(path))
 			.await
 			.map_err(ActionError::SeaOrm)?
 			.ok_or_else(|| {

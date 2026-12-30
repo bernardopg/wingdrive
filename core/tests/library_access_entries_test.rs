@@ -572,20 +572,6 @@ fn rules() -> Vec<(&'static str, &'static str, Rule)> {
 		),
 		(
 			"sync",
-			"WatermarkExchangeResponse",
-			Asks(|library_id, _, peer| {
-				vec![json_frame(&SyncMessage::WatermarkExchangeResponse {
-					library_id,
-					device_id: peer.id,
-					state_watermark: None,
-					shared_watermark: None,
-					needs_state_catchup: true,
-					needs_shared_catchup: true,
-				})]
-			}),
-		),
-		(
-			"sync",
 			"EventLogRequest",
 			Asks(|library_id, _, peer| {
 				vec![json_frame(&SyncMessage::EventLogRequest {

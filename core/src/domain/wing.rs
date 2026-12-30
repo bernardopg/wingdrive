@@ -373,6 +373,7 @@ impl Identifiable for WingItem {
 			.all(db)
 			.await?;
 
+		let this_device = crate::device::get_current_device_id();
 		let mut results = Vec::new();
 
 		for item_model in item_models {
@@ -381,7 +382,7 @@ impl Identifiable for WingItem {
 
 			let wing_id = wing_model.map(|s| s.uuid).unwrap_or(item_model.uuid);
 
-			let item_type = ItemType::read(&item_model, db).await?;
+			let item_type = ItemType::read(&item_model, db, this_device).await?;
 
 			// Look up group UUID from group_id if present
 			let group_id = if let Some(gid) = item_model.group_id {
@@ -471,6 +472,7 @@ impl ItemType {
 	pub(crate) async fn read<C: ConnectionTrait>(
 		item: &wing_item::Model,
 		db: &C,
+		this_device: Uuid,
 	) -> crate::common::errors::Result<Self> {
 		let mut item_type = serde_json::from_str(&item.item_type)
 			.map_err(|e| anyhow::anyhow!("Failed to parse item_type: {e}"))?;
@@ -487,7 +489,7 @@ impl ItemType {
 			}
 			None => None,
 		};
-		let place = PathResolver::wing_paths(db, &entry).await?;
+		let place = PathResolver::wing_paths(db, this_device, &entry).await?;
 		if let Some(WingPath::Physical {
 			device_slug: name, ..
 		}) = place.into_values().next()
@@ -524,6 +526,7 @@ impl WingLayout {
 		use crate::infra::db::entities::{wing, wing_group, wing_item};
 		use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 
+		let this_device = crate::device::get_current_device_id();
 		let mut layouts = Vec::new();
 
 		for &wing_id in wing_ids {
@@ -557,7 +560,7 @@ impl WingLayout {
 
 			let mut wing_items = Vec::new();
 			for item_model in wing_item_models {
-				let item_type = ItemType::read(&item_model, db).await?;
+				let item_type = ItemType::read(&item_model, db, this_device).await?;
 
 				wing_items.push(WingItem {
 					id: item_model.uuid,
@@ -606,7 +609,7 @@ impl WingLayout {
 
 				let mut items = Vec::new();
 				for item_model in item_models {
-					let item_type = ItemType::read(&item_model, db).await?;
+					let item_type = ItemType::read(&item_model, db, this_device).await?;
 
 					items.push(WingItem {
 						id: item_model.uuid,
