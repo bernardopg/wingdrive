@@ -42,8 +42,8 @@ use super::error::{GoogleError, GoogleResult};
 use super::tokens::{GoogleApi, QueryPairs};
 use crate::ops::indexing::state::EntryKind;
 use crate::volume::backend::{
-	BackendType, ByteProgress, CloudServiceType, HeldNames, NameHold, RawDirEntry, RawMetadata,
-	VolumeBackend, TRANSFER_CHUNK_SIZE, TRANSFER_PATIENCE,
+	names_of, BackendType, ByteProgress, CloudServiceType, HeldNames, NameHold, RawDirEntry,
+	RawMetadata, VolumeBackend, TRANSFER_CHUNK_SIZE, TRANSFER_PATIENCE,
 };
 use crate::volume::error::VolumeError;
 
@@ -178,9 +178,16 @@ fn split_extension(name: &str) -> (&str, &str) {
 	}
 }
 
+/// A name on Drive can hold the character that separates two names in a path. On Windows that is
+/// also the "\", which is a character like any other elsewhere. The separators are an argument,
+/// so that a test on any system can use those of Windows.
+fn in_a_path(name: &str, is_separator: impl Fn(char) -> bool) -> String {
+	name.replace(is_separator, "_")
+}
+
 /// The name of a file for a path, before files with the same name are told apart.
 fn base_name(file: &DriveFile) -> String {
-	let mut base = file.name.replace('/', "_");
+	let mut base = in_a_path(&file.name, std::path::is_separator);
 	if base.is_empty() || base == "." || base == ".." {
 		base = "Untitled".to_string();
 	}
@@ -249,9 +256,9 @@ fn display_names_with(files: Vec<DriveFile>, held: &HeldNames) -> Vec<DriveNode>
 
 /// Splits a volume path into its components, ignoring empty parts and ".".
 fn segments(path: &Path) -> Vec<String> {
-	path.to_string_lossy()
-		.split(['/', '\\'])
-		.filter(|s| !s.is_empty() && *s != ".")
+	names_of(&path.to_string_lossy())
+		.into_iter()
+		.filter(|name| *name != ".")
 		.map(str::to_string)
 		.collect()
 }
@@ -1143,6 +1150,13 @@ impl VolumeBackend for GoogleDriveBackend {
 		Ok(())
 	}
 
+	async fn item_id(&self, path: &Path) -> Result<Option<String>, VolumeError> {
+		let item = self.resolve(&segments(path)).await?;
+		let id = item.map(|item| item.id(&self.root_id).to_string());
+		// Every account calls its own root so.
+		Ok(id.filter(|id| id != "root"))
+	}
+
 	async fn hold_names(
 		&self,
 		path: &Path,
@@ -1356,6 +1370,19 @@ mod tests {
 		assert_eq!(segments(Path::new("/a//b/./c/")), vec!["a", "b", "c"]);
 		assert!(segments(Path::new("")).is_empty());
 		assert!(segments(Path::new("/")).is_empty());
+		let joined = Path::new("a").join("b").join("c");
+		assert_eq!(segments(&joined), ["a", "b", "c"]);
+	}
+
+	#[test]
+	fn a_name_is_one_part_of_a_path() {
+		let on_windows = |c| c == '/' || c == '\\';
+		assert_eq!(in_a_path(r"a\b/c.txt", on_windows), "a_b_c.txt");
+		assert_eq!(in_a_path(r"a\b/c.txt", |c| c == '/'), r"a\b_c.txt");
+		for file in display_names(vec![file("1", r"a\b.txt", "text/plain", "1")]) {
+			let path = Path::new("box").join(&file.display_name);
+			assert_eq!(segments(&path), ["box", &file.display_name]);
+		}
 	}
 
 	#[test]
