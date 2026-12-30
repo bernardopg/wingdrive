@@ -317,10 +317,13 @@ fn copy_tree(source: &Path, destination: &Path) -> std::io::Result<()> {
 	if metadata.is_dir() {
 		// The permissions of a folder protect the files in it, so it gets them only when it is
 		// complete, and nobody else can look into it until then.
-		let mut folder = std::fs::DirBuilder::new();
 		#[cfg(unix)]
-		std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
-		folder.create(destination)?;
+		{
+			use std::os::unix::fs::DirBuilderExt;
+			std::fs::DirBuilder::new().mode(0o700).create(destination)?;
+		}
+		#[cfg(not(unix))]
+		std::fs::create_dir(destination)?;
 		for entry in std::fs::read_dir(source)? {
 			let entry = entry?;
 			copy_tree(&entry.path(), &destination.join(entry.file_name()))?;

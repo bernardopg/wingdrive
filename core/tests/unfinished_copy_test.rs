@@ -3,6 +3,8 @@
 //! It gets no entry in the index, because nobody verified it yet and a failure takes it away
 //! again. Other users cannot read it either, because its permissions come last.
 
+#![cfg(unix)]
+
 mod helpers;
 
 use std::{
@@ -90,13 +92,11 @@ async fn no_scan_lists_a_copy_before_it_has_its_name() -> Result<()> {
 
 /// Looks at every `.wing-part-*` in a folder until told to stop, and returns the permissions it
 /// saw.
-#[cfg(unix)]
 struct Lookout {
 	stop: std::sync::mpsc::Sender<()>,
 	thread: std::thread::JoinHandle<std::collections::BTreeSet<u32>>,
 }
 
-#[cfg(unix)]
 impl Lookout {
 	fn over(folder: &Path) -> Self {
 		use std::{os::unix::fs::PermissionsExt, sync::mpsc};
@@ -135,7 +135,6 @@ impl Lookout {
 
 /// The defect: the temporary file had the permissions of any new file until the end, so everyone
 /// on the computer could read a private file while it was copied.
-#[cfg(unix)]
 #[tokio::test]
 async fn a_copy_is_private_until_it_gets_the_permissions_of_its_source() -> Result<()> {
 	use std::os::unix::fs::PermissionsExt;
