@@ -278,7 +278,7 @@ SQLite writes each database copy from one read transaction. The copy of a protec
 | `jobs.db`: job queue and history | Always | Same history. Interrupted jobs do not start by themselves |
 | `sync.db`: changes for paired devices | When the library has one | Kept. Devices must be paired again |
 | `library.db`: [public share grants](/docs/core/library-sync#public-share-grants), without any token or password key | Always | On the same device, revocations and expiries made after the backup still count. On another device every grant ends |
-| `archive/registry.db` and each source's `data.db` | When the library has them | Kept. Source embeddings and adapters are not |
+| `archive/registry.db` and each source's `data.db` | When the library has them. During an import, the records stored so far | Kept. The next sync goes on from there. Source embeddings and adapters are not |
 | `library.json`: name, settings, statistics | Always, as plain text | Kept |
 | `sidecars/`, `thumbnails/` | With `--thumbnails`, not encrypted. A protected library needs the `unrestricted` [sharing policy](#sharing-policy) | Without them, run the thumbnail job again |
 | `previews/` | With `--previews`, with the same condition | Kept when copied |

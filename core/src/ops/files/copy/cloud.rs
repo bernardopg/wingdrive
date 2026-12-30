@@ -623,6 +623,7 @@ impl Transfer<'_, '_> {
 
 		for (index, (source, name)) in sources.iter().zip(names).enumerate() {
 			self.journal.source = index;
+			self.journal.closes = 0;
 			let outcome = match (source, name) {
 				(Ok(source), Some(name)) => {
 					let place = match into_folder {
@@ -659,13 +660,15 @@ impl Transfer<'_, '_> {
 	}
 
 	/// Counts the item that a killed run moved last, when it could not say so any more. The
-	/// source of that item is gone, so nothing else would find out.
+	/// source of that item is gone, so nothing else would find out. A source that is gone proves
+	/// nothing by itself, and neither does an item at the place, which can be the old one.
 	async fn finish_the_last(
 		&mut self,
 		sources: &[Result<Endpoint, String>],
 		destination: &Endpoint,
 	) -> Result<(), VolumeError> {
-		let Some(last) = self.journal.stopped_at().filter(|_| self.is_move) else {
+		let last = self.journal.stopped_at().filter(|_| self.is_move);
+		let Some(last) = last.filter(|last| last.arrived || last.renames) else {
 			return Ok(());
 		};
 		let Some(Ok(source)) = sources.get(last.source) else {
@@ -683,12 +686,14 @@ impl Transfer<'_, '_> {
 		if source.at(&last.path).kind().await?.is_some() || place.kind().await?.is_none() {
 			return Ok(());
 		}
-		self.totals.copied += 1;
-		let bytes = place.tree_size().await?;
-		self.totals.settled_bytes += bytes;
-		if !last.renames {
-			self.totals.bytes += bytes;
-		}
+		let (files, bytes) = last.adds;
+		self.totals.copied += files;
+		self.totals.bytes += bytes;
+		self.totals.settled_bytes += match last.renames && files > 0 {
+			// These bytes did not go through this device.
+			true => place.tree_size().await?,
+			false => bytes,
+		};
 		self.journal.pass();
 
 		// It may have been the last one in a folder that takes the place of an old item.
@@ -698,9 +703,13 @@ impl Transfer<'_, '_> {
 		let Ok(rest) = Path::new(&last.place).strip_prefix(&old.place) else {
 			return Ok(());
 		};
+		let depth = rest.components().count();
+		if depth > last.closes {
+			return Ok(());
+		}
 		let folder = Path::new(&last.path)
 			.ancestors()
-			.nth(rest.components().count())
+			.nth(depth)
 			.unwrap_or(Path::new(""));
 		if source.at(&folder.to_string_lossy()).kind().await?.is_none() {
 			let place = destination.at(&old.place);
@@ -786,7 +795,7 @@ impl Transfer<'_, '_> {
 		let result = Self::rename_through(source, &place.with_name(&between), place).await;
 		self.journal.aside = None;
 		result?;
-		self.has_moved(source, place).await;
+		self.count_moved(source, place).await;
 		Ok(true)
 	}
 
@@ -817,7 +826,7 @@ impl Transfer<'_, '_> {
 	}
 
 	/// Counts an item that a service moved in one step.
-	async fn has_moved(&mut self, source: &Endpoint, place: &Endpoint) {
+	async fn count_moved(&mut self, source: &Endpoint, place: &Endpoint) {
 		let selected = &self.journal.selected;
 		let known = selected.size.filter(|_| selected.path == source.raw_path());
 		self.totals.settled_bytes += match known {
@@ -846,18 +855,21 @@ impl Transfer<'_, '_> {
 			}
 			self.journal.reach(source, wanted).await?;
 			let Some(kind) = self.journal.wait(source.kind()).await?? else {
-				return match turn {
-					// The earlier run moved the last of it, and stopped before it could say so.
-					Turn::Inside(place) if self.is_move => {
-						let place = wanted.at(&place);
-						let old = self.journal.aside_of(&place.raw_path());
-						self.settle(old, None, &place, Ok(true)).await
-					}
-					_ => Err(VolumeError::Io(std::io::Error::new(
+				// The earlier run can have moved the last of it, and stopped before it could say
+				// so. Otherwise somebody took it away.
+				let result = match self.journal.has_moved(source) {
+					true => Ok(true),
+					false => Err(VolumeError::Io(std::io::Error::new(
 						std::io::ErrorKind::NotFound,
 						format!("{} does not exist", source.display()),
 					))),
 				};
+				let (Turn::At(place) | Turn::Inside(place)) = turn else {
+					return result;
+				};
+				let place = wanted.at(&place);
+				let old = self.journal.aside_of(&place.raw_path());
+				return self.settle(old, None, &place, result).await;
 			};
 			if kind == EntryKind::Symlink {
 				// Links point at local paths that mean nothing on another storage service.
@@ -1173,6 +1185,12 @@ impl Transfer<'_, '_> {
 		source: Option<&Endpoint>,
 		place: &Endpoint,
 	) -> Result<(), VolumeError> {
+		if let Some(name) = &old.name {
+			if place.with_name(name).kind().await?.is_none() {
+				// A killed run recorded the name and did not get to the rename.
+				return Ok(());
+			}
+		}
 		let new = match &old.name {
 			Some(_) => place.clone(),
 			// Beside the old one is one of the other kind.
@@ -1248,7 +1266,7 @@ impl Transfer<'_, '_> {
 			self.journal.begin(source, place, true, self.totals).await;
 			match source.rename(place).await {
 				Ok(()) => {
-					self.has_moved(source, place).await;
+					self.count_moved(source, place).await;
 					return Ok(true);
 				}
 				Err(VolumeError::Unsupported(_)) => {}
@@ -1263,16 +1281,27 @@ impl Transfer<'_, '_> {
 	}
 
 	async fn folder(&mut self, source: &Endpoint, place: &Endpoint) -> Result<bool, VolumeError> {
+		self.journal.open(source, place, self.totals).await;
 		place.create_dir().await?;
-		self.journal.enter(source, place);
 		let holds = [self.hold(source).await?, self.hold(place).await?];
 		// In the same order in every run, see `journal`.
 		let mut names = self.journal.wait(source.children()).await??;
+		if let Some(name) = self.journal.stopped_in(source) {
+			// When it went between the two runs, no listing tells that it was ever there.
+			if !names.contains(&name) && !self.journal.has_moved(&source.join(&name)) {
+				names.push(name);
+			}
+		}
 		names.sort();
 		let siblings = Siblings::of(names.iter().map(String::as_str));
 		let mut complete = true;
 		let mut seen = HashSet::new();
-		for name in names {
+		let (closes, count) = (self.journal.closes, names.len());
+		for (index, name) in names.into_iter().enumerate() {
+			self.journal.closes = match complete && index + 1 == count {
+				true => closes + 1,
+				false => 0,
+			};
 			let child = source.join(&name);
 			let child_place = place.join(&name);
 			let result = if seen.insert(name) {
@@ -1299,11 +1328,16 @@ impl Transfer<'_, '_> {
 				}
 			}
 		}
+		self.journal.closes = closes;
 		for (folder, _) in holds.iter().flatten() {
 			self.journal.held.remove(folder);
 		}
 		// Keep a source folder that still holds skipped or failed items.
 		if self.is_move && complete {
+			// The files in it are counted already.
+			self.journal
+				.arrived(source, place, (0, 0), self.totals)
+				.await;
 			match source.remove(EntryKind::Directory).await {
 				// A folder of an object store is gone with the last thing in it.
 				Err(VolumeError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -1346,6 +1380,11 @@ impl Transfer<'_, '_> {
 				self.journal.wait(transfer).await??
 			}
 		};
+		if self.is_move {
+			self.journal
+				.arrived(source, place, (1, bytes), self.totals)
+				.await;
+		}
 		self.totals.copied += 1;
 		self.totals.bytes += bytes;
 		self.totals.settled_bytes += bytes;
@@ -2626,8 +2665,14 @@ mod tests {
 			}
 		}
 
+		/// Adds files, and empty folders by a path with a "/" at the end.
 		async fn put(&self, files: &[(&str, &str)]) {
 			for (path, content) in files {
+				if let Some(folder) = path.strip_suffix('/') {
+					let folder = Path::new(folder);
+					self.backend.create_directory(folder, true).await.unwrap();
+					continue;
+				}
 				if let Some((folder, _)) = path.rsplit_once('/') {
 					if self.kind != Kind::ObjectStore {
 						let folder = Path::new(folder);
@@ -2639,12 +2684,16 @@ mod tests {
 			}
 		}
 
-		/// Every file with its content, sorted.
+		/// Every file with its content, and every folder that is empty, sorted.
 		async fn files(&self) -> Vec<(String, String)> {
 			let mut found = Vec::new();
 			let mut pending = vec![String::new()];
 			while let Some(folder) = pending.pop() {
-				for entry in self.backend.read_dir(Path::new(&folder)).await.unwrap() {
+				let entries = self.backend.read_dir(Path::new(&folder)).await.unwrap();
+				if entries.is_empty() && !folder.is_empty() {
+					found.push((format!("{folder}/"), String::new()));
+				}
+				for entry in entries {
 					let path = match &folder[..] {
 						"" => entry.name,
 						folder => format!("{folder}/{}", entry.name),
@@ -2672,27 +2721,47 @@ mod tests {
 		inside: bool,
 		is_move: bool,
 		conflict: Option<FileConflictResolution>,
+		/// The run after the kill is paused before it does anything, and a third one goes on.
+		pauses: bool,
 	}
 
-	/// Two selected folders and a file. One old file goes for a file, one for a folder, and one
-	/// old folder for a file. Two names are one where case does not count.
-	const SELECTED: [&str; 3] = ["from/box", "from/more/Box", "from/z.txt"];
-	const NEW: [(&str, &str); 9] = [
+	/// Folders and a file. One old file goes for a file, one for a folder, and one old folder for a
+	/// file. Two names are one where case does not count. An empty folder, and one that ends with an
+	/// empty folder, have no file that could say that they arrived. Both come to a free place and to
+	/// one that an old file has.
+	const SELECTED: [&str; 7] = [
+		"from/box",
+		"from/empty",
+		"from/empty2",
+		"from/more/Box",
+		"from/nest",
+		"from/nest2",
+		"from/z.txt",
+	];
+	const NEW: [(&str, &str); 15] = [
 		("from/box/a.txt", "new a"),
 		("from/box/file", "new file"),
 		("from/box/folder/1.txt", "new 1"),
 		("from/box/folder/2.txt", "new 2"),
+		("from/empty/", ""),
+		("from/empty2/", ""),
 		("from/more/Box/A.txt", "other a"),
 		("from/more/Box/folder/1.txt", "other 1"),
 		("from/more/Box/last.txt", "last"),
+		("from/nest/in.txt", "new in"),
+		("from/nest/last/", ""),
+		("from/nest2/in.txt", "new in 2"),
+		("from/nest2/last/", ""),
 		("from/z.txt", "new z"),
 		("from/left.txt", "not selected"),
 	];
-	const OLD: [(&str, &str); 5] = [
+	const OLD: [(&str, &str); 7] = [
 		("to/box/a.txt", "old a"),
 		("to/box/folder", "old file"),
 		("to/box/file/deep.txt", "old deep"),
 		("to/box/kept.txt", "old kept"),
+		("to/empty2", "old empty"),
+		("to/nest2", "old nest"),
 		("to/z.txt", "old z"),
 	];
 
@@ -2742,6 +2811,18 @@ mod tests {
 				}
 				let hidden = there.iter().any(|(path, _)| path.contains("/."));
 				assert!(!hidden, "{case:?} at {at}: {there:?}");
+				if case.pauses {
+					let (mut journal, mut totals) = TransferJournal::from_record(&record);
+					let mut transfer = Transfer {
+						is_move: case.is_move,
+						conflict: case.conflict,
+						totals: &mut totals,
+						on_file: &noop,
+						journal: &mut journal,
+					};
+					transfer.finish_the_last(&sources, &to).await.unwrap();
+					journal.pause(&totals).await;
+				}
 				(run().await, true)
 			}
 		};
@@ -2762,8 +2843,8 @@ mod tests {
 
 	/// A run is killed at every step that changes something, before and after it. The next run
 	/// ends with the same files and the same counts as one that was never killed.
-	#[tokio::test]
-	async fn a_killed_run_goes_on_as_if_nothing_had_happened() {
+	#[test]
+	fn a_killed_run_goes_on_as_if_nothing_had_happened() {
 		let ways = [
 			(Kind::Disk, Kind::Drive, false),
 			(Kind::Disk, Kind::ObjectStore, false),
@@ -2773,23 +2854,51 @@ mod tests {
 			(Kind::Drive, Kind::Drive, true),
 			(Kind::ObjectStore, Kind::ObjectStore, true),
 		];
+		// These are thousands of short runs.
+		let wrong: Vec<String> = std::thread::scope(|scope| {
+			let runs = ways.map(|way| {
+				scope.spawn(move || {
+					let runtime = tokio::runtime::Builder::new_current_thread()
+						.enable_all()
+						.build()
+						.unwrap();
+					runtime.block_on(kill_at_every_step(way))
+				})
+			});
+			runs.into_iter()
+				.flat_map(|run| run.join().unwrap())
+				.collect()
+		});
+		let cases: Vec<_> = wrong.iter().filter_map(|it| it.lines().next()).collect();
+		let count = cases.len();
+		assert!(wrong.is_empty(), "{count}: {cases:#?}\n{}", wrong[0]);
+	}
+
+	async fn kill_at_every_step((from, to, inside): (Kind, Kind, bool)) -> Vec<String> {
 		let mut wrong = Vec::new();
-		for (from, to, inside) in ways {
-			for is_move in [false, true] {
-				for conflict in EVERY_CHOICE {
+		for is_move in [false, true] {
+			for conflict in EVERY_CHOICE {
+				let replaces = conflict == Some(FileConflictResolution::Overwrite);
+				for pauses in [false, true] {
 					let case = Case {
 						from,
 						to,
 						inside,
 						is_move,
 						conflict,
+						pauses,
 					};
+					if pauses && !replaces {
+						continue;
+					}
 					let (whole, _) = run_and_kill(case, 0).await;
 					for at in 1.. {
 						let (after, killed) = run_and_kill(case, at).await;
 						if !killed {
-							let replaces = conflict == Some(FileConflictResolution::Overwrite);
-							assert!(at >= NEW.len() || !replaces, "{case:?}: only {at} steps");
+							assert!(
+								at > SELECTED.len() || !replaces,
+								"{case:?}: only {at} steps"
+							);
 							break;
 						}
 						if after != whole {
@@ -2799,8 +2908,7 @@ mod tests {
 				}
 			}
 		}
-		let cases: Vec<_> = wrong.iter().filter_map(|it| it.lines().next()).collect();
-		assert!(wrong.is_empty(), "{cases:#?}\n{}", wrong[0]);
+		wrong
 	}
 
 	/// The result of the case above without a kill, so that the comparison means something.
@@ -2817,19 +2925,230 @@ mod tests {
 				inside,
 				is_move: true,
 				conflict: Some(FileConflictResolution::Overwrite),
+				pauses: false,
 			};
 			let (whole, _) = run_and_kill(case, 0).await;
+			for folder in ["to/empty/", "to/empty2/", "to/nest/last/", "to/nest2/last/"] {
+				assert!(whole.contains(folder), "{case:?}: no {folder}, {whole}");
+			}
 			for (path, content) in NEW {
 				assert!(whole.contains(content), "{case:?}: {path} is lost, {whole}");
 			}
 			assert!(whole.contains("old kept"), "{whole}");
-			for gone in ["old a", "old file", "old deep", "old z", "(old)"] {
+			for gone in [
+				"old a",
+				"old file",
+				"old deep",
+				"old z",
+				"old empty",
+				"old nest",
+				"(old)",
+			] {
 				assert!(
 					!whole.contains(gone),
 					"{case:?}: {gone} is still there, {whole}"
 				);
 			}
 		}
+	}
+
+	/// What goes from the source while the job is stopped.
+	#[derive(Clone, Copy, Debug)]
+	struct Loss {
+		selected: &'static str,
+		gone: &'static str,
+		new: &'static [(&'static str, &'static str)],
+		old: &'static [(&'static str, &'static str)],
+	}
+
+	const TWO: &[(&str, &str)] = &[("from/box/a.txt", "new a"), ("from/box/b.txt", "new b")];
+	const LOSSES: [Loss; 9] = [
+		// A file that replaces a file
+		Loss {
+			selected: "from/a.txt",
+			gone: "from/a.txt",
+			new: &[("from/a.txt", "new a")],
+			old: &[("to/a.txt", "old a")],
+		},
+		// A folder that joins a folder, and replaces the files in it
+		Loss {
+			selected: "from/box",
+			gone: "from/box",
+			new: TWO,
+			old: &[("to/box/a.txt", "old a"), ("to/box/b.txt", "old b")],
+		},
+		// One file in it
+		Loss {
+			selected: "from/box",
+			gone: "from/box/a.txt",
+			new: TWO,
+			old: &[("to/box/a.txt", "old a"), ("to/box/b.txt", "old b")],
+		},
+		Loss {
+			selected: "from/box",
+			gone: "from/box/b.txt",
+			new: TWO,
+			old: &[("to/box/a.txt", "old a"), ("to/box/b.txt", "old b")],
+		},
+		// A folder that takes the place of a file
+		Loss {
+			selected: "from/box",
+			gone: "from/box",
+			new: TWO,
+			old: &[("to/box", "old box")],
+		},
+		Loss {
+			selected: "from/box",
+			gone: "from/box/b.txt",
+			new: TWO,
+			old: &[("to/box", "old box")],
+		},
+		// The same, a folder deeper
+		Loss {
+			selected: "from/box",
+			gone: "from/box",
+			new: &[
+				("from/box/deep/a.txt", "new a"),
+				("from/box/deep/b.txt", "new b"),
+				("from/box/z.txt", "new z"),
+			],
+			old: &[("to/box", "old box")],
+		},
+		Loss {
+			selected: "from/box",
+			gone: "from/box/deep",
+			new: &[
+				("from/box/deep/a.txt", "new a"),
+				("from/box/deep/b.txt", "new b"),
+				("from/box/z.txt", "new z"),
+			],
+			old: &[("to/box/deep", "old deep")],
+		},
+		// A file that takes the place of a folder
+		Loss {
+			selected: "from/a",
+			gone: "from/a",
+			new: &[("from/a", "new a")],
+			old: &[("to/a/deep.txt", "old a")],
+		},
+	];
+
+	/// A run is killed at every step, and the source is gone before the next one: a disk was
+	/// unplugged, or somebody renamed a folder. What did not arrive is a failure, it counts for
+	/// nothing, and the old item is there.
+	#[tokio::test]
+	async fn a_source_that_goes_between_two_runs_is_a_failure() {
+		let ways = [
+			(Kind::Disk, Kind::Drive, false),
+			(Kind::Disk, Kind::ObjectStore, false),
+			(Kind::Drive, Kind::Disk, false),
+			(Kind::ObjectStore, Kind::Drive, false),
+			(Kind::Drive, Kind::Drive, true),
+			(Kind::ObjectStore, Kind::ObjectStore, true),
+		];
+		let mut wrong = Vec::new();
+		for (from, to, inside) in ways {
+			for loss in LOSSES {
+				for is_move in [true, false] {
+					for at in 1.. {
+						let source = Shelf::new(from);
+						let other = (!inside).then(|| Shelf::new(to));
+						let target = other.as_ref().unwrap_or(&source);
+						source.put(loss.new).await;
+						target.put(loss.old).await;
+						target.put(&[("to/other.txt", "other")]).await;
+						let of_target = async || {
+							let mut files = target.files().await;
+							files.retain(|(path, _)| path.starts_with("to/"));
+							files
+						};
+						let before = of_target().await;
+
+						let killer = Arc::new(Killer::default());
+						killer.at.store(at, std::sync::atomic::Ordering::SeqCst);
+						let record = Mutex::new(None);
+						let sources = [Ok(source.at(loss.selected, &killer))];
+						let shown = [loss.selected.to_string()];
+						let to_folder = target.at("to", &killer);
+						let run = async || {
+							let (mut journal, mut totals) = TransferJournal::from_record(&record);
+							let mut transfer = Transfer {
+								is_move,
+								conflict: Some(FileConflictResolution::Overwrite),
+								totals: &mut totals,
+								on_file: &noop,
+								journal: &mut journal,
+							};
+							let done = transfer.batch(&sources, &shown, &to_folder, true).await;
+							done.unwrap();
+							totals
+						};
+						let killed = tokio::select! {
+							_ = run() => false,
+							() = killer.killed.notified() => true,
+						};
+						if !killed {
+							break;
+						}
+						let (journal, _) = TransferJournal::from_record(&record);
+						let gone = source.at(loss.gone, &killer);
+						// No listing tells of an item that went before its turn.
+						let was_at = loss.gone == loss.selected
+							|| journal
+								.stopped_at()
+								.is_some_and(|at| Path::new(&at.path).starts_with(gone.path()));
+						let _ = source.backend.delete(Path::new(loss.gone)).await;
+						let totals = run().await;
+
+						let there = of_target().await;
+						let has = |content: &str| there.iter().any(|(_, it)| it == content);
+						let arrived = loss.new.iter().filter(|(_, it)| has(it)).count();
+						let is_whole = loss.new.iter().all(|(path, it)| {
+							has(it) || (!was_at && Path::new(path).starts_with(loss.gone))
+						});
+						let mut faults = Vec::new();
+						if !is_whole && totals.failures() == 0 {
+							faults.push("no failure".to_string());
+						}
+						if totals.copied > arrived {
+							faults.push(format!("counts {}, {arrived} arrived", totals.copied));
+						}
+						for (path, content) in loss.old {
+							let is_replaced = is_whole
+								|| there
+									.iter()
+									.any(|(it, content)| it == path && content.starts_with("new"));
+							if !has(content) && !is_replaced {
+								faults.push(format!("{content} is lost"));
+							}
+						}
+						if arrived == 0 {
+							if there != before {
+								faults.push("not as before".to_string());
+							}
+							if (totals.failures(), totals.bytes) != (1, 0) {
+								faults.push("not one failure".to_string());
+							}
+						}
+						if !faults.is_empty() {
+							let Loss {
+								selected,
+								gone,
+								old,
+								..
+							} = loss;
+							wrong.push(format!(
+								"{from:?} -> {to:?}, move: {is_move}, {selected} over {old:?} without \
+								 {gone}, killed at {at}: {faults:?}, there {there:?}, copied {}, failed {}",
+								totals.copied,
+								totals.failures(),
+							));
+						}
+					}
+				}
+			}
+		}
+		assert!(wrong.is_empty(), "{}: {wrong:#?}", wrong.len());
 	}
 
 	/// An old item that nothing replaces in one step comes back when the new one fails, also on

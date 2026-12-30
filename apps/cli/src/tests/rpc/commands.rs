@@ -1255,16 +1255,19 @@ async fn media_models_list_download_and_delete() {
 }
 
 fn source() -> Value {
-	json!({"id":TAG,"name":"Inbox","data_type":"email","adapter_id":"mail","item_count":3,"last_synced":"today","status":"ready","stale":false})
+	json!({"id":TAG,"name":"Inbox","data_type":"email","adapter_id":"mail","item_count":3,"last_synced":"today","status":"ready","stale":false,"progress":null})
 }
 
 fn item() -> Value {
-	json!({"id":"i1","external_id":"e1","title":"Hello","preview":"Body","subtitle":null,"date":"2026-01-01"})
+	json!({"id":"i1","position":1,"external_id":"e1","title":"Hello","preview":"Body","subtitle":null,"date":"2026-01-01","quarantined":false})
 }
 
 #[tokio::test]
 async fn sources_read_commands() {
-	for sources in [json!([source()]), json!([])] {
+	let mut syncing = source();
+	syncing["status"] = json!("syncing");
+	syncing["progress"] = json!({"phase":"screening","done":2,"total":3});
+	for sources in [json!([source(), syncing]), json!([])] {
 		ok(
 			&["wing", "sources", "list", "--type", "email"],
 			vec![success("query:sources.list", lib(), sources)],
@@ -1282,7 +1285,9 @@ async fn sources_read_commands() {
 	)
 	.await;
 	assert_eq!(req[1]["limit"], 10);
-	for found in [item(), Value::Null] {
+	let mut quarantined = item();
+	quarantined["quarantined"] = json!(true);
+	for found in [item(), quarantined, Value::Null] {
 		ok(
 			&["wing", "sources", "item", TAG, "i1"],
 			vec![success("query:sources.get_item", lib(), found)],

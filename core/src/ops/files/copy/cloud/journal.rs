@@ -43,6 +43,15 @@ pub(super) struct Position {
 	begun: bool,
 	/// Whether the service moves it in one step
 	pub renames: bool,
+	/// How many of the folders around it are done with it, counted from the inside
+	#[serde(default)]
+	pub closes: usize,
+	/// Whether the new item is whole, and only its source has to go
+	#[serde(default)]
+	pub arrived: bool,
+	/// The files and bytes that it adds to the totals once it is moved
+	#[serde(default)]
+	pub adds: (usize, u64),
 }
 
 /// An item from before the copy that nothing replaces in one step, while the copy writes the new
@@ -147,6 +156,8 @@ pub struct TransferJournal<'a> {
 	passed: bool,
 	/// Which of the selected items is at work
 	pub(super) source: usize,
+	/// See [`Position::closes`], for the item at work
+	pub(super) closes: usize,
 	pub(super) selected: Selected,
 	/// The bytes of the selected items, as far as this run asked for them
 	pub(super) sizes: Vec<Option<u64>>,
@@ -192,6 +203,7 @@ impl<'a> TransferJournal<'a> {
 			earlier: None,
 			passed: false,
 			source: 0,
+			closes: 0,
 			selected: Selected::default(),
 			sizes: Vec::new(),
 			stops: false,
@@ -311,30 +323,23 @@ impl<'a> TransferJournal<'a> {
 			Turn::At(_) => self.earlier = None,
 			Turn::Done | Turn::New => {
 				self.earlier = None;
-				self.at = Some(Position {
-					source: self.source,
-					path: source.raw_path(),
-					place: wanted.raw_path(),
-					begun: false,
-					renames: false,
-				});
+				self.at = Some(self.position(source, wanted, false));
 			}
 		}
 		self.check().await
 	}
 
-	/// `source` has its place from now on.
-	pub(super) fn enter(&mut self, source: &Endpoint, place: &Endpoint) {
-		if self.earlier.is_some() {
-			return;
-		}
-		self.at = Some(Position {
+	fn position(&self, source: &Endpoint, place: &Endpoint, begun: bool) -> Position {
+		Position {
 			source: self.source,
 			path: source.raw_path(),
 			place: place.raw_path(),
-			begun: true,
+			begun,
 			renames: false,
-		});
+			closes: self.closes,
+			arrived: false,
+			adds: (0, 0),
+		}
 	}
 
 	/// The next step changes the destination, so what it does is saved first.
@@ -345,10 +350,46 @@ impl<'a> TransferJournal<'a> {
 		renames: bool,
 		totals: &TransferTotals,
 	) {
-		self.enter(source, place);
+		if self.earlier.is_none() {
+			self.at = Some(self.position(source, place, true));
+		}
 		if let Some(at) = &mut self.at {
 			at.renames = renames;
+			at.adds.0 = usize::from(renames);
 		}
+		self.save(totals.brief(BRIEF)).await;
+	}
+
+	/// The copy goes into the folder `source`. An earlier run that was in it saved a position
+	/// that says more.
+	pub(super) async fn open(
+		&mut self,
+		source: &Endpoint,
+		place: &Endpoint,
+		totals: &TransferTotals,
+	) {
+		if self.earlier.is_none() {
+			self.begin(source, place, false, totals).await;
+		}
+	}
+
+	/// The new item at `place` is whole, and a move removes its source next. A later run takes
+	/// a source that is gone for moved only after this. Without it, a disk was unplugged or
+	/// somebody took the item away, and what is at `place` can be the old one. `adds` are the
+	/// files and bytes that `totals` do not have yet.
+	pub(super) async fn arrived(
+		&mut self,
+		source: &Endpoint,
+		place: &Endpoint,
+		adds: (usize, u64),
+		totals: &TransferTotals,
+	) {
+		self.earlier = None;
+		self.at = Some(Position {
+			arrived: true,
+			adds,
+			..self.position(source, place, true)
+		});
 		self.save(totals.brief(BRIEF)).await;
 	}
 
@@ -386,9 +427,34 @@ impl<'a> TransferJournal<'a> {
 		self.earlier.clone().filter(|at| at.begun)
 	}
 
-	/// The earlier run finished that item after all, and could not say so any more.
+	/// The earlier run finished that item after all, and could not say so any more. The totals
+	/// have it now, and a pause can save them before the position moves on.
 	pub(super) fn pass(&mut self) {
 		self.passed = true;
+		if let Some(at) = &mut self.at {
+			at.adds = (0, 0);
+		}
+	}
+
+	/// The way from `folder` to the item that the earlier run stopped at, if that is in it.
+	fn way_from(&self, folder: &Endpoint) -> Option<(&Position, &Path)> {
+		let at = self.earlier.as_ref()?;
+		let way = Path::new(&at.path).strip_prefix(folder.path()).ok()?;
+		(at.source == self.source).then_some((at, way))
+	}
+
+	/// Whether the earlier run moved `source` with all that was in it, so that nobody else took
+	/// it away.
+	pub(super) fn has_moved(&self, source: &Endpoint) -> bool {
+		let way = self.way_from(source).filter(|_| self.passed);
+		way.is_some_and(|(at, way)| way.components().count() <= at.closes)
+	}
+
+	/// The name in `folder` of the item that the earlier run stopped at or in.
+	pub(super) fn stopped_in(&self, folder: &Endpoint) -> Option<String> {
+		let (_, way) = self.way_from(folder)?;
+		let name = way.components().next()?;
+		Some(name.as_os_str().to_string_lossy().into_owned())
 	}
 
 	/// The item that waits to come back when the new one at `place` does not arrive.
@@ -671,6 +737,9 @@ mod tests {
 			place: "to/box/Docs (2)/b.txt".into(),
 			begun: true,
 			renames: false,
+			closes: 1,
+			arrived: true,
+			adds: (1, 5),
 		});
 		let mut said = Vec::new();
 		for (source, path) in [
@@ -706,6 +775,22 @@ mod tests {
 			"new",
 		];
 		assert_eq!(said, expected);
+
+		// "b.txt" was the last one in "Docs", and "box" has more.
+		journal.source = 1;
+		let moved = |journal: &TransferJournal, path: &str| {
+			journal.has_moved(&Endpoint::Local(path.into()))
+		};
+		assert!(!moved(&journal, "from/box/Docs"));
+		journal.pass();
+		assert!(moved(&journal, "from/box/Docs/b.txt"));
+		assert!(moved(&journal, "from/box/Docs"));
+		assert!(!moved(&journal, "from/box"));
+		assert!(!moved(&journal, "from/box/Docs/c.txt"));
+		let stopped_in = |path: &str| journal.stopped_in(&Endpoint::Local(path.into()));
+		assert_eq!(stopped_in("from/box").as_deref(), Some("Docs"));
+		assert_eq!(stopped_in("from/box/Docs").as_deref(), Some("b.txt"));
+		assert_eq!(stopped_in("from/box/A"), None);
 	}
 
 	/// One position is enough for a folder of any length. Names are only kept where another
