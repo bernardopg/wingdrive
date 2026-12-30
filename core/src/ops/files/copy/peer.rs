@@ -9,13 +9,14 @@ use std::{
 	collections::HashSet,
 	path::{Path, PathBuf},
 	sync::{
-		atomic::{AtomicU64, Ordering},
+		atomic::{AtomicBool, AtomicU64, Ordering},
 		Arc, Mutex,
 	},
 	time::{Duration, SystemTime},
 };
 
 use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
@@ -128,6 +129,8 @@ pub(super) struct Receiver {
 	landed: Mutex<Vec<String>>,
 	/// The number of the item that is on its way
 	item: AtomicU64,
+	/// Whether that item neither arrived nor failed yet
+	on_its_way: AtomicBool,
 	/// Keys of everything that this copy wrote there, for a device that does not follow it
 	written: Mutex<HashSet<String>>,
 	notes: Mutex<Vec<String>>,
@@ -158,11 +161,24 @@ impl Receiver {
 			follows: true,
 			landed: Mutex::new(landed),
 			item: AtomicU64::new(0),
+			on_its_way: AtomicBool::new(false),
 			written: Mutex::new(written),
 			notes: Mutex::default(),
 		};
 		receiver.follows = receiver.reopen().await?;
 		Ok(receiver)
+	}
+
+	/// What ends this copy when its job is cancelled while it is paused. `None` when the device
+	/// does not follow the copy, and so keeps nothing for it.
+	pub(super) fn left_open(&self) -> Option<LeftOpen> {
+		self.follows.then(|| LeftOpen {
+			device: self.slug.clone(),
+			item: self
+				.on_its_way
+				.load(Ordering::Relaxed)
+				.then(|| self.item.load(Ordering::Relaxed)),
+		})
 	}
 
 	/// Says which copy comes, and whether the device follows it.
@@ -212,6 +228,7 @@ impl Receiver {
 		};
 		match self.ask_to_begin(step).await {
 			Ok(Some(place)) => {
+				self.on_its_way.store(true, Ordering::Relaxed);
 				if place != path {
 					self.note(renamed_note(path, &place));
 				}
@@ -314,6 +331,7 @@ impl Receiver {
 	pub(super) async fn arrived(&self, path: &Path, folder: bool) -> Result<()> {
 		let name = name_in(&self.folder, path);
 		self.landed.lock().unwrap().push(name);
+		self.on_its_way.store(false, Ordering::Relaxed);
 		if folder {
 			self.end_item(true, PUT_BACK_TIMEOUT).await?;
 		}
@@ -322,6 +340,7 @@ impl Receiver {
 
 	/// The item did not arrive whole. What it was to replace comes back.
 	pub(super) async fn failed(&self) -> Result<Ended> {
+		self.on_its_way.store(false, Ordering::Relaxed);
 		self.end_item(false, PUT_BACK_TIMEOUT).await
 	}
 
@@ -399,6 +418,43 @@ impl Receiver {
 	/// What the person should know about the item, although nothing failed.
 	pub(super) fn take_notes(&self) -> Vec<String> {
 		std::mem::take(&mut self.notes.lock().unwrap())
+	}
+}
+
+/// A copy that a device still follows while its job is paused.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct LeftOpen {
+	/// The slug of the device
+	device: String,
+	/// The number of the item that was on its way
+	item: Option<u64>,
+}
+
+impl LeftOpen {
+	/// Tells the device that the job `copy_id` was cancelled: what an item was to replace comes
+	/// back, and the device forgets the copy.
+	pub(super) async fn end(self, library: Arc<Library>, copy_id: Uuid) -> Result<()> {
+		let peer = library
+			.resolve_device_slug(&self.device)
+			.context("The device is not in this library any more")?;
+		let there = Receiver {
+			library,
+			slug: self.device,
+			peer,
+			copy_id,
+			folder: PathBuf::new(),
+			follows: true,
+			landed: Mutex::default(),
+			item: AtomicU64::new(self.item.unwrap_or_default()),
+			on_its_way: AtomicBool::new(false),
+			written: Mutex::default(),
+			notes: Mutex::default(),
+		};
+		if self.item.is_some() {
+			there.failed().await?;
+		}
+		there.close().await;
+		Ok(())
 	}
 }
 

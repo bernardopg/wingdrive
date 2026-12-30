@@ -23,7 +23,7 @@ use std::{
 	time::Duration,
 };
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context, Result};
 use folding_disk::{folding_disks, folds_case, folds_unicode_forms, FoldingDisk};
 use iroh::EndpointId;
 use serde_json::{json, Value};
@@ -1171,14 +1171,10 @@ async fn a_stopped_copy_keeps_the_old_item() -> Result<()> {
 		wait_for_files(&old, 5).await;
 		devices.library.jobs().cancel_job(id).await?;
 		assert!(ended.await?.result.is_err(), "{way:?}");
-		tokio::time::timeout(LIMIT, async {
-			while !old.is_file() {
-				tokio::time::sleep(Duration::from_millis(20)).await;
-			}
-		})
-		.await?;
+		until_only_a_file_is_left(&old)
+			.await
+			.with_context(|| format!("{way:?}"))?;
 		assert_eq!(contents(&destination), ["the old file"], "{way:?}");
-		assert_eq!(std::fs::read_dir(&destination)?.count(), 1, "{way:?}");
 
 		let destination = devices.folder(&format!("paused-{way:?}"));
 		let new = destination.join("photos");
@@ -1198,6 +1194,110 @@ async fn a_stopped_copy_keeps_the_old_item() -> Result<()> {
 		assert_eq!(ended.counts(), (FILES, 0, 0), "{way:?}");
 		ended.never_passes_its_total();
 		assert!(files(&new) == files(&folder), "{way:?}: other files");
+	}
+	Ok(())
+}
+
+/// Waits until `path` is a file and nothing else is next to it. The other device puts an item
+/// back in its own time, and removes the folder that held it after that.
+async fn until_only_a_file_is_left(path: &Path) -> Result<()> {
+	let names = || -> Vec<_> {
+		std::fs::read_dir(path.parent().unwrap())
+			.unwrap()
+			.map(|entry| entry.unwrap().file_name())
+			.collect()
+	};
+	tokio::time::timeout(LIMIT, async {
+		while !(path.is_file() && names().len() == 1) {
+			tokio::time::sleep(Duration::from_millis(20)).await;
+		}
+	})
+	.await
+	.map_err(|_| anyhow!("the old file is not back, or not alone: {:?}", names()))
+}
+
+/// When a cancel reaches a copy that was asked to pause.
+#[derive(Clone, Copy, Debug)]
+enum CancelComes {
+	/// At once, so before the job stopped, or right after that
+	WithThePause,
+	WhilePaused,
+	AfterTheResume,
+}
+
+/// A pause may keep a half folder and what it replaces, as the copy goes on later. A cancel ends
+/// the copy as if it had never been paused.
+#[tokio::test]
+async fn a_cancel_takes_back_what_a_pause_kept() -> Result<()> {
+	const FILES: usize = 150;
+
+	let devices = devices().await?;
+	let folder = devices.folder("taken-back").join("photos");
+	for file in 0..FILES {
+		let content = format!("{file} ").repeat(16 * 1024);
+		write(&folder.join(format!("{file:03}")), &content);
+	}
+	for way in WAYS {
+		for comes in [
+			CancelComes::WithThePause,
+			CancelComes::WhilePaused,
+			CancelComes::AfterTheResume,
+		] {
+			let case = format!("{way:?}-{comes:?}");
+			let destination = devices.folder(&case);
+			let place = destination.join("photos");
+			write(&place, "the old file");
+			devices.steps.lock().unwrap().clear();
+			let (id, ended) = devices
+				.start(way.job(&[&folder], &destination, REPLACE))
+				.await;
+			let jobs = devices.library.jobs();
+			match comes {
+				CancelComes::WithThePause => {
+					let job = jobs.get_job(id).await.unwrap();
+					wait_for_files(&place, 5).await;
+					let cancel = async {
+						while job.status() != JobStatus::Paused {
+							tokio::task::yield_now().await;
+						}
+						jobs.cancel_job(id).await
+					};
+					let (_, cancelled) = tokio::join!(jobs.pause_job(id), cancel);
+					cancelled?;
+				}
+				CancelComes::WhilePaused => {
+					pause_after(&devices, id, &place, 5).await;
+					assert!(place.is_dir(), "{case}: a pause keeps what arrived");
+					jobs.cancel_job(id).await?;
+				}
+				CancelComes::AfterTheResume => {
+					pause_after(&devices, id, &place, 5).await;
+					let arrived = files_so_far(&place).len();
+					jobs.resume_job(id).await?;
+					wait_for_files(&place, arrived + 3).await;
+					jobs.cancel_job(id).await?;
+				}
+			}
+			assert!(ended.await?.result.is_err(), "{case}");
+			until_only_a_file_is_left(&place)
+				.await
+				.with_context(|| case.clone())?;
+			assert_eq!(contents(&destination), ["the old file"], "{case}");
+
+			if way == Way::Push {
+				let steps = || devices.steps.lock().unwrap().clone();
+				tokio::time::timeout(LIMIT, async {
+					while steps().last().is_none_or(|step| step != "Close") {
+						tokio::time::sleep(Duration::from_millis(20)).await;
+					}
+				})
+				.await
+				.map_err(|_| anyhow!("{case}: the copy was not closed: {:?}", steps()))?;
+				let count = |what: &str| steps().iter().filter(|step| step.contains(what)).count();
+				assert_eq!(count("arrived: false"), 1, "{case}: {:?}", steps());
+				assert_eq!(count("Close"), 1, "{case}: {:?}", steps());
+			}
+		}
 	}
 	Ok(())
 }

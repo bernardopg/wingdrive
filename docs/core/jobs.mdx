@@ -55,7 +55,8 @@ When two of them meet, these rules decide:
 - **Nothing runs without its row, or twice.** Two dispatches of the same work at the same moment are one job, two resumes of a stored job start it once, and a cancel that comes while a job is on its way to a worker ends it.
 - **The end of a job wins over a pause.** A job that finishes before its next check is completed, and the pause returns an error.
 - **A success wins over a cancel, and a cancel wins over an error.** A job that was done before it noticed the cancel keeps its result, and the cancel returns an error. A job that stumbles over its own cancel has not failed.
-- **A cancel waits for nobody but the job itself.** It also ends a job whose pause is under way, and a resume that waits for that pause returns an error. A Wingdrop of which nothing runs at that moment cannot tell the receiver, so the job manager does it.
+- **A cancel waits for nobody but the job itself.** It also ends a job whose pause is under way, and a resume that waits for that pause returns an error.
+- **What a pause keeps, a cancel cleans up, and only once.** A job that runs does it itself. When nothing of the job runs, because it waits for a worker or is paused, the job manager does it (`JobManager::clean_up`): it tells the receiver of a Wingdrop, and it takes back the item that a copy left half way. The same holds when the job knew that it was paused, and the cancel came before it had stopped. The cancel then waits for the stop.
 - **Waiting for one job never delays another one.** No lock that covers all jobs is held meanwhile.
 
 A shutdown pauses every job and waits 30 seconds for all of them together, because the system ends a daemon that takes much longer. A job that needs more time is treated like one that a crash stopped. After a restart, transfers that were not paused by a person (copies, cloud sync, Google Photos and Wingdrop) continue by themselves. Every other job waits for a resume.
@@ -178,6 +179,20 @@ A job that returns `JobError::Interrupted` although nobody interrupted it ends a
 <Warning>
 Call `ctx.check_interrupt()` in every loop. A pause and the shutdown of the daemon wait for the next call. It tells of an interruption once, so return the error instead of going on.
 </Warning>
+
+### Pause or Cancel
+
+`check_interrupt` returns the same error for both. A job that keeps something for a resume, such as a half folder or an open transfer, asks which one it is before it cleans up:
+
+```rust
+if ctx.interruption() == Some(Interruption::Pause) {
+    // Store what a resume and a later cancel need.
+} else {
+    // Remove what is half done.
+}
+```
+
+The answer holds, so ask only when the job stops. The status of the job is no answer: it says `paused` until a cancel that came during the pause has ended the job. A job that keeps something also needs a branch in `JobManager::clean_up`, for a cancel that comes while it is paused.
 
 ## Dispatching Jobs
 

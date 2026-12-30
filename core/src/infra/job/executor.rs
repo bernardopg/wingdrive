@@ -88,7 +88,7 @@ impl<J: JobHandler> Task<JobError> for JobExecutor<J> {
 			networking: self.state.networking.clone(),
 			volume_manager: self.state.volume_manager.clone(),
 			file_logger: life.log(),
-			status: life.status(),
+			life: Arc::clone(&life),
 		};
 		let result = tokio::select! {
 			// A job that is done keeps its result, also when a cancel arrives in the same moment.

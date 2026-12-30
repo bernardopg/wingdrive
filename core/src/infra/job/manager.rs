@@ -102,7 +102,8 @@ impl LiveJob {
 		to_the_end(async move { self.life.resume(&self.task).await }).await
 	}
 
-	async fn cancel(self: Arc<Self>) -> JobResult<bool> {
+	/// See `Lifecycle::cancel`.
+	async fn cancel(self: Arc<Self>) -> JobResult<Option<database::jobs::Model>> {
 		to_the_end(async move { self.life.cancel(&self.task).await }).await
 	}
 
@@ -1117,44 +1118,48 @@ impl JobManager {
 	/// failed keeps its row, also when it did so while the cancel was on its way, and this
 	/// returns an error.
 	pub async fn cancel_job(&self, job_id: JobId) -> JobResult<()> {
-		use crate::ops::network::WingdropSendJob;
-
 		let mut job = self.live_job(job_id).await;
 		if job.is_none() {
-			let _launching = self.launches.lock().await;
+			let launching = self.launches.lock().await;
 			// Someone can have resumed it meanwhile.
 			job = self.live_job(job_id).await;
 			if job.is_none() {
-				return self.cancel_row(job_id).await;
+				let row = self.cancel_row(job_id).await?;
+				drop(launching);
+				self.clean_up(&row).await;
+				return Ok(());
 			}
 		}
 		let Some(job) = job else { return Ok(()) };
 
-		// The end of the job deletes the row.
-		let wingdrop = if job.handle.job_name == WingdropSendJob::NAME {
-			self.db.get_job(job_id).await?
-		} else {
-			None
-		};
-		let heard = job.cancel().await?;
-		if let Some(row) = wingdrop.filter(|_| !heard) {
-			self.end_wingdrop(&row);
+		if let Some(row) = job.cancel().await? {
+			self.clean_up(&row).await;
 		}
 		Ok(())
 	}
 
-	/// Ends the drop of a cancelled job that could not do it itself. The receiver may hold a part
-	/// of the files and wait for the rest. A job that never ran has offered nothing to anybody.
-	fn end_wingdrop(&self, row: &database::jobs::Model) {
-		if row.started_at.is_some() {
-			crate::ops::network::WingdropSendJob::cancel_paused(&self.context, &row.state);
+	/// Does what a cancelled job would have done itself, had anything of it been running. A pause
+	/// keeps what a resume needs, for example a part of the files on another device. A job that
+	/// never ran has left nothing.
+	async fn clean_up(&self, row: &database::jobs::Model) {
+		use crate::ops::{files::copy::FileCopyJob, network::WingdropSendJob};
+
+		if row.started_at.is_none() {
+			return;
+		}
+		if row.name == WingdropSendJob::NAME {
+			WingdropSendJob::cancel_paused(&self.context, &row.state);
+		} else if row.name == FileCopyJob::NAME {
+			let library = self.context.libraries().await;
+			let library = library.get_library(self.library_id).await;
+			if let (Some(library), Ok(id)) = (library, uuid::Uuid::parse_str(&row.id)) {
+				FileCopyJob::cancel_paused(&library, JobId(id), &row.state).await;
+			}
 		}
 	}
 
-	/// Cancels a job that no live job stands for.
-	async fn cancel_row(&self, job_id: JobId) -> JobResult<()> {
-		use crate::ops::network::WingdropSendJob;
-
+	/// Cancels a job that no live job stands for, and returns the row that it had.
+	async fn cancel_row(&self, job_id: JobId) -> JobResult<database::jobs::Model> {
 		let row = self
 			.db
 			.get_job(job_id)
@@ -1170,17 +1175,14 @@ impl JobManager {
 				row.status
 			)));
 		}
-		if row.name == WingdropSendJob::NAME && row.status == JobStatus::Paused.to_string() {
-			self.end_wingdrop(&row);
-		}
 		self.db.delete_job(job_id).await?;
 		info!(job = %job_id, name = %row.name, "Cancelled a job that was not running");
 		self.context.events.emit(Event::JobCancelled {
 			job_id: job_id.to_string(),
-			job_type: row.name,
+			job_type: row.name.clone(),
 			device_id: self.device_id(),
 		});
-		Ok(())
+		Ok(row)
 	}
 
 	pub(crate) async fn has_active_indexer(&self, id: Uuid) -> bool {

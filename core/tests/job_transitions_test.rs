@@ -22,6 +22,7 @@ use tempfile::TempDir;
 use tokio::sync::mpsc;
 use wing_core::{
 	config::AppConfig,
+	domain::addressing::WingPath,
 	infra::{
 		event::Event,
 		job::{
@@ -32,10 +33,11 @@ use wing_core::{
 			output::JobOutput,
 			progress::Progress,
 			traits::{DynJob, Job, JobHandler},
-			types::{JobId, JobStatus},
+			types::{Interruption, JobId, JobStatus},
 		},
 	},
 	library::Library,
+	ops::files::copy::{action::FileConflictResolution, CopyOptions, FileCopyJob},
 	Core,
 };
 
@@ -53,6 +55,8 @@ enum Order {
 	Dispatch(String),
 	/// Takes a pause or a cancel, and works on until the next order.
 	TakeInterrupt,
+	/// Asks why it was interrupted.
+	AskWhy,
 	/// Stops for the interruption it took.
 	Stop,
 	Finish,
@@ -65,6 +69,7 @@ enum Order {
 enum Said {
 	Started,
 	Interrupted,
+	Why(Option<Interruption>),
 	Done,
 }
 
@@ -168,6 +173,10 @@ impl JobHandler for StageJob {
 						tokio::time::sleep(Duration::from_millis(1)).await;
 					}
 					stage.says.send(Said::Interrupted).unwrap();
+					continue;
+				}
+				Order::AskWhy => {
+					stage.says.send(Said::Why(ctx.interruption())).unwrap();
 					continue;
 				}
 				Order::Stop => return Err(JobError::Interrupted),
@@ -673,6 +682,101 @@ async fn a_cancel_ends_a_job_that_pauses_or_is_paused() {
 		f.events.until(id, "cancelled").await,
 		["started", "paused", "cancelled"]
 	);
+	assert_eq!(f.row(id).await, None);
+	f.finish().await;
+}
+
+/// Cancel against a pause: a job that has not asked yet hears of the cancel, and one that knows
+/// of its pause may keep what it needs to go on, and is cancelled when it has stopped.
+#[tokio::test]
+async fn a_job_knows_whether_it_was_paused_or_cancelled() {
+	let f = Fixture::new("why").await;
+	let (handle, stage) = f.start("not asked yet").await;
+	let id = handle.id();
+	stage.order(Order::AskWhy);
+	stage.hears(Said::Why(None)).await;
+	let pause = f.pause_under_way(id, &stage).await;
+	let cancel = f.request(id, Request::Cancel);
+	settle().await;
+	stage.order(Order::AskWhy);
+	stage.hears(Said::Why(Some(Interruption::Cancel))).await;
+	stage.order(Order::Stop);
+	answer("the cancel", cancel).await.unwrap();
+	answer("the pause", pause).await.unwrap_err();
+	assert_eq!(
+		f.events.until(id, "cancelled").await,
+		["started", "cancelled"]
+	);
+
+	let (handle, stage) = f.start("asked").await;
+	let id = handle.id();
+	let pause = f.pause_under_way(id, &stage).await;
+	stage.order(Order::AskWhy);
+	stage.hears(Said::Why(Some(Interruption::Pause))).await;
+	let cancel = f.request(id, Request::Cancel);
+	settle().await;
+	stage.order(Order::AskWhy);
+	stage.hears(Said::Why(Some(Interruption::Pause))).await;
+	assert!(!cancel.is_finished(), "the job still runs");
+	stage.order(Order::Stop);
+	answer("the cancel", cancel).await.unwrap();
+	// It was paused for a moment. Whether the pause sees that is open.
+	let _ = answer("the pause", pause).await;
+	assert_eq!(handle.status(), JobStatus::Cancelled);
+	assert_eq!(
+		f.events.until(id, "cancelled").await,
+		["started", "paused", "cancelled"]
+	);
+	assert_eq!(f.row(id).await, None);
+	f.finish().await;
+}
+
+/// Only its row knows of a copy that was paused before a restart. A cancel still puts back what
+/// the copy was to replace.
+#[tokio::test]
+async fn a_paused_copy_is_taken_back_after_a_restart() {
+	const FILES: usize = 300;
+
+	let f = Fixture::new("paused copy").await;
+	let (from, to) = (f.temp.path().join("from"), f.temp.path().join("to"));
+	let (folder, place) = (from.join("photos"), to.join("photos"));
+	std::fs::create_dir_all(&folder).unwrap();
+	std::fs::create_dir_all(&to).unwrap();
+	std::fs::write(&place, "the old file").unwrap();
+	for file in 0..FILES {
+		std::fs::write(
+			folder.join(format!("{file:03}")),
+			vec![file as u8; 64 << 10],
+		)
+		.unwrap();
+	}
+	let copy = FileCopyJob::from_paths(vec![WingPath::local(&folder)], WingPath::local(&to))
+		.with_options(CopyOptions {
+			overwrite: true,
+			conflict_resolution: Some(FileConflictResolution::Overwrite),
+			..Default::default()
+		});
+	let handle = f.library.jobs().dispatch(copy).await.unwrap();
+	let id = handle.id();
+	within("the first files", async {
+		while !std::fs::read_dir(&place).is_ok_and(|files| files.count() > 2) {
+			tokio::time::sleep(Duration::from_millis(1)).await;
+		}
+	})
+	.await;
+	answer("the pause", f.request(id, Request::Pause))
+		.await
+		.unwrap();
+	assert!(place.is_dir(), "a pause keeps what arrived");
+	drop(handle);
+
+	let f = f.restart().await;
+	assert_eq!(f.status_in_row(id).await.as_deref(), Some("paused"));
+	answer("the cancel", f.request(id, Request::Cancel))
+		.await
+		.unwrap();
+	assert_eq!(std::fs::read_to_string(&place).unwrap(), "the old file");
+	assert_eq!(std::fs::read_dir(&to).unwrap().count(), 1);
 	assert_eq!(f.row(id).await, None);
 	f.finish().await;
 }

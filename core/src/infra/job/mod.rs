@@ -9,7 +9,7 @@ pub mod error;
 pub mod executor;
 pub mod generic_progress;
 pub mod handle;
-mod lifecycle;
+pub(crate) mod lifecycle;
 pub mod logger;
 pub mod manager;
 pub mod output;
@@ -30,7 +30,7 @@ pub mod prelude {
 		output::JobOutput,
 		progress::{JobProgress, Progress},
 		traits::{Job, JobHandler},
-		types::{JobId, JobInfo, JobStatus},
+		types::{Interruption, JobId, JobInfo, JobStatus},
 	};
 
 	// Re-export derive macros

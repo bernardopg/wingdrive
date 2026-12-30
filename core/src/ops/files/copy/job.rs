@@ -6,8 +6,8 @@
 use super::{
 	database::CopyDatabaseQuery,
 	input::CopyMethod,
-	landing::{merged_note, renamed_note, Landing},
-	peer::{name_in, Begun, Ended, Receiver, IN_HISTORY},
+	landing::{merged_note, renamed_note, Landing, Written},
+	peer::{name_in, Begun, Ended, LeftOpen, Receiver, IN_HISTORY},
 	routing::CopyStrategyRouter,
 	strategy::CopyRequest,
 };
@@ -15,13 +15,17 @@ use crate::{
 	domain::addressing::{WingPath, WingPathBatch},
 	infra::job::generic_progress::{GenericProgress, ToGenericProgress},
 	infra::job::prelude::*,
-	ops::files::plan::{self, PlanDecision},
+	library::Library,
+	ops::files::{
+		journal::{self, Stash},
+		plan::{self, PlanDecision},
+	},
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::{
 	collections::HashMap,
-	path::PathBuf,
+	path::{Path, PathBuf},
 	sync::{Arc, Mutex},
 	time::{Duration, Instant},
 };
@@ -177,6 +181,18 @@ pub struct FileCopyJob {
 	/// The folder that was on its way when the job stopped: its index and its place
 	#[serde(default)]
 	begun: Option<(usize, PathBuf)>,
+	/// What a pause left to do for the case that the job does not go on
+	#[serde(default)]
+	unfinished: Option<Unfinished>,
+}
+
+/// What a cancel has to do for a job that is paused.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+enum Unfinished {
+	/// A folder stopped on its way to the place of an older item. That one is aside.
+	Here { aside: Stash, written: Written },
+	/// Another device follows the copy.
+	There(LeftOpen),
 }
 
 /// An item that arrived whole, for a resumed job.
@@ -208,13 +224,82 @@ impl JobHandler for FileCopyJob {
 	async fn run(&mut self, ctx: JobContext<'_>) -> JobResult<Self::Output> {
 		let mut receiver = None;
 		let result = self.copy_items(&ctx, &mut receiver).await;
-		let paused = matches!(result, Err(JobError::Interrupted))
-			&& *ctx.status().borrow() == JobStatus::Paused;
-		if let Some(receiver) = receiver.filter(|_| !paused) {
-			// A device that is gone must not hold up the end of the job.
-			tokio::spawn(receiver.close());
+		// Asked after every end, so that a cancelled job is known to have cleaned up.
+		let paused = ctx.interruption() == Some(Interruption::Pause)
+			&& matches!(result, Err(JobError::Interrupted));
+		match receiver {
+			Some(receiver) if paused => {
+				self.unfinished = receiver.left_open().map(Unfinished::There);
+			}
+			Some(receiver) => {
+				self.unfinished
+					.take_if(|left| matches!(left, Unfinished::There(_)));
+				// A device that is gone must not hold up the end of the job.
+				tokio::spawn(receiver.close());
+			}
+			None => {}
+		}
+		if !paused {
+			self.clean_up(&ctx.library_arc(), ctx.id().0).await;
 		}
 		result
+	}
+}
+
+impl FileCopyJob {
+	/// Cleans up after a job that was cancelled while nothing of it ran. `state` is the job as
+	/// the database has it.
+	pub(crate) async fn cancel_paused(library: &Arc<Library>, id: JobId, state: &[u8]) {
+		match rmp_serde::from_slice::<Self>(state) {
+			Ok(mut job) => job.clean_up(library, id.0).await,
+			Err(error) => tracing::warn!(job = %id, %error, "Could not read a cancelled copy"),
+		}
+	}
+
+	/// Takes back the item that a pause left half way, when the job does not go on with it.
+	///
+	/// An item that is to replace nothing stays as far as it arrived, as after a cancel of a job
+	/// that runs.
+	async fn clean_up(&mut self, library: &Arc<Library>, id: Uuid) {
+		match self.unfinished.take() {
+			None => {}
+			Some(Unfinished::There(copy)) => {
+				let library = Arc::clone(library);
+				// As above, this may take as long as the device needs.
+				tokio::spawn(async move {
+					if let Err(error) = copy.end(library, id).await {
+						tracing::warn!(job = %id, %error, "Could not end a cancelled copy on another device");
+					}
+				});
+			}
+			Some(Unfinished::Here { aside, written }) => {
+				let place = aside.original().to_path_buf();
+				let back = aside.is_there().await && {
+					written.remove().await;
+					journal::put_back(library.jobs().database().conn(), aside).await
+				};
+				if !back {
+					tracing::warn!(job = %id, path = %place.display(), "A cancelled copy could not put back what it was to replace. Look for it in the undo history");
+				}
+			}
+		}
+	}
+
+	/// What an earlier run of this job set aside for the folder at `place`, and the landing that
+	/// goes on there. `None` when it set nothing aside, or when something else is there now.
+	async fn take_over(&mut self, place: &Path) -> Option<(Stash, Landing)> {
+		let is_free_or_folder = tokio::fs::symlink_metadata(place).await.map_or_else(
+			|e| e.kind() == std::io::ErrorKind::NotFound,
+			|meta| meta.is_dir(),
+		);
+		let left = self.unfinished.take_if(|left| {
+			is_free_or_folder
+				&& matches!(left, Unfinished::Here { aside, .. } if aside.original() == place)
+		})?;
+		match left {
+			Unfinished::Here { aside, written } => Some((aside, Landing::that_goes_on(written))),
+			Unfinished::There(_) => None,
+		}
 	}
 }
 
@@ -750,12 +835,16 @@ impl FileCopyJob {
 			};
 			let mut merged = false;
 			let mut stash = None;
+			let mut landing = Landing::default();
 			if may_replace && !in_place {
 				if let Some(dest_path) = final_destination.as_local_path() {
 					if let Some(selection) = &mut selection {
 						selection.take(dest_path).await?;
 					}
-					if let Ok(existing) = tokio::fs::symlink_metadata(dest_path).await {
+					if let Some((aside, goes_on)) = self.take_over(dest_path).await {
+						stash = Some(aside);
+						landing = goes_on;
+					} else if let Ok(existing) = tokio::fs::symlink_metadata(dest_path).await {
 						if existing.is_dir() && is_folder(ctx.library(), &resolved_source).await {
 							merged = true;
 						} else {
@@ -794,7 +883,6 @@ impl FileCopyJob {
 				self.begun = Some((index, goes_to.clone()));
 				self.persist_job_state_to_db(&ctx).await?;
 			}
-			let landing = Landing::default();
 			// Only what replaces something may have to be taken back.
 			let landing = tokio::sync::Mutex::new(match stash {
 				Some(_) => landing.that_can_be_taken_back(),
@@ -1023,7 +1111,7 @@ impl FileCopyJob {
 				Err(e) => {
 					let interrupted = super::strategy::is_interruption(&e);
 					// A paused folder goes on from here, and keeps what arrived.
-					let paused = interrupted && *ctx.status().borrow() == JobStatus::Paused;
+					let paused = interrupted && ctx.interruption() == Some(Interruption::Pause);
 					let folder = progress_aggregator.found_folder()
 						|| resolved_source.as_local_path().is_some_and(|p| p.is_dir());
 					let mut arrived = progress_aggregator.arrived();
@@ -1036,13 +1124,16 @@ impl FileCopyJob {
 					}
 
 					// The replacement never arrived; put the previous item back.
-					if let Some(kept) = stash.take() {
-						if !(paused && folder) {
+					if let Some(aside) = stash.take() {
+						let kept = landing.written().filter(|_| paused && folder);
+						if let Some(written) = kept {
+							self.unfinished = Some(Unfinished::Here { aside, written });
+						} else {
 							landing.take_back().await;
 							arrived = 0;
-						}
-						if !journal.unstash(kept).await && !interrupted {
-							error.push_str(". What it was to replace is in the undo history");
+							if !journal.unstash(aside).await && !interrupted {
+								error.push_str(". What it was to replace is in the undo history");
+							}
 						}
 					}
 					if let Some(there) = receiver.as_ref().filter(|_| crosses_devices && !paused) {
@@ -1641,6 +1732,7 @@ impl FileCopyJob {
 			landed: Vec::new(),
 			skipped: Vec::new(),
 			begun: None,
+			unfinished: None,
 		}
 	}
 
@@ -1656,6 +1748,7 @@ impl FileCopyJob {
 			landed: Vec::new(),
 			skipped: Vec::new(),
 			begun: None,
+			unfinished: None,
 		}
 	}
 
@@ -1685,6 +1778,7 @@ impl FileCopyJob {
 			landed: Vec::new(),
 			skipped: Vec::new(),
 			begun: None,
+			unfinished: None,
 		}
 	}
 
@@ -2325,6 +2419,7 @@ impl JobHandler for MoveJob {
 			landed: Vec::new(),
 			skipped: Vec::new(),
 			begun: None,
+			unfinished: None,
 		};
 
 		// Run the copy job
