@@ -17,6 +17,7 @@ export type AcceptDiskOutput = {
 	/**  The scans that compare the index with the new disk. */
 	jobs: string[],
 };
+
 export type AccessQuestion = 
 /**
  *  The device asked for libraries and has none. Answered by choosing what it

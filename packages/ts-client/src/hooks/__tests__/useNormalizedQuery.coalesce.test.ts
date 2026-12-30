@@ -1,4 +1,5 @@
 import './setup';
+import {waitFor} from '@testing-library/react';
 import {QueryClient, QueryObserver} from '@tanstack/react-query';
 import {describe, expect, it} from 'bun:test';
 import {handleResourceEvent, scheduleCoalescedRefetch} from '../useNormalizedQuery';
@@ -95,18 +96,15 @@ describe('Refresh', () => {
 			}).subscribe(() => {});
 		const stop = [observe('listing'), observe('devices')];
 		queryClient.setQueryData(['closed'], []);
-		await wait(20);
-		expect(fetches).toEqual({listing: 1, devices: 1});
+		await waitFor(() => expect(fetches).toEqual({listing: 1, devices: 1}), {timeout: 2000});
 
 		const options = {query: 'files.directory_listing', input: {}, resourceType: 'file'};
 		for (let i = 0; i < 30; i++) handleResourceEvent('Refresh', options, ['listing'], queryClient);
 		expect(queryClient.getQueryState(['closed'])?.isInvalidated).toBe(true);
-		await wait(200);
-		expect(fetches).toEqual({listing: 2, devices: 2});
+		await waitFor(() => expect(fetches).toEqual({listing: 2, devices: 2}), {timeout: 2000});
 
 		handleResourceEvent('Refresh', options, ['listing'], queryClient);
-		await wait(200);
-		expect(fetches).toEqual({listing: 3, devices: 3});
+		await waitFor(() => expect(fetches).toEqual({listing: 3, devices: 3}), {timeout: 2000});
 		for (const unsubscribe of stop) unsubscribe();
 	});
 });

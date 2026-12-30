@@ -260,9 +260,7 @@ async fn send_record_live(from: &Device, to: &Device, model: &str, uuid: Uuid) {
 		checkpoint: None,
 		batch_size: 1000,
 	};
-	let bytes = serde_json::to_vec(&request).unwrap();
-	let answer = from.hub.ask(to.id, from.id, &bytes).await.unwrap();
-	let answer: SyncMessage = serde_json::from_slice(&answer).unwrap();
+	let answer = from.hub.request(to.id, from.id, &request).await.unwrap();
 	let SyncMessage::StateResponse { records, .. } = answer else {
 		panic!("no answer: {answer:?}");
 	};
