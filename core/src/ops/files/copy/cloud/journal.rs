@@ -61,6 +61,20 @@ pub(super) struct Aside {
 	pub copied: usize,
 	pub bytes: u64,
 	pub failures: usize,
+	/// Whether it is the source, on its way to another spelling of its own name
+	pub is_source: bool,
+}
+
+/// The selected item at work.
+#[derive(Default)]
+pub(super) struct Selected {
+	/// Its bytes, when they are known already
+	pub size: Option<u64>,
+	/// The item, when it is somewhere in what is at the destination. A folder that joins that
+	/// one can then come back to where it is.
+	pub inside: Option<Endpoint>,
+	/// Its path
+	pub path: String,
 }
 
 /// What is settled once for a whole job, and would look different to a later run.
@@ -133,6 +147,11 @@ pub struct TransferJournal<'a> {
 	passed: bool,
 	/// Which of the selected items is at work
 	pub(super) source: usize,
+	pub(super) selected: Selected,
+	/// The bytes of the selected items, as far as this run asked for them
+	pub(super) sizes: Vec<Option<u64>>,
+	/// Whether the job has to stop at the next item. It is told only once.
+	stops: bool,
 	at: Option<Position>,
 	pub(super) aside: Option<Aside>,
 	pub(super) places: Places,
@@ -173,6 +192,9 @@ impl<'a> TransferJournal<'a> {
 			earlier: None,
 			passed: false,
 			source: 0,
+			selected: Selected::default(),
+			sizes: Vec::new(),
+			stops: false,
 			at: None,
 			aside: None,
 			places: Places::default(),
@@ -210,14 +232,35 @@ impl<'a> TransferJournal<'a> {
 
 	/// Waits for something that a pause or a cancel of the job may cut short.
 	pub(super) async fn wait<T>(&self, wait: impl Future<Output = T>) -> Result<T, VolumeError> {
+		if self.stops {
+			return Err(interrupted().into());
+		}
 		match self.keeper {
 			Keeper::Job(ctx) => Ok(unless_interrupted(ctx, wait).await?),
 			_ => Ok(wait.await),
 		}
 	}
 
+	/// Asks for the size of an item that is done. When the job has to stop meanwhile, it does so
+	/// at the next item, as this one still has to be counted.
+	pub(super) async fn measure(
+		&mut self,
+		size: impl Future<Output = Result<u64, VolumeError>>,
+	) -> u64 {
+		match self.wait(size).await {
+			Ok(size) => size.unwrap_or(0),
+			Err(_) => {
+				self.stops = true;
+				0
+			}
+		}
+	}
+
 	/// Fails when the job has to stop.
 	async fn check(&self) -> Result<(), VolumeError> {
+		if self.stops {
+			return Err(interrupted().into());
+		}
 		if let Keeper::Job(ctx) = self.keeper {
 			ctx.check_interrupt().await.map_err(|_| interrupted())?;
 		}
