@@ -199,6 +199,7 @@ pub async fn run(ctx: &Context, cmd: LocationCmd) -> Result<()> {
 }
 
 async fn run_interactive_add(ctx: &Context) -> Result<LocationAddInput> {
+	use crate::domains::file::args::shell_path;
 	use crate::util::confirm::{select, text};
 	use wing_core::domain::addressing::WingPath;
 	use wing_core::ops::indexing::IndexMode;
@@ -224,7 +225,7 @@ async fn run_interactive_add(ctx: &Context) -> Result<LocationAddInput> {
 			anyhow::bail!("Path must be a directory: {}", path_buf.display());
 		}
 
-		WingPath::local(path_buf)
+		WingPath::local(shell_path(&path_buf))
 	} else {
 		// Cloud storage
 		use wing_core::ops::volumes::list::VolumeListQueryInput;

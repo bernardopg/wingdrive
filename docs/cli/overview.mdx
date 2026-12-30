@@ -206,7 +206,13 @@ wing location accept-disk <location-id> --apply  # Compare, then use the new dis
 Without `--name`, a location has the name of its folder. `wing location list` prints addresses such as
 `local://macbook/home/ana/Documents`. The file commands take that form too:
 `wing file info local://macbook/home/ana/Documents/notes.txt` is the same as
-`wing file info ~/Documents/notes.txt` on that computer.
+`wing file info ~/Documents/notes.txt` on that computer. `wing file compare`, `wing file duplicates`,
+`wing index` and `wing sync mirror create` take it as well.
+
+A library can give a computer another name than its own, when a second computer already had it. The
+address in the list has the name of the library, and the daemon knows which computer that is.
+
+A path without an address starts at the current folder of the shell, in every command.
 
 ### Enhanced Indexing
 
@@ -290,9 +296,24 @@ wing redundancy at-risk --status offline-copy --volume <volume-uuid>
 
 # Files on volume A that are not on volume B; also unique-b and shared
 wing redundancy compare <volume-a> <volume-b> --mode unique-a
+
+# What a second copy on another disk would do. Changes nothing
+wing redundancy protect --to /mnt/backup --dry-run
+
+# Make the copies after a question, or without one with --yes
+wing redundancy protect --to /mnt/backup --volume <volume-uuid>
+wing redundancy protect --to /mnt/backup --file <file-uuid> --file <file-uuid> --yes
+
+# What the runs did, and which files are still at risk and why
+wing redundancy runs
+wing redundancy protect --to /mnt/backup --retry <run-uuid>
 ```
 
-[Redundancy](/docs/core/redundancy) explains what counts as a copy.
+`protect` starts a job, so `wing job pause`, `resume` and `cancel` work on it. Every command takes
+`--format json`. A script has to pass `--yes`, because nobody can answer the question there.
+
+[Redundancy](/docs/core/redundancy) explains what counts as a copy, and
+[when a disk is independent](/docs/core/redundancy#when-a-disk-is-independent).
 
 ### Search
 

@@ -309,8 +309,8 @@ wing --instance work --data-dir ~/wingdrive-work start
 wing --instance personal --data-dir ~/wingdrive-personal start
 
 # Install both as services
-wing --instance work daemon install
-wing --instance personal daemon install
+wing --instance work --data-dir ~/wingdrive-work daemon install
+wing --instance personal --data-dir ~/wingdrive-personal daemon install
 ```
 
 ## Monitoring
@@ -355,9 +355,12 @@ journalctl --user -u wingdrive-daemon -n 50
 # Or with CLI
 wing logs follow
 
-# Reset data and restart
+# Delete the libraries, settings and pairings of the default instance and restart
 wing restart --reset
 ```
+
+Add `--instance` to reset a named instance instead. See
+[Delete the Data of an Instance](/cli/multi-instance#delete-the-data-of-an-instance).
 
 ### Permission Issues
 

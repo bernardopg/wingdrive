@@ -16,15 +16,31 @@ export function isSourceSyncEnd(event: unknown): boolean {
 	});
 }
 
+/** Whether `event` says how far a running source sync is. The daemon sends one a second. */
+export function isSourceSyncProgress(event: unknown): boolean {
+	if (!event || typeof event !== 'object') return false;
+	const {JobProgress: data} = event as {JobProgress?: {job_type?: unknown}};
+	return data?.job_type === SOURCE_SYNC_JOB;
+}
+
+/** The queries that say how far a source is, without its items. */
+const PROGRESS_QUERIES: readonly unknown[] = ['sources.list', 'sources.get'];
+
 /**
  * Refreshes every source query when a source sync ends, so the list leaves "syncing" and shows
  * the new item count and the source's items without a reload. Before, the Sources page kept
- * showing "syncing" and the old count until it was opened again. Mounted once, in the main window.
+ * showing "syncing" and the old count until it was opened again. While a sync runs, only what
+ * says how far it is refreshes. Mounted once, in the main window.
  */
 export function SourceSyncWatcher() {
 	const queryClient = useQueryClient();
 
-	useEvent([...JOB_ENDS], (event) => {
+	useEvent([...JOB_ENDS, 'JobProgress'], (event) => {
+		if (isSourceSyncProgress(event)) {
+			void queryClient.invalidateQueries({
+				predicate: (query) => PROGRESS_QUERIES.includes(query.queryKey[0])
+			});
+		}
 		if (!isSourceSyncEnd(event)) return;
 		void queryClient.invalidateQueries({
 			predicate: (query) =>

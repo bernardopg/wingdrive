@@ -2,9 +2,11 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use comfy_table::{presets::UTF8_BORDERS_ONLY, Attribute, Cell, Table};
-use std::path::Path;
+use std::time::Duration;
 use wing_core::client::CoreClient;
-use wing_core::infra::daemon::address::{client_address, instance_data_dir};
+use wing_core::infra::daemon::address::{
+	check_instance_name, client_address, instance_data_dir, HoldError,
+};
 use wing_core::infra::daemon::types::{DaemonRequest, DaemonResponse};
 
 // First, so that its macros reach everything below.
@@ -28,23 +30,6 @@ fn format_bytes(bytes: u64) -> String {
 	}
 }
 
-/// Validate instance name to prevent path traversal attacks
-fn validate_instance_name(instance: &str) -> Result<(), String> {
-	if instance.is_empty() {
-		return Err("Instance name cannot be empty".to_string());
-	}
-	if instance.len() > 64 {
-		return Err("Instance name too long (max 64 characters)".to_string());
-	}
-	if !instance
-		.chars()
-		.all(|c| c.is_alphanumeric() || c == '-' || c == '_')
-	{
-		return Err("Instance name contains invalid characters. Only alphanumeric, dash, and underscore allowed".to_string());
-	}
-	Ok(())
-}
-
 mod config;
 mod context;
 mod domains;
@@ -60,7 +45,11 @@ use crate::domains::{
 	adapters::{self, AdaptersCmd},
 	archive::{self, ArchiveCmd},
 	cloud, config as config_cmd,
-	daemon::{self, DaemonCmd},
+	daemon::{
+		self,
+		reset::{reset as reset_instance, wait_for_the_end, PATIENCE},
+		DaemonCmd,
+	},
 	devices::{self, DevicesCmd},
 	events::{self, EventsCmd},
 	file::{self, FileCmd},
@@ -71,7 +60,7 @@ use crate::domains::{
 	location::{self, LocationCmd},
 	logs::{self, LogsCmd},
 	media::{self, MediaCmd},
-	network::{self, NetworkCmd},
+	network::{self, wait::parse_time, NetworkCmd},
 	redundancy::{self, RedundancyCmd},
 	search::{self, SearchCmd},
 	settings::{self, SettingsCmd},
@@ -88,65 +77,6 @@ use crate::util::error::CliError;
 use config_cmd::ConfigCmd;
 
 // OutputFormat is defined in context.rs and shared across domains
-
-/// Removes only the files and directories WingDrive itself writes.
-/// Anything else in the data directory (a backup, for example) stays.
-fn reset_wingdrive_data(data_dir: &Path) -> Result<()> {
-	let mut removed_items = Vec::new();
-	let mut errors = Vec::new();
-
-	let owned_items = [
-		"wingdrive.json", // Main app config
-		"device.json",    // Device config
-		"libraries",      // All libraries
-		"logs",           // Application logs
-		"job_logs",       // Job logs
-	];
-
-	for item in &owned_items {
-		let path = data_dir.join(item);
-		if path.exists() {
-			let result = if path.is_dir() {
-				std::fs::remove_dir_all(&path)
-			} else {
-				std::fs::remove_file(&path)
-			};
-
-			match result {
-				Ok(()) => {
-					removed_items.push(item.to_string());
-					println!("   Removed: {}", item);
-				}
-				Err(e) => {
-					errors.push(format!("Failed to remove {}: {}", item, e));
-					println!("    Failed to remove {}: {}", item, e);
-				}
-			}
-		} else {
-			println!("    Not found: {}", item);
-		}
-	}
-
-	if !removed_items.is_empty() {
-		println!(
-			"Reset complete. Removed {} items: {}",
-			removed_items.len(),
-			removed_items.join(", ")
-		);
-	} else {
-		println!(" No WingDrive data found to reset.");
-	}
-
-	if !errors.is_empty() {
-		println!(" {} errors occurred during reset:", errors.len());
-		for error in &errors {
-			println!("   • {}", error);
-		}
-		// Don't fail the entire operation for partial cleanup failures
-	}
-
-	Ok(())
-}
 
 #[derive(Parser, Debug)]
 #[command(name = "wing", version, about = "WingDrive CLI (daemon client)")]
@@ -177,18 +107,24 @@ enum Commands {
 	},
 	/// Stop the WingDrive daemon
 	Stop {
-		/// Reset all data (requires confirmation)
+		/// Delete the data of this instance (requires confirmation)
 		#[arg(long)]
 		reset: bool,
+		/// How long the daemon may take to end, such as 90s or 5m, before the reset gives up
+		#[arg(long, value_name = "TIME", requires = "reset", default_value = PATIENCE, value_parser = parse_time)]
+		timeout: Duration,
 	},
 	/// Restart the WingDrive daemon
 	Restart {
 		/// Run daemon in foreground after restart (show logs)
 		#[arg(long)]
 		foreground: bool,
-		/// Reset all data before restart (requires confirmation)
+		/// Delete the data of this instance before the restart (requires confirmation)
 		#[arg(long)]
 		reset: bool,
+		/// How long the daemon may take to end, such as 90s or 5m, before the restart gives up
+		#[arg(long, value_name = "TIME", default_value = PATIENCE, value_parser = parse_time)]
+		timeout: Duration,
 	},
 	/// Core info
 	Status,
@@ -299,12 +235,11 @@ async fn run() -> Result<()> {
 		Some(data_dir) => data_dir,
 		None => wing_core::config::default_data_dir()?,
 	};
+	// The daemon and the login service run in another folder than this shell.
+	let data_dir = std::path::absolute(data_dir)?;
 	let instance = cli.instance;
-
-	// Validate instance name for security
-	if let Some(ref inst) = instance {
-		validate_instance_name(inst)
-			.map_err(|e| anyhow::anyhow!("Invalid instance name: {}", e))?;
+	if let Some(name) = &instance {
+		check_instance_name(name).map_err(anyhow::Error::msg)?;
 	}
 
 	let daemon_dir = instance_data_dir(&data_dir, instance.as_deref());
@@ -404,15 +339,10 @@ async fn run() -> Result<()> {
 				}
 			}
 		}
-		Commands::Stop { reset } => {
+		Commands::Stop { reset, timeout } => {
 			if reset {
-				use crate::util::confirm::confirm_or_abort;
-				confirm_or_abort(
-					" This will permanently delete WingDrive data (libraries, settings, logs). Other files in the data directory will be preserved. Are you sure?",
-					false
-				)?;
+				return reset_instance(&data_dir, instance.as_deref(), timeout).await;
 			}
-
 			println!("Stopping daemon...");
 			match request_shutdown(daemon_address().await?).await {
 				Ok(()) => {
@@ -420,49 +350,41 @@ async fn run() -> Result<()> {
 					println!("Note: If jobs are running, the daemon will wait for them to pause before fully shutting down.");
 					println!("Use 'wing logs follow' to monitor shutdown progress.");
 				}
-				Err(_) => {
-					if reset {
-						println!(" Daemon was not running, proceeding with reset...");
-					} else {
-						println!(" Daemon was not running or already stopped.");
-					}
-				}
-			}
-
-			if reset {
-				println!("Resetting WingDrive data...");
-				reset_wingdrive_data(&data_dir)?;
-			}
-		}
-		Commands::Restart { foreground, reset } => {
-			if reset {
-				use crate::util::confirm::confirm_or_abort;
-				confirm_or_abort(
-					" This will permanently delete WingDrive data (libraries, settings, logs) before restart. Other files in the data directory will be preserved. Are you sure?",
-					false
-				)?;
-			}
-
-			// First, try to stop the daemon if it's running
-			println!("Stopping daemon...");
-			match request_shutdown(daemon_address().await?).await {
-				Ok(()) => {
-					println!("Daemon shutdown initiated.");
-					println!("Waiting for daemon to fully shut down before restart...");
-					// Give some time for shutdown to complete
-					tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
-				}
 				Err(_) => println!(" Daemon was not running or already stopped."),
 			}
-
-			// Reset data if requested
+		}
+		Commands::Restart {
+			foreground,
+			reset,
+			timeout,
+		} => {
 			if reset {
-				println!("Resetting WingDrive data...");
-				reset_wingdrive_data(&data_dir)?;
+				reset_instance(&data_dir, instance.as_deref(), timeout).await?;
+			} else {
+				println!("Stopping daemon...");
+				let deadline = std::time::Instant::now() + timeout;
+				let request = request_shutdown(daemon_address().await?);
+				// One that does not answer in time still runs, which shows below.
+				match tokio::time::timeout(timeout, request)
+					.await
+					.unwrap_or(Ok(()))
+				{
+					Ok(()) => {
+						println!("Daemon shutdown initiated.");
+						println!("Waiting for daemon to fully shut down before restart...");
+						let left = deadline.saturating_duration_since(std::time::Instant::now());
+						match wait_for_the_end(&daemon_dir, left).await {
+							Ok(_) => {}
+							// Nothing shows here when a daemon has ended.
+							Err(HoldError::NoLocks { .. }) => {
+								tokio::time::sleep(Duration::from_secs(2)).await;
+							}
+							Err(error) => return Err(error.into()),
+						}
+					}
+					Err(_) => println!(" Daemon was not running or already stopped."),
+				}
 			}
-
-			// Wait a moment for cleanup
-			tokio::time::sleep(std::time::Duration::from_millis(500)).await;
 
 			// Start the daemon again
 			println!("Starting daemon...");
@@ -549,10 +471,7 @@ async fn run() -> Result<()> {
 				None => Err(CliError::DaemonNotRunning.into()),
 			};
 			if let Err(error) = checked {
-				println!(
-					"Adapters: not checked. {}",
-					adapter_check_failure(&error.to_string())
-				);
+				println!("Adapters: not checked. {}", adapter_check_failure(&error));
 			}
 		}
 		Commands::Adapter(cmd) => {
@@ -588,12 +507,12 @@ async fn request_shutdown(address: Option<String>) -> Result<()> {
 }
 
 /// Why `wing update` could not list adapter updates, in one line.
-fn adapter_check_failure(error: &str) -> String {
-	if error.contains("daemon is not running") {
-		"The daemon is not running; start it with `wing start`.".to_string()
-	} else {
-		error.lines().next().unwrap_or(error).to_string()
+fn adapter_check_failure(error: &anyhow::Error) -> String {
+	if let Some(CliError::DaemonNotRunning) = error.downcast_ref() {
+		return "The daemon is not running; start it with `wing start`.".to_string();
 	}
+	let text = error.to_string();
+	text.lines().next().unwrap_or(&text).to_string()
 }
 
 async fn run_client_command(

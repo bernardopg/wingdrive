@@ -27,7 +27,7 @@ mod platform;
 #[path = "record/windows.rs"]
 mod platform;
 
-const FILE_NAME: &str = "daemon.lock";
+pub(crate) const FILE_NAME: &str = "daemon.lock";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -115,13 +115,21 @@ pub(crate) enum LockError {
 	Io(io::Error),
 }
 
-/// The daemon's hold on its data folder, until it is dropped.
+/// The hold on a data folder, until it is dropped.
 pub(crate) struct Lock {
 	file: File,
 	path: PathBuf,
 	record: Record,
-	/// Whether the record is this daemon's to change.
+	/// Whether the record is this process's to change.
 	is_owner: bool,
+}
+
+/// What `Lock` is taken for.
+enum Purpose<'a> {
+	/// To run the daemon of this instance.
+	Daemon(Option<&'a str>),
+	/// To keep daemons away. The record goes on as it was.
+	Maintenance,
 }
 
 impl Lock {
@@ -131,7 +139,23 @@ impl Lock {
 	/// async code calls it through `spawn_blocking`.
 	pub fn take(data_dir: &Path, instance: Option<&str>) -> Result<Self, LockError> {
 		std::fs::create_dir_all(data_dir).map_err(LockError::Io)?;
+		Self::take_for(data_dir, Purpose::Daemon(instance))
+	}
+
+	/// Takes the lock of `data_dir`, which must exist, without being its daemon.
+	pub fn hold(data_dir: &Path) -> Result<Self, LockError> {
+		Self::take_for(data_dir, Purpose::Maintenance)
+	}
+
+	fn take_for(data_dir: &Path, purpose: Purpose<'_>) -> Result<Self, LockError> {
 		let path = data_dir.join(FILE_NAME);
+		// The record is written in place, so a link would send it out of the folder.
+		if path.is_symlink() {
+			return Err(LockError::Io(io::Error::new(
+				io::ErrorKind::InvalidInput,
+				format!("{} is a link", path.display()),
+			)));
+		}
 		let deadline = Instant::now() + PATIENCE;
 		let (file, is_locked) = loop {
 			if let Some(opened) = platform::try_lock(&path).map_err(LockError::Io)? {
@@ -145,13 +169,20 @@ impl Lock {
 			}
 			std::thread::sleep(RETRY_INTERVAL);
 		};
-		let last = Record::read(&file).filter(|record| record.instance.as_deref() == instance);
+		let last = Record::read(&file).unwrap_or_default();
+		let (instance, port) = match purpose {
+			Purpose::Maintenance => (last.instance, last.port),
+			Purpose::Daemon(instance) => (
+				instance.map(str::to_string),
+				last.port.filter(|_| last.instance.as_deref() == instance),
+			),
+		};
 		let lock = Self {
 			file,
 			path,
 			record: Record {
-				instance: instance.map(str::to_string),
-				port: last.and_then(|record| record.port),
+				instance,
+				port,
 				is_taken: false,
 				process_id: std::process::id(),
 			},
@@ -163,6 +194,19 @@ impl Lock {
 			lock.save().map_err(LockError::Io)?;
 		}
 		Ok(lock)
+	}
+
+	pub fn data_dir(&self) -> &Path {
+		self.path.parent().unwrap_or(&self.path)
+	}
+
+	pub fn instance(&self) -> Option<&str> {
+		self.record.instance.as_deref()
+	}
+
+	/// Whether the filesystem keeps other processes away.
+	pub fn is_locked(&self) -> bool {
+		self.is_owner
 	}
 
 	/// The port of the last start of this instance.

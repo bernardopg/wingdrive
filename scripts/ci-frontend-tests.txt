@@ -92,6 +92,7 @@ packages/interface/src/routes/explorer/explorerUtils.test.ts
 packages/interface/src/hooks/useWaitForJob.test.tsx
 packages/interface/src/hooks/useUndo.test.tsx
 packages/interface/src/components/Sources/sourceSearch.test.ts
+packages/interface/src/components/Sources/useSourceItems.test.ts
 packages/interface/src/routes/sources/SourceDetail.test.tsx
 apps/tauri/src/stubs/wingbot-api-client.test.js
 apps/tauri/src/stubs/wingbot-live.test.js
@@ -195,4 +196,5 @@ apps/mobile/src/theme/palette.test.ts
 packages/interface/src/Settings/pages/LibrarySharing.test.tsx
 packages/ts-client/src/pairingProblem.test.ts
 packages/interface/src/components/modals/PairingModal.test.tsx
+packages/interface/src/routes/redundancy/protect.test.tsx
 packages/interface/src/hooks/useLibraries.test.tsx

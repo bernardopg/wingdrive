@@ -189,6 +189,27 @@ impl DataTypeSchema {
 			),
 		}
 	}
+
+	/// The fields of `model` whose text a list, a panel or a search can show. The safety
+	/// screening reads all of them, together with the record's `external_id`, which the app shows
+	/// too, so that no text reaches a person or a program unread.
+	pub fn screened_fields(&self, model: &str) -> Vec<&str> {
+		let shown = self.shown_fields(model);
+		let mut fields = if model == self.search.primary_model {
+			self.search.indexed_fields()
+		} else {
+			Vec::new()
+		};
+		for field in [shown.title, shown.preview, shown.subtitle, shown.date]
+			.into_iter()
+			.flatten()
+		{
+			if !fields.contains(&field) {
+				fields.push(field);
+			}
+		}
+		fields
+	}
 }
 
 /// The search contract: defines how records surface in search results.

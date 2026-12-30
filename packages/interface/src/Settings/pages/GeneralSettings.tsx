@@ -158,7 +158,9 @@ export function GeneralSettings() {
           {
             onSuccess: (result) => {
               if (result.success) toast.success(t("general.reset.done"));
-              else toast.error(t("general.reset.failed", { error: result.message }));
+              else if (result.remaining?.length) {
+                toast.warning(t("general.reset.partial", { names: result.remaining.join(", ") }));
+              } else toast.error(t("general.reset.failed", { error: result.message }));
             },
             onError: (error) => {
               toast.error(t("general.reset.failed", { error: errorMessage(error) }));

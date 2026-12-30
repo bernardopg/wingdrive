@@ -881,7 +881,10 @@ async fn index_start_dispatches_to_selected_library() {
 	.await;
 	result.unwrap();
 	assert_eq!(requests[1]["library_id"], LIBRARY);
-	assert_eq!(requests[1]["paths"], json!(["folder"]));
+	assert_eq!(
+		requests[1]["paths"],
+		json!([std::path::absolute("folder").unwrap()])
+	);
 	assert_eq!(requests[1]["persistence"], "Persistent");
 }
 
@@ -902,7 +905,10 @@ async fn index_quick_scan_loads_library_and_dispatches() {
 	)
 	.await;
 	result.unwrap();
-	assert_eq!(requests[2]["paths"], json!(["folder"]));
+	assert_eq!(
+		requests[2]["paths"],
+		json!([std::path::absolute("folder").unwrap()])
+	);
 	assert_eq!(requests[2]["scope"], "Current");
 }
 
@@ -924,6 +930,84 @@ async fn index_browse_content_dispatches() {
 	.await;
 	result.unwrap();
 	assert_eq!(requests[2]["mode"], "Content");
+	assert_eq!(
+		requests[2]["paths"],
+		json!([std::path::absolute("folder").unwrap()])
+	);
+}
+
+/// The daemon runs in another folder than the shell, where a relative path names another file.
+#[tokio::test]
+async fn relative_paths_reach_the_daemon_as_absolute_ones() {
+	let place = "/path/Physical/path";
+	let cases: [(&[&str], _, _, &[&str]); 8] = [
+		(
+			&["location", "add", "one"],
+			"action:locations.add.input",
+			Some(library()),
+			&[place],
+		),
+		(
+			&["location", "export", LIBRARY, "--output", "one"],
+			"action:locations.export.input",
+			Some(library()),
+			&["/export_path"],
+		),
+		(
+			&["location", "import", "one"],
+			"action:locations.import.input",
+			Some(library()),
+			&["/import_path"],
+		),
+		(
+			&["index", "verify", "one"],
+			"action:indexing.verify.input",
+			Some(library()),
+			&["/path"],
+		),
+		(
+			&["search", "files", "text", "--wing-path", "one"],
+			"query:search.files",
+			Some(library()),
+			&["/scope/Path/path/Physical/path"],
+		),
+		(
+			&["sync", "mirror", "create", "one", "two"],
+			"action:sync.mirror.input",
+			Some(library()),
+			&["/command/Create/source", "/command/Create/target"],
+		),
+		(
+			&["media", "splat", LIBRARY, "--model-path", "one"],
+			"action:media.splat.generate.input",
+			Some(library()),
+			&["/model_path"],
+		),
+		(
+			&["trash", "restore", "--path", "one", "--path", "two"],
+			"action:trash.restore.input",
+			None,
+			&["/original_paths/0", "/original_paths/1"],
+		),
+	];
+	for (args, method, library, pointers) in cases {
+		let command = [&["wing"], args].concat();
+		let refusal = Step {
+			method,
+			library,
+			response: DaemonResponse::Error(DaemonError::OperationFailed("enough".into())),
+		};
+		let (result, requests) = run(&command, OutputFormat::Human, vec![listing(), refusal]).await;
+		assert!(result.is_err(), "{args:?}");
+		for (pointer, name) in pointers.iter().zip(["one", "two"]) {
+			assert_eq!(
+				requests[1].pointer(pointer),
+				Some(&json!(std::path::absolute(name).unwrap())),
+				"{args:?}: {}",
+				requests[1]
+			);
+		}
+	}
 }
 
 #[tokio::test]
@@ -1780,7 +1864,10 @@ async fn location_export_forwards_output_and_renders_statistics() {
 	)
 	.await;
 	result.unwrap();
-	assert_eq!(req[1]["export_path"], "fixture.sql");
+	assert_eq!(
+		req[1]["export_path"],
+		json!(std::path::absolute("fixture.sql").unwrap())
+	);
 }
 
 #[tokio::test]
