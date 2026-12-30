@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useWingDriveClient } from "@wingdrive/ts-client";
+import { useWingDriveClient, type EventVariant } from "@wingdrive/ts-client";
 
 /**
  * Query keys invalidated when the filesystem changes underneath the app.
@@ -19,19 +19,17 @@ const LISTING_QUERY_KEYS = [
 ];
 
 /** Events that mean "the set of files may have changed". */
-function isListingEvent(event: Record<string, unknown>): boolean {
-	return (
-		"FsRawChange" in event ||
-		"EntryCreated" in event ||
-		"EntryModified" in event ||
-		"EntryDeleted" in event ||
-		"EntryMoved" in event ||
-		"FileOperationCompleted" in event ||
-		"FilesModified" in event ||
-		"FilesIndexed" in event ||
-		"IndexingCompleted" in event
-	);
-}
+const LISTING_EVENTS = [
+	"FsRawChange",
+	"EntryCreated",
+	"EntryModified",
+	"EntryDeleted",
+	"EntryMoved",
+	"FileOperationCompleted",
+	"FilesModified",
+	"FilesIndexed",
+	"IndexingCompleted",
+] as const satisfies readonly EventVariant[];
 
 /**
  * Keeps file listings in sync with real filesystem activity.
@@ -40,7 +38,8 @@ function isListingEvent(event: Record<string, unknown>): boolean {
  * consumed them: creating a file from the terminal, or an ephemeral folder
  * finishing its first index, never reached the explorer. This hook listens
  * for those events and invalidates the listing queries (debounced, since a
- * single bulk operation can emit hundreds of FsRawChange events).
+ * single bulk operation can emit hundreds of FsRawChange events). When events
+ * were lost, the provider reads all queries again, these included.
  */
 export function useLiveFileEvents() {
 	const client = useWingDriveClient();
@@ -69,26 +68,7 @@ export function useLiveFileEvents() {
 		};
 
 		client
-			.subscribeFiltered(
-				{
-					event_types: [
-						"FsRawChange",
-						"EntryCreated",
-						"EntryModified",
-						"EntryDeleted",
-						"EntryMoved",
-						"FileOperationCompleted",
-						"FilesModified",
-						"FilesIndexed",
-						"IndexingCompleted",
-					],
-				},
-				(event) => {
-					if (isListingEvent(event as Record<string, unknown>)) {
-						scheduleInvalidate();
-					}
-				},
-			)
+			.subscribeFiltered({ event_types: LISTING_EVENTS }, scheduleInvalidate)
 			.then((unsub: () => void) => {
 				if (cancelled) unsub();
 				else unsubscribe = unsub;

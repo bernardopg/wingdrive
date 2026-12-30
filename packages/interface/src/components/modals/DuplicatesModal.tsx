@@ -73,7 +73,7 @@ function DuplicatesDialog(props: DuplicatesDialogProps) {
 		)
 			.then(({ result }) => {
 				if (cancelled) return;
-				if (result.status === "completed" && result.output.type === "DuplicateDetection") {
+				if (result.status === "completed" && result.output?.type === "DuplicateDetection") {
 					const found = result.output.data.groups ?? [];
 					setGroups(found);
 					setRemovals(defaultRemovals(found));
@@ -81,7 +81,13 @@ function DuplicatesDialog(props: DuplicatesDialogProps) {
 					setError(
 						result.status === "failed"
 							? result.error
-							: t(result.status === "timeout" ? "duplicates.scanTimedOut" : "duplicates.scanCancelled"),
+							: t(
+									result.status === "completed"
+										? "duplicates.scanResultLost"
+										: result.status === "timeout"
+											? "duplicates.scanTimedOut"
+											: "duplicates.scanCancelled",
+								),
 					);
 				}
 			})

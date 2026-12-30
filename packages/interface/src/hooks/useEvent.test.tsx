@@ -46,8 +46,6 @@ describe('useEvent', () => {
 		expect((filters[0] as {event_types: string[]}).event_types).toEqual(['JobCompleted', 'JobFailed']);
 
 		emit!({JobCompleted: {job_id: '1'}});
-		emit!({JobProgress: {job_id: '1'}});
-		emit!(null);
 		emit!({JobFailed: {job_id: '2'}});
 		expect(seen).toEqual([{JobCompleted: {job_id: '1'}}, {JobFailed: {job_id: '2'}}]);
 

@@ -17,6 +17,7 @@ import {mountExplorer} from '../../__tests__/explorerHarness';
 import {deviceFixture, libraryFixture, locationFixture, volumeFixture} from '../../__tests__/fixtures';
 
 const {Overview} = await import('./index');
+const {useVolumeIndexingStore} = await import('../../stores/volumeIndexingStore');
 
 afterEach(cleanup);
 
@@ -54,6 +55,42 @@ function overview(answers: Record<string, Answer> = {}) {
 	});
 	return mountExplorer(<Overview />, {daemon, path: null}).then(view => ({view, daemon}));
 }
+
+describe('the index bar of a volume', () => {
+	const fingerprint = volumeFixture().fingerprint;
+	afterEach(() => useVolumeIndexingStore.getState().clearVolumeJob(fingerprint));
+
+	async function indexing(status: string) {
+		const {daemon} = await overview({'query:jobs.info': {id: 'index-1', name: 'indexer', status, progress: null, created_at: ''}});
+		await waitForText('System');
+		useVolumeIndexingStore.getState().setVolumeJob(fingerprint, 'index-1');
+		const progress = (job_id: string) => ({
+			JobProgress: {job_id, generic_progress: {percentage: 0.4, completion: {completed: 8, bytes_completed: 1024}, performance: {rate: 2}}}
+		});
+		await run(() => daemon.emit(progress('another')));
+		expect(document.body.textContent).not.toContain('Indexing: ');
+		await run(() => daemon.emit(progress('index-1')));
+		await waitForText('Indexing: 40.0%');
+		return daemon;
+	}
+
+	test('goes away with the job', async () => {
+		const daemon = await indexing('running');
+		await run(() => daemon.emit({JobCompleted: {job_id: 'index-1', output: {type: 'Success'}}}));
+		await waitFor(() => !document.body.textContent?.includes('Indexing: '), 'the bar to go');
+	});
+
+	test('goes away when the event about the end was lost, and stays while the job runs', async () => {
+		let daemon = await indexing('completed');
+		await run(() => daemon.emit('Refresh'));
+		await waitFor(() => !document.body.textContent?.includes('Indexing: '), 'the bar to go');
+		cleanup();
+		daemon = await indexing('running');
+		await run(() => daemon.emit('Refresh'));
+		await waitFor(() => daemon.callsTo('query:jobs.info').length > 0, 'the question to the core');
+		expect(document.body.textContent).toContain('Indexing: 40.0%');
+	});
+});
 
 describe('statistics', () => {
 	test('shows a loading state until the library statistics arrive', async () => {

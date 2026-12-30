@@ -29,7 +29,7 @@ export function journaledUndo(
 			if (result.status === 'cancelled') throw new Error(messages.cancelled());
 			if (
 				result.status === 'completed' &&
-				result.output.type === 'FileUndo' &&
+				result.output?.type === 'FileUndo' &&
 				result.output.data.skipped_count > 0
 			) {
 				throw new Error(

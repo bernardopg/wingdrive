@@ -1,4 +1,3 @@
-import { useEffect } from "react";
 import type { IntegrationAccountInfo, LocationsListOutput } from "@wingdrive/ts-client";
 import { useNormalizedQuery } from "@wingdrive/ts-client";
 import { WarningCircle } from "@phosphor-icons/react";
@@ -7,6 +6,7 @@ import { WingItem } from "./WingItem";
 import { SortableDynamicList } from "./SortableDynamicList";
 import { GroupHeader } from "./GroupHeader";
 import { useLibraryQuery, useWingDriveClient } from "../../contexts/WingDriveContext";
+import { useEvent } from "../../hooks/useEvent";
 import { useIntegrationConnect } from "../../hooks/useIntegrationConnect";
 import { useTranslation } from "../../i18n";
 
@@ -92,36 +92,10 @@ export function LocationsGroup({
     { enabled: !!libraryId },
   );
 
-  useEffect(() => {
-    if (!libraryId) return;
-    let cancelled = false;
-    let unsubscribe: (() => void) | undefined;
-    void client
-      .subscribe((event) => {
-        if (
-          typeof event === "object" &&
-          event !== null &&
-          "IntegrationAccountChanged" in event
-        ) {
-          const changed = (
-            event as { IntegrationAccountChanged: { library_id: string } }
-          ).IntegrationAccountChanged;
-          if (changed.library_id === libraryId) {
-            void queryClient.invalidateQueries({
-              queryKey: ["integrations.accounts.list"],
-            });
-          }
-        }
-      })
-      .then((unsub) => {
-        if (cancelled) unsub();
-        else unsubscribe = unsub;
-      });
-    return () => {
-      cancelled = true;
-      unsubscribe?.();
-    };
-  }, [client, libraryId, queryClient]);
+  useEvent("IntegrationAccountChanged", ({ IntegrationAccountChanged: { library_id } }) => {
+    if (library_id !== libraryId) return;
+    void queryClient.invalidateQueries({ queryKey: ["integrations.accounts.list"] });
+  });
 
   const locations = locationsData?.locations ?? [];
 

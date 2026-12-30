@@ -56,4 +56,30 @@ describe('scheduleCoalescedRefetch', () => {
 		expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(false);
 		unsubscribe();
 	});
+
+	it('leaves out a query that was dropped and built again, which has read everything', async () => {
+		const queryClient = new QueryClient();
+		const queryKey = ['query:files.directory_listing', 'library-id', {path: '/c'}];
+		let fetches = 0;
+		const open = () => new QueryObserver(queryClient, {queryKey, queryFn: async () => ++fetches}).subscribe(() => {});
+		let close = open();
+		await wait(5);
+		scheduleCoalescedRefetch(queryClient, queryKey, 20);
+		close();
+		queryClient.clear();
+		close = open();
+		await wait(60);
+		expect(fetches).toBe(2);
+
+		// Another event during that delay still counts.
+		scheduleCoalescedRefetch(queryClient, queryKey, 20);
+		close();
+		queryClient.clear();
+		close = open();
+		await wait(5);
+		scheduleCoalescedRefetch(queryClient, queryKey, 20);
+		await wait(60);
+		expect(fetches).toBe(4);
+		close();
+	});
 });

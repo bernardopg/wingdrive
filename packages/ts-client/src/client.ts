@@ -1,5 +1,6 @@
 import type { Transport } from "./transport";
 import { UnixSocketTransport, TcpSocketTransport, TauriTransport } from "./transport";
+import type { EventOf, EventVariant, RESOURCE_EVENTS } from "./event-filter";
 import type { Event } from "./generated/types";
 
 import { SubscriptionManager } from "./subscriptionManager";
@@ -243,18 +244,24 @@ export class WingDriveClient extends SimpleEventEmitter {
 	/**
 	 * Subscribe to filtered events from the daemon
 	 * Uses subscription manager to multiplex connections
+	 *
+	 * The callback gets only the events that the filter names, and its type says so. Without
+	 * `event_types` these are the changes of records and `"Refresh"`, which says that events were
+	 * lost. `WingDriveProvider` reads all queries again then. A handler that keeps something else
+	 * from events asks for `"Refresh"` and reads it again itself.
 	 */
-	async subscribeFiltered(
+	async subscribeFiltered<V extends EventVariant = (typeof RESOURCE_EVENTS)[number]>(
 		filter: {
 			resource_type?: string;
 			path_scope?: import("./generated/types").WingPath;
 			library_id?: string;
 			include_descendants?: boolean;
-			event_types?: string[];
+			event_types?: readonly V[];
 		},
-		callback: (event: Event) => void,
+		callback: (event: EventOf<V>) => void,
 	): Promise<() => void> {
-		return this.subscriptionManager.subscribe(filter, callback);
+		// The manager drops every event that the filter does not name.
+		return this.subscriptionManager.subscribe(filter, callback as (event: Event) => void);
 	}
 
 	/**

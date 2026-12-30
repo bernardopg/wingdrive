@@ -22,6 +22,7 @@ describe('useQuery hooks', () => {
 	it('useCoreQuery executes wire method with input', async () => {
 		const calls: any[] = [];
 		const client = {
+			subscribeFiltered: async () => () => {},
 			getCurrentLibraryId: () => null,
 			execute: async (method: string, input: any) => {
 				calls.push({method, input});
@@ -41,6 +42,7 @@ describe('useQuery hooks', () => {
 	it('useLibraryQuery is disabled without a library and runs with one', async () => {
 		const calls: any[] = [];
 		const client = {
+			subscribeFiltered: async () => () => {},
 			current: null as string | null,
 			on: () => {},
 			off: () => {},

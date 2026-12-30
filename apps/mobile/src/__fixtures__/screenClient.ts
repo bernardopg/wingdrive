@@ -42,7 +42,9 @@ export const coreQuery = mock<(method: string, input: unknown) => Promise<unknow
 export const libraryQuery = mock<(method: string, input: unknown) => Promise<unknown>>();
 export const coreAction = mock<(method: string, input: unknown) => Promise<unknown>>();
 export const libraryAction = mock<(method: string, input: unknown) => Promise<unknown>>();
+export const execute = mock<(method: string, input: unknown) => Promise<unknown>>();
 const client = {
+	execute,
 	coreQuery,
 	libraryQuery,
 	coreAction,
@@ -133,6 +135,7 @@ export function registerScreenTest() {
 		libraryQuery.mockReset();
 		coreAction.mockReset();
 		libraryAction.mockReset();
+		execute.mockReset();
 		for (const method of Object.values(jobControls)) method.mockReset().mockResolvedValue();
 		for (const key of Object.keys(jobsData)) Reflect.deleteProperty(jobsData, key);
 		for (const key of Object.keys(searchData)) Reflect.deleteProperty(searchData, key);

@@ -13,12 +13,15 @@ const {WingDriveProvider, useNormalizedQuery} = await import('@wingdrive/ts-clie
 
 const unsubscribe = mock(() => {});
 const subscribeFiltered = mock(async () => unsubscribe);
+/** The provider has a subscription of its own, for lost events. */
+const subscribe = async (filter: {event_types?: string[]}) =>
+	filter.event_types?.includes('Refresh') ? () => {} : subscribeFiltered();
 const client = {
 	getCurrentLibraryId: () => 'library',
 	on: () => {},
 	off: () => {},
 	execute: async () => ({files: []}),
-	subscribeFiltered
+	subscribeFiltered: subscribe
 } as never;
 
 function Listing({enabled, live}: {enabled: boolean; live?: boolean}) {

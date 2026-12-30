@@ -73,6 +73,21 @@ describe('sidebar', () => {
 	});
 });
 
+describe('lost events', () => {
+	// The daemon sends "Refresh" when it lost some. It is a string, and handlers threw on it.
+	test('every query on the screen is read again, and no handler fails', async () => {
+		const app = await mountApp();
+		await waitForText('Locations');
+		await waitFor(() => app.daemon.callsTo('query:jobs.list').length > 0, 'the first reads');
+		const reads = ['query:config.app.get', 'query:sync.activity', 'query:jobs.list', 'query:locations.list', 'query:libraries.list'];
+		const before = new Map(reads.map((method) => [method, app.daemon.callsTo(method).length]));
+		await run(() => app.daemon.emit('Refresh'));
+		for (const method of reads) {
+			await waitFor(() => app.daemon.callsTo(method).length > before.get(method)!, `another read of ${method}`, 3000);
+		}
+	});
+});
+
 describe('file kinds', () => {
 	test('lists each kind with its count and opens the files of a kind', async () => {
 		const app = await mountApp({

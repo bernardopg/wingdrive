@@ -8,7 +8,15 @@ if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register();
 let emit: ((event: unknown) => void) | undefined;
 let subscribeFails = false;
 let unsubscribed = 0;
+/** What the core says about a job, for the case that the event of its end was lost. */
+let job: {status: string; error_message?: string | null} | null = null;
+const asked: unknown[] = [];
 const client = {
+	execute: async (method: string, input: unknown) => {
+		asked.push([method, input]);
+		if (!job) throw new Error('offline');
+		return job;
+	},
 	subscribeFiltered: async (_filter: unknown, handler: (event: unknown) => void) => {
 		if (subscribeFails) throw new Error('offline');
 		emit = handler;
@@ -45,7 +53,6 @@ describe('useWaitForJob', () => {
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		emit!({JobProgress: {job_id: 'job-1'}});
 		emit!({JobCompleted: {job_id: 'other', output: {type: 'Empty'}}});
-		emit!(null);
 		emit!({JobCompleted: {job_id: 'job-1', output: {type: 'Empty'}}});
 		expect(await pending).toEqual({
 			receipt: {id: 'job-1'},
@@ -86,5 +93,49 @@ describe('useWaitForJob', () => {
 			})
 		).rejects.toThrow('rejected');
 		expect(unsubscribed).toBe(before + 1);
+	});
+
+	describe('when events were lost', () => {
+		const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+		it('asks the core for the end of the job, and has no output', async () => {
+			job = {status: 'completed'};
+			asked.length = 0;
+			const pending = waitForJob(async () => ({id: 'job-1'}));
+			await tick();
+			emit!('Refresh');
+			expect((await pending).result).toEqual({status: 'completed', output: null});
+			expect(asked).toEqual([['query:jobs.info', {job_id: 'job-1'}]]);
+		});
+
+		it('gives the reason of a failure', async () => {
+			job = {status: 'failed', error_message: 'disk full'};
+			const pending = waitForJob(async () => ({id: 'job-1'}));
+			await tick();
+			emit!('Refresh');
+			expect((await pending).result).toEqual({status: 'failed', error: 'disk full'});
+		});
+
+		it('goes on waiting for a job that still runs, or when the core cannot say', async () => {
+			job = {status: 'running'};
+			const pending = waitForJob(async () => ({id: 'job-1'}));
+			await tick();
+			emit!('Refresh');
+			await tick();
+			job = null;
+			emit!('Refresh');
+			await tick();
+			emit!({JobCancelled: {job_id: 'job-1'}});
+			expect((await pending).result).toEqual({status: 'cancelled'});
+		});
+
+		it('asks also when the loss came before the receipt', async () => {
+			job = {status: 'completed'};
+			const {result} = await waitForJob(async () => {
+				emit!('Refresh');
+				return {id: 'job-1'};
+			});
+			expect(result).toEqual({status: 'completed', output: null});
+		});
 	});
 });

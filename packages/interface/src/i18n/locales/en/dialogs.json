@@ -277,6 +277,7 @@
 		"removeFailed": "Could not remove duplicates: {{error}}",
 		"scanTimedOut": "The scan took too long and was stopped.",
 		"scanCancelled": "The scan was cancelled.",
+		"scanResultLost": "The scan ended, but its result did not arrive. Scan again.",
 		"removeTimedOut": "the job did not finish in time",
 		"removeCancelled": "the job was cancelled",
 		"moveToTrash": "Move to Trash",

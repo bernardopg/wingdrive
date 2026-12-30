@@ -13,6 +13,7 @@
  */
 
 import type { Transport } from "./transport";
+import { isWantedEvent, RESOURCE_EVENTS } from "./event-filter";
 import type { Event } from "./generated/types";
 
 interface EventFilter {
@@ -20,7 +21,7 @@ interface EventFilter {
 	resource_type?: string;
 	path_scope?: any;
 	include_descendants?: boolean;
-	event_types?: string[];
+	event_types?: readonly string[];
 }
 
 interface SubscriptionEntry {
@@ -110,12 +111,7 @@ export class SubscriptionManager {
 		filter: EventFilter,
 		initialCallback: (event: Event) => void,
 	): Promise<SubscriptionEntry> {
-		const eventTypes = filter.event_types ?? [
-			"ResourceChanged",
-			"ResourceChangedBatch",
-			"ResourceDeleted",
-			"Refresh",
-		];
+		const eventTypes = [...(filter.event_types ?? RESOURCE_EVENTS)];
 
 		// Pre-create the entry with the initial listener so that events
 		// replayed by the daemon during transport.subscribe() are captured.
@@ -131,7 +127,7 @@ export class SubscriptionManager {
 			(event) => {
 				// Broadcast event to all listeners
 				const currentEntry = this.subscriptions.get(key);
-				if (currentEntry) {
+				if (currentEntry && isWantedEvent(event, filter)) {
 					currentEntry.listeners.forEach((listener) => listener(event));
 				}
 			},

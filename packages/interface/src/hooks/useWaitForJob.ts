@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import type { Event, GenericProgress, JobOutput } from "@wingdrive/ts-client";
+import { readJobEnd, type EventOf, type GenericProgress, type JobOutput } from "@wingdrive/ts-client";
 import { useWingDriveClient } from "../contexts/WingDriveContext";
 
 /**
@@ -16,7 +16,8 @@ import { useWingDriveClient } from "../contexts/WingDriveContext";
  */
 
 export type JobResult =
-	| { status: "completed"; output: JobOutput }
+	/** The output is null when the event with it was lost: the core does not keep it. */
+	| { status: "completed"; output: JobOutput | null }
 	| { status: "failed"; error: string }
 	| { status: "cancelled" }
 	| { status: "timeout" };
@@ -33,8 +34,9 @@ export interface JobUpdate {
 
 type TerminalEvent = { jobId: string; result: JobResult };
 
-function terminalEvent(event: Event): TerminalEvent | null {
-	if (typeof event !== "object" || event === null) return null;
+const JOB_ENDS = ["JobCompleted", "JobFailed", "JobCancelled"] as const;
+
+function terminalEvent(event: EventOf<(typeof JOB_ENDS)[number]>): TerminalEvent {
 	if ("JobCompleted" in event) {
 		const data = event.JobCompleted;
 		return {
@@ -46,13 +48,10 @@ function terminalEvent(event: Event): TerminalEvent | null {
 		const data = event.JobFailed;
 		return { jobId: data.job_id, result: { status: "failed", error: data.error } };
 	}
-	if ("JobCancelled" in event) {
-		return {
-			jobId: event.JobCancelled.job_id,
-			result: { status: "cancelled" },
-		};
-	}
-	return null;
+	return {
+		jobId: event.JobCancelled.job_id,
+		result: { status: "cancelled" },
+	};
 }
 
 /**
@@ -62,6 +61,10 @@ function terminalEvent(event: Event): TerminalEvent | null {
  * or trash) finish within milliseconds, and subscribing after the receipt
  * arrived missed their event, so callers sat on the timeout. Events that
  * arrive before the receipt are buffered and matched once the id is known.
+ *
+ * The daemon sends `"Refresh"` when it lost events, and the end of this job can
+ * be one of them. Then the wait asks the core for the job itself. Without that,
+ * a dialog stayed busy until its timeout, which is an hour for a Wingdrop.
  *
  * `onUpdate` receives the job id once the daemon accepts the job, then each
  * progress report.
@@ -79,27 +82,29 @@ export function useWaitForJob() {
 			let jobId: string | null = null;
 			const early = new Map<string, JobUpdate>();
 			let settle: ((result: JobResult) => void) | null = null;
+			let hasLostEvents = false;
+			const readEnd = async (id: string): Promise<JobResult | null> => {
+				const end = await readJobEnd(client, id);
+				return end?.status === "completed" ? { status: "completed", output: null } : end;
+			};
 
 			const unsubscribe = await client
 				.subscribeFiltered(
-					{
-						event_types: [
-							"JobCompleted",
-							"JobFailed",
-							"JobCancelled",
-							...(onUpdate ? ["JobProgress"] : []),
-						],
-					},
-					(event: Event) => {
-						if (onUpdate && event && typeof event === "object" && "JobProgress" in event) {
+					{ event_types: [...JOB_ENDS, "Refresh", ...(onUpdate ? (["JobProgress"] as const) : [])] },
+					(event) => {
+						if (event === "Refresh") {
+							if (jobId === null) hasLostEvents = true;
+							else void readEnd(jobId).then((result) => result && settle?.(result));
+							return;
+						}
+						if ("JobProgress" in event) {
 							const { job_id, progress, generic_progress } = event.JobProgress;
 							const update = { jobId: job_id, progress, generic: generic_progress };
 							if (jobId === null) early.set(job_id, update);
-							else if (job_id === jobId) onUpdate(update);
+							else if (job_id === jobId) onUpdate?.(update);
 							return;
 						}
 						const terminal = terminalEvent(event);
-						if (!terminal) return;
 						if (jobId === null) {
 							seen.set(terminal.jobId, terminal.result);
 						} else if (terminal.jobId === jobId) {
@@ -111,6 +116,12 @@ export function useWaitForJob() {
 
 			try {
 				const receipt = await dispatch();
+				// Events keep going to the buffers until the id is set, so none falls in between.
+				while (hasLostEvents) {
+					hasLostEvents = false;
+					const end = await readEnd(receipt.id);
+					if (end && !seen.has(receipt.id)) seen.set(receipt.id, end);
+				}
 				jobId = receipt.id;
 				const ended = seen.get(receipt.id);
 				if (ended) return { receipt, result: ended };

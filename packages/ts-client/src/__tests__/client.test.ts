@@ -150,8 +150,10 @@ describe('WingDriveClient', () => {
 		);
 		expect(transport.subscribeCalls).toHaveLength(1);
 
-		transport.subscribeCalls[0].callback({CoreStarted: null} as Event);
-		expect(received).toHaveLength(1);
+		const deleted: Event = {ResourceDeleted: {resource_type: 'file', resource_id: 'a'}};
+		transport.subscribeCalls[0].callback(deleted);
+		transport.subscribeCalls[0].callback('CoreStarted');
+		expect(received).toEqual([deleted]);
 		expect(client.getSubscriptionStats().activeSubscriptions).toBe(1);
 
 		unsub();

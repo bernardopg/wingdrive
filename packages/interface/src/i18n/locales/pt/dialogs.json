@@ -277,6 +277,7 @@
 		"removeFailed": "Não foi possível remover os duplicados: {{error}}",
 		"scanTimedOut": "A verificação demorou demais e foi interrompida.",
 		"scanCancelled": "A verificação foi cancelada.",
+		"scanResultLost": "A verificação terminou, mas o resultado não chegou. Verifique de novo.",
 		"removeTimedOut": "a tarefa não terminou a tempo",
 		"removeCancelled": "a tarefa foi cancelada",
 		"moveToTrash": "Mover para a lixeira",

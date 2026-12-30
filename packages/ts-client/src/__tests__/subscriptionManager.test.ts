@@ -61,7 +61,7 @@ describe('SubscriptionManager', () => {
 		expect(manager.getStats().activeSubscriptions).toBe(1);
 		expect(manager.getStats().subscriptions[0].refCount).toBe(2);
 
-		transport.emitAll({CoreStarted: null} as Event);
+		transport.emitAll({ResourceDeleted: {resource_type: 'file', resource_id: 'a'}});
 		expect(receivedA).toHaveLength(1);
 		expect(receivedB).toHaveLength(1);
 
@@ -148,5 +148,20 @@ describe('SubscriptionManager', () => {
 			'Refresh',
 		]);
 		unsub();
+	});
+
+	it('delivers only what a subscription asked for, also from a stream of all events', async () => {
+		const transport = new MockTransport();
+		const manager = new SubscriptionManager(transport);
+		const received: Event[] = [];
+		await manager.subscribe({event_types: ['JobFailed']}, (event) => {
+			// Throws on an event without data, such as "Refresh".
+			if ('JobFailed' in (event as object)) received.push(event);
+		});
+		const failed = {JobFailed: {job_id: '1'}} as unknown as Event;
+		for (const event of ['CoreStarted', 'Refresh', {ResourceDeleted: {resource_type: 'file', resource_id: 'a'}}, failed] as Event[]) {
+			transport.emitAll(event);
+		}
+		expect(received).toEqual([failed]);
 	});
 });

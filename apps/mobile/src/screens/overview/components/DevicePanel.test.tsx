@@ -3,7 +3,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import type { Device, Event, Location, Volume } from "@wingdrive/ts-client";
 import { router, screen } from "../../../__fixtures__/screenTest";
 import { registerScreenTest,
-	mutateAsync, queries, queryNormalized, subscribeFiltered, unsubscribe,
+	execute, mutateAsync, queries, queryNormalized, subscribeFiltered, unsubscribe,
 } from "../../../__fixtures__/screenClient";
 import { useVolumeIndexingStore } from "../../../stores/volumeIndexingStore";
 
@@ -179,7 +179,7 @@ describe("device storage panel", () => {
 		try {
 			await screen.render(<DevicePanel />);
 			expect(subscribeFiltered).toHaveBeenCalledWith(expect.objectContaining({
-				event_types: ["JobProgress", "JobCompleted", "JobFailed", "JobCancelled"],
+				event_types: ["JobProgress", "JobCompleted", "JobFailed", "JobCancelled", "Refresh"],
 			}), expect.any(Function));
 			const listener = subscribeFiltered.mock.calls[0]?.[1];
 			if (!listener) throw new Error("Volume did not subscribe to job events");
@@ -203,6 +203,30 @@ describe("device storage panel", () => {
 
 			await screen.render(null);
 			expect(unsubscribe).toHaveBeenCalledTimes(1);
+		} finally {
+			store.clearVolumeJob(volume.fingerprint);
+		}
+	});
+
+	test("ends the bar of an index job whose end was lost", async () => {
+		storage();
+		const store = useVolumeIndexingStore.getState();
+		store.setVolumeJob(volume.fingerprint, "index-card");
+		try {
+			await screen.render(<DevicePanel />);
+			const listener = subscribeFiltered.mock.calls[0]?.[1];
+			if (!listener) throw new Error("Volume did not subscribe to job events");
+			const progress = { job_id: "index-card", generic_progress: { percentage: 0.4, completion: { completed: 8 } } };
+			await act(async () => listener({ JobProgress: progress } as unknown as Event));
+			expect(screen.text()).toContain("Indexing: 40.0%");
+
+			execute.mockResolvedValueOnce({ status: "running" });
+			await act(async () => listener("Refresh"));
+			expect(screen.text()).toContain("Indexing: 40.0%");
+			execute.mockResolvedValueOnce({ status: "completed" });
+			await act(async () => listener("Refresh"));
+			expect(execute).toHaveBeenCalledWith("query:jobs.info", { job_id: "index-card" });
+			expect(screen.text()).not.toContain("Indexing:");
 		} finally {
 			store.clearVolumeJob(volume.fingerprint);
 		}

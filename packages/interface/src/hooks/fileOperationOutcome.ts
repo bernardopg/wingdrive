@@ -48,7 +48,8 @@ function items(count: number): string {
 
 function counts(result: Extract<JobResult, {status: 'completed'}>) {
 	const output = result.output;
-	switch (output.type) {
+	// Without its output a completed job says only that it ended.
+	switch (output?.type) {
 		case 'FileCopy':
 			return {
 				done: output.data.copied_count,

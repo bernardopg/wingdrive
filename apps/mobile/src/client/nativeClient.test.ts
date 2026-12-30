@@ -306,11 +306,12 @@ describe("mobile client", () => {
 		const client = new WingDriveClient();
 		const events: Event[] = [];
 		const record = (event: Event) => events.push(event);
-		const staleCleanup = await client.subscribeFiltered({}, record);
+		const filter = { event_types: ["CoreStarted"] } as const;
+		const staleCleanup = await client.subscribeFiltered(filter, record);
 		client.destroy();
 
 		await client.initialize();
-		const cleanup = await client.subscribeFiltered({}, record);
+		const cleanup = await client.subscribeFiltered(filter, record);
 		staleCleanup();
 		emit("CoreStarted");
 
