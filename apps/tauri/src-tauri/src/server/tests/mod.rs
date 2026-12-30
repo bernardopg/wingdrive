@@ -871,7 +871,8 @@ async fn previews_of_a_protected_library_need_it_unlocked() {
 			)),
 			Query(SidecarQuery {
 				token: "test-token".into(),
-				v: None,
+				// Such an address may be kept for good, but not when the library has a password.
+				v: Some("1".into()),
 			}),
 			HeaderMap::new(),
 		)
