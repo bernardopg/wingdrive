@@ -780,7 +780,7 @@
 			"change": "Change the answer"
 		},
 		"unchanged": {
-			"title": "This stays as it was:",
+			"title": "Your choice does not count here:",
 			"notManager": "“{{library}}”: {{name}} manages this library. Change it there.",
 			"notManagerUnnamed": "“{{library}}”: another computer manages this library. Change it there.",
 			"noManagerYet": "“{{library}}”: it is on several devices and nobody manages it yet. First choose who manages it.",
@@ -862,6 +862,7 @@
 			"nobodyYet": "Nobody yet",
 			"managerHere": "Only this computer changes who may use the library.",
 			"managerElsewhere": "Only {{name}} changes who may use the library. Open WingDrive there to change it.",
+			"noAccessHere": "{{name}} gives this computer no access now. Your copy stays here, and changes do not travel any more.",
 			"managerAlone": "This library is only on this computer. When you give a device access, this computer starts to manage it.",
 			"managerWaits": "The library is on several devices and does not synchronize until you choose.",
 			"code": "Number to compare",

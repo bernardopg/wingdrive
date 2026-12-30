@@ -66,6 +66,10 @@ export function LibraryAccessSection({libraryId, policy}: {libraryId: string; po
 	const canChange = access.managed_here || (!access.manager_name && !waits);
 	const rows = libraryDevices(access, devices.data ?? []);
 	const others = rows.filter((device) => !device.this_device);
+	/** What this computer has in a library that another one manages */
+	const isLetIn = access.manager_name && !access.managed_here
+		? !!access.every_paired_device || !!rows.find((device) => device.this_device)?.role
+		: null;
 
 	const change = async (action: () => Promise<unknown>) => {
 		setUnchanged([]);
@@ -135,6 +139,9 @@ export function LibraryAccessSection({libraryId, policy}: {libraryId: string; po
 							{t('access.chooseManager')}
 						</button>
 					</div>
+				)}
+				{isLetIn === false && (
+					<Note tone="warning">{t('access.library.noAccessHere', {name: access.manager_name})}</Note>
 				)}
 				{canChange && <Note tone="warning">{t('access.manageBreaks')}</Note>}
 			</div>

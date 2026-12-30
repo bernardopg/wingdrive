@@ -102,12 +102,18 @@ describe('who may use a library', () => {
 			})
 		);
 		await waitForText('Only Server changes who may use the library. Open WingDrive there to change it.');
+		expect(page()).not.toContain('gives this computer no access');
 		expect(everyPaired().getAttribute('aria-checked')).toBe('true');
 		expect(everyPaired().disabled).toBe(true);
 		expect(roleSelect('What every paired device may do').disabled).toBe(true);
 		expect(document.querySelectorAll('select')).toHaveLength(1);
 		const [, phone] = document.querySelectorAll('li');
 		expect(phone!.textContent).toMatch(/^Phone.*Can view$/);
+	});
+
+	test('a computer that lost its access says so, and that its copy stays', async () => {
+		await open(libraryAccess({manager_name: 'Server', code: '1111 2222 3333', devices: [thisDevice, libraryDevice({role: 'viewer'})]}));
+		await waitForText('Server gives this computer no access now. Your copy stays here');
 	});
 
 	test('the switch starts with the smaller role and shows what the core gives back', async () => {

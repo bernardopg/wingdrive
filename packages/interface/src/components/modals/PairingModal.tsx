@@ -127,6 +127,12 @@ const { t } = useTranslation("dialogs");
   }, [isOpen]);
   useHoldQuestions(isOpen);
 
+  // Radix gives the focus back only to a trigger of its own, and this dialog has none.
+  const opener = useRef<Element | null>(null);
+  const wasOpen = useRef(false);
+  if (isOpen && !wasOpen.current) opener.current = document.activeElement;
+  wasOpen.current = isOpen;
+
   if (!isOpen) return null;
 
   // The portal puts it on the body: inside the top bar the dialog shares its stacking
@@ -140,7 +146,15 @@ const { t } = useTranslation("dialogs");
             animate={{ opacity: 1 }}
             className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
           >
-            <Dialog.Content asChild>
+            <Dialog.Content
+              asChild
+              onCloseAutoFocus={(event) => {
+                const target = opener.current;
+                if (!(target instanceof HTMLElement) || !target.isConnected) return;
+                event.preventDefault();
+                target.focus({ preventScroll: true });
+              }}
+            >
               <motion.div
                 initial={{ scale: 0.95 }}
                 animate={{ scale: 1 }}

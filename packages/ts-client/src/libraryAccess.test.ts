@@ -150,13 +150,14 @@ describe('the list of libraries that is sent', () => {
 	});
 
 	test('names the libraries that this computer starts to manage', () => {
-		const names = (roles: Record<string, 'viewer' | 'editor'>) =>
+		const names = (roles: Record<string, 'viewer' | 'editor'> | 'everything') =>
 			startsToManage(
 				device({libraries: [library(), library({library_id: 'work', manager_name: 'Laptop'}), library({library_id: 'old', can_change: false})]}),
 				roles
 			).map((found) => found.library_id);
 		expect(names({})).toEqual([]);
 		expect(names({photos: 'viewer', work: 'viewer', old: 'viewer'})).toEqual(['photos']);
+		expect(names('everything')).toEqual(['photos']);
 	});
 });
 

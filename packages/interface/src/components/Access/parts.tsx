@@ -14,7 +14,7 @@ export const DIALOG_CLASS =
 	'!my-4 !w-[min(520px,94vw)] !min-w-0 !max-w-none [&>fieldset]:flex [&>fieldset]:max-h-[calc(100dvh-2rem)] [&>fieldset]:flex-col';
 
 const selectClass =
-	'max-w-full shrink-0 rounded-md border border-app-line bg-app-input px-2 py-1 text-sm text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-60';
+	'max-w-full shrink-0 rounded-md border border-app-line bg-app-input py-1 pl-2 pr-8 text-sm text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-60';
 
 /**
  * Picks "Can view" or "Can edit"; with `allowNone` also "No access". Where every paired device has

@@ -454,7 +454,7 @@ function ConfirmStep({
 }: ConfirmStepProps) {
   const { t } = useTranslation("dialogs");
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       <div className="rounded-lg bg-app-dark-box p-4">
         <h3 className="mb-3 font-medium text-ink">{t("syncSetup.configuration")}</h3>
         <div className="space-y-2 text-sm">
@@ -483,7 +483,7 @@ function ConfirmStep({
         </div>
       </div>
 
-      <div className="rounded-lg border border-status-warning/30 bg-status-warning/10 p-4">
+      <div className="rounded-lg border border-status-warning/30 bg-status-warning/10 p-3">
         <p className="text-sm text-status-warning">
           {action === "share"
             ? t("syncSetup.shareDescription")

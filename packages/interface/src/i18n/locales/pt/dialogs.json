@@ -780,7 +780,7 @@
 			"change": "Mudar a resposta"
 		},
 		"unchanged": {
-			"title": "Isto continua como estava:",
+			"title": "Aqui a sua escolha não vale:",
 			"notManager": "“{{library}}”: {{name}} gerencia esta biblioteca. Mude lá.",
 			"notManagerUnnamed": "“{{library}}”: outro computador gerencia esta biblioteca. Mude lá.",
 			"noManagerYet": "“{{library}}”: está em vários dispositivos e ninguém a gerencia ainda. Primeiro escolha quem gerencia.",
@@ -862,6 +862,7 @@
 			"nobodyYet": "Ninguém ainda",
 			"managerHere": "Só este computador muda quem pode usar a biblioteca.",
 			"managerElsewhere": "Só {{name}} muda quem pode usar a biblioteca. Abra o WingDrive lá para mudar.",
+			"noAccessHere": "{{name}} não dá acesso a este computador agora. A sua cópia fica aqui, e as mudanças não chegam mais.",
 			"managerAlone": "Esta biblioteca só está neste computador. Quando você der acesso a um dispositivo, este computador passa a gerenciá-la.",
 			"managerWaits": "A biblioteca está em vários dispositivos e não sincroniza até você escolher.",
 			"code": "Número para comparar",

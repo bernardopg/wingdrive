@@ -96,7 +96,7 @@ export function useDeviceActions({
 		}
 	};
 
-	const items = (device: Device): ContextMenuItem[] => {
+	const items = (device: Device, from?: HTMLElement): ContextMenuItem[] => {
 		if (device.is_current) return [];
 		const state = stateOf(device);
 		const {needsPairing, isConnected} = state;
@@ -117,7 +117,12 @@ export function useDeviceActions({
 		}
 		menu.push({icon: FolderOpen, label: t('devices.browse'), onClick: () => onBrowse(device)});
 		if (device.is_paired && !needsPairing) {
-			menu.push({icon: Eye, label: t('devices.access'), onClick: () => void openDeviceAccess(device.id, device.name)});
+			menu.push({
+				icon: Eye,
+				label: t('devices.access'),
+				// The menu item that opens the dialog is gone when it closes, so the button gets the focus.
+				onClick: () => void openDeviceAccess(device.id, device.name).then(() => from?.focus())
+			});
 		}
 		const peer = peers?.find(({device_id}) => device_id === device.id);
 		if (peer?.auto_accept) {
@@ -147,8 +152,8 @@ export function useDeviceActions({
 		return menu;
 	};
 
-	const show = async (device: Device, x: number, y: number) => {
-		const menu = items(device);
+	const show = async (device: Device, x: number, y: number, from?: HTMLElement) => {
+		const menu = items(device, from);
 		if (menu.length === 0) return;
 		const native = (
 			window as {__WINGDRIVE__?: {showContextMenu?(items: ContextMenuItem[], at: {x: number; y: number}): Promise<void>}}
@@ -170,7 +175,7 @@ export function useDeviceActions({
 		onMenuButton: (device: Device) => (event: MouseEvent<HTMLElement>) => {
 			event.stopPropagation();
 			const {left, bottom} = event.currentTarget.getBoundingClientRect();
-			void show(device, left, bottom);
+			void show(device, left, bottom, event.currentTarget);
 		}
 	};
 }

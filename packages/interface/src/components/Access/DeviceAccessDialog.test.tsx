@@ -85,7 +85,7 @@ describe('what may this device see', () => {
 		await waitForText('Saved. Phone may use every library that this computer manages');
 		expect(daemon.callsTo(SET_DEVICE)).toEqual([{device_id: 'phone', choice: {type: 'everything', role: 'editor'}}]);
 		expect(page()).toContain('Now: Can edit (given to this device)');
-		expect(page()).not.toContain('This stays as it was');
+		expect(page()).not.toContain('Your choice does not count here');
 	});
 
 	test('each library gets its role, and the others are not sent', async () => {
@@ -121,7 +121,7 @@ describe('what may this device see', () => {
 		await click(radio('chosen'));
 		await pick(select('What Phone may do in Photos'), 'viewer');
 		await click(save());
-		await waitForText('This stays as it was');
+		await waitForText('Your choice does not count here');
 		expect(page()).toContain('“Photos”: every paired device has “Can edit” there.');
 		expect(page()).toContain('“Dad”: Server manages this library. Change it there.');
 		expect(page()).toContain('“Old”: it is on several devices and nobody manages it yet.');
@@ -162,6 +162,10 @@ describe('what may this device see', () => {
 		await pick(select('What Phone may do in Photos'), 'viewer');
 		expect(page()).toContain('This computer then manages “Photos”.');
 		expect(page()).toContain('nobody can change it');
+		await click(radio('nothing'));
+		expect(page()).not.toContain('This computer then manages');
+		await click(radio('everything'));
+		expect(page()).toContain('This computer then manages “Photos”.');
 	});
 
 	test('a refused change keeps the answer that counts', async () => {

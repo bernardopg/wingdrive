@@ -98,10 +98,17 @@ export function withLibrary(
 	return onlyLibraries(access, roles);
 }
 
-/** Libraries that this computer starts to manage when it gives `roles` to a device. */
-export function startsToManage(access: Pick<DeviceAccess, 'libraries'>, roles: LibraryRoles): DeviceLibrary[] {
+/**
+ * Libraries that this computer starts to manage when it gives `roles` to a device, or all of its
+ * libraries with "everything". A person should know that before they give the first access.
+ */
+export function startsToManage(
+	access: Pick<DeviceAccess, 'libraries'>,
+	roles: LibraryRoles | 'everything'
+): DeviceLibrary[] {
 	return access.libraries.filter(
-		(library) => library.can_change && !library.manager_name && roles[library.library_id]
+		(library) =>
+			library.can_change && !library.manager_name && (roles === 'everything' || roles[library.library_id])
 	);
 }
 

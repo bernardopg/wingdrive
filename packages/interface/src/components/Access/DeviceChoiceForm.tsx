@@ -39,6 +39,13 @@ export function DeviceChoiceForm({
 	const name = access?.device_name ?? givenName;
 	const paired = useCoreQuery({type: 'network.devices.list', input: {connectedOnly: false}}, {retry: false});
 	const isOffline = paired.data?.devices.find((device) => device.id === access?.device_id)?.isConnected === false;
+	const content = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		// Otherwise the first answer gets the focus ring, and "Everything" looks like the usual one. A
+		// menu that opened this dialog holds the focus until it is gone, in the next frame.
+		const frame = requestAnimationFrame(() => content.current?.focus());
+		return () => cancelAnimationFrame(frame);
+	}, []);
 
 	if (!access) {
 		const isGone = query.data && intro !== 'paired';
@@ -48,9 +55,12 @@ export function DeviceChoiceForm({
 	if (saved) return <Saved {...saved} name={name} isOffline={isOffline} onChange={state.changeAgain} />;
 
 	const {choice} = state;
-	const managed = choice === 'chosen' ? startsToManage(access, state.roles) : [];
+	const managed =
+		choice === 'everything' || choice === 'chosen'
+			? startsToManage(access, choice === 'chosen' ? state.roles : choice)
+			: [];
 	return (
-		<div className="text-ink space-y-3 text-sm">
+		<div ref={content} tabIndex={-1} className="text-ink space-y-3 text-sm outline-none">
 			<p className="text-ink-dull">{t(`access.device.${intro}`, {name})}</p>
 			{access.introduced && currentChoice(access) === null && (
 				<Note tone="warning">{t('access.device.introduced', {name})}</Note>
@@ -200,9 +210,8 @@ function LibraryRoles({access, name}: {access: DeviceAccess; name: string}) {
 						<p className="truncate font-medium" title={library.library_name}>
 							{library.library_name}
 						</p>
-						<p className="text-ink-dull text-xs">
-							{line.now} {line.canChange}
-						</p>
+						<p className="text-ink-dull text-xs">{line.now}</p>
+						<p className="text-ink-dull text-xs">{line.canChange}</p>
 					</li>
 				);
 			})}
