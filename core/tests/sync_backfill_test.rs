@@ -1842,3 +1842,253 @@ async fn test_reconciliation_removes_entries_the_owner_no_longer_has() -> anyhow
 	);
 	Ok(())
 }
+
+/// UUID and notes of the files named `name` that are in a folder.
+async fn copies(
+	db: &sea_orm::DatabaseConnection,
+	name: &str,
+) -> anyhow::Result<Vec<(Uuid, Option<String>)>> {
+	use sea_orm::{ConnectionTrait, DbBackend, Statement};
+
+	db.query_all_raw(Statement::from_sql_and_values(
+		DbBackend::Sqlite,
+		"SELECT e.uuid, m.notes FROM entries e LEFT JOIN user_metadata m ON m.entry_uuid = e.uuid
+		 WHERE e.name = ? AND e.parent_id IS NOT NULL ORDER BY e.uuid",
+		[name.into()],
+	))
+	.await?
+	.iter()
+	.map(|row| Ok((row.try_get_by_index(0)?, row.try_get_by_index(1)?)))
+	.collect()
+}
+
+/// INDEX-015: two devices upgrade a library that holds a file without an extension twice. In
+/// either order they end with the same entry, the one with the notes, and meanwhile a device
+/// with the new index still catches up with one that holds both rows.
+#[tokio::test]
+async fn duplicate_files_merge_on_both_devices_in_either_order() -> anyhow::Result<()> {
+	use sea_orm::{ConnectionTrait, DbBackend, Statement};
+	use sea_orm_migration::MigratorTrait;
+	use wing_core::infra::db::migration::Migrator;
+
+	const NAME: &str = "m20261229_000004_unique_files_without_extension";
+	const LIMIT: Duration = Duration::from_secs(60);
+	let migrations = Migrator::migrations();
+	let position = migrations.iter().position(|m| m.name() == NAME).unwrap();
+	let after = u32::try_from(migrations.len() - position)?;
+
+	for owner_first in [true, false] {
+		let harness = helpers::TwoDeviceHarnessBuilder::new(format!("duplicates_{owner_first}"))
+			.await?
+			.build()
+			.await?;
+		let files = tempfile::tempdir()?;
+		std::fs::write(files.path().join("Makefile"), "all:")?;
+		harness
+			.add_and_index_location_alice(files.path().to_str().unwrap(), "duplicates")
+			.await?;
+		harness.wait_for_sync(Duration::from_secs(120)).await?;
+		let alice = harness.library_alice.db().conn();
+		let bob = harness.library_bob.db().conn();
+		let bob_catches_up = || async {
+			harness
+				.library_bob
+				.sync_service()
+				.unwrap()
+				.backfill_manager()
+				.reconcile_with_peer(harness.device_alice_id)
+				.await
+		};
+
+		// Both run the version before the index, and hold the file twice. The second row has the
+		// smaller UUID, and the first one the notes.
+		let kept = copies(alice, "Makefile").await?[0].0;
+		let second = Uuid::from_u128(1);
+		for db in [alice, bob] {
+			Migrator::down(db, Some(after)).await?;
+			for statement in [
+				"INSERT INTO entries (uuid, name, kind, size, aggregate_size, child_count, file_count,
+					created_at, modified_at, indexed_at, inode, parent_id, volume_id)
+				 SELECT ?2, name, kind, size, aggregate_size, child_count, file_count, created_at,
+					modified_at, indexed_at, inode, parent_id, volume_id FROM entries WHERE uuid = ?1",
+				"INSERT INTO entry_closure (ancestor_id, descendant_id, depth)
+				 SELECT id, id, 0 FROM entries WHERE uuid = ?2 AND uuid <> ?1
+				 UNION ALL SELECT parent_id, id, 1 FROM entries WHERE uuid = ?2",
+			] {
+				db.execute_raw(Statement::from_sql_and_values(
+					DbBackend::Sqlite,
+					statement,
+					[kept.into(), second.into()],
+				))
+				.await?;
+			}
+			assert_eq!(copies(db, "Makefile").await?.len(), 2);
+		}
+		let now = wing_core::timestamp::Timestamp::now();
+		for db in [alice, bob] {
+			db.execute_raw(Statement::from_sql_and_values(
+				DbBackend::Sqlite,
+				"INSERT INTO user_metadata (uuid, entry_uuid, notes, favorite, hidden, custom_data, created_at, updated_at)
+				 VALUES (?, ?, 'mine', 0, 0, '{}', ?, ?)",
+				[Uuid::from_u128(2).into(), kept.into(), now.into(), now.into()],
+			))
+			.await?;
+		}
+		let expected = vec![(kept, Some("mine".to_string()))];
+		let (first, last) = if owner_first {
+			(alice, bob)
+		} else {
+			(bob, alice)
+		};
+		Migrator::up(first, None).await?;
+		assert_eq!(copies(first, "Makefile").await?, expected);
+		tokio::time::timeout(LIMIT, bob_catches_up()).await??;
+		let meanwhile = copies(bob, "Makefile").await?;
+		assert_eq!(
+			meanwhile.len(),
+			1,
+			"owner first: {owner_first}, {meanwhile:?}"
+		);
+
+		Migrator::up(last, None).await?;
+		tokio::time::timeout(LIMIT, bob_catches_up()).await??;
+		assert_eq!(copies(alice, "Makefile").await?, expected);
+		assert_eq!(copies(bob, "Makefile").await?, expected);
+		for db in [alice, bob] {
+			let rows = entities::entry::Entity::find()
+				.filter(entities::entry::Column::Name.eq("Makefile"))
+				.count(db)
+				.await?;
+			assert_eq!(rows, 1, "a copy was left without a folder");
+		}
+	}
+	Ok(())
+}
+
+/// Files of the peer with their folder and collection.
+async fn collected(db: &sea_orm::DatabaseConnection) -> anyhow::Result<Vec<String>> {
+	use sea_orm::{ConnectionTrait, DbBackend, Statement};
+
+	db.query_all_raw(Statement::from_string(
+		DbBackend::Sqlite,
+		"SELECT COALESCE(p.name, '(no folder)') || '/' || e.name || COALESCE(' in ' || c.name, '')
+		 FROM entries e LEFT JOIN entries p ON p.id = e.parent_id
+		 LEFT JOIN collection_entry l ON l.entry_id = e.id
+		 LEFT JOIN collection c ON c.id = l.collection_id WHERE e.kind = 0 ORDER BY 1",
+	))
+	.await?
+	.iter()
+	.map(|row| Ok(row.try_get_by_index(0)?))
+	.collect()
+}
+
+/// INDEX-015: Alice swaps the names of two files, and deletes a third one and creates it again.
+/// The word about that deletion is lost. Bob keeps his collections on the right files, whichever
+/// state comes first, and the full comparison removes the file that Alice does not have.
+#[tokio::test]
+async fn a_full_comparison_settles_files_that_took_each_others_names() -> anyhow::Result<()> {
+	use sea_orm::{ConnectionTrait, DbBackend, Statement, Value};
+
+	for reverse in [false, true] {
+		let harness = helpers::TwoDeviceHarnessBuilder::new(format!("swapped_names_{reverse}"))
+			.await?
+			.build()
+			.await?;
+		let files = tempfile::tempdir()?;
+		let docs = files.path().join("docs");
+		std::fs::create_dir(&docs)?;
+		for name in ["a.txt", "b.txt", "again.txt"] {
+			std::fs::write(docs.join(name), name)?;
+		}
+		harness
+			.add_and_index_location_alice(docs.to_str().unwrap(), "swapped")
+			.await?;
+		harness.wait_for_sync(Duration::from_secs(120)).await?;
+		let alice = harness.library_alice.db().conn();
+		let bob = harness.library_bob.db().conn();
+		let now = wing_core::timestamp::Timestamp::now();
+		let run = async |db: &sea_orm::DatabaseConnection, sql: &str, values: Vec<Value>| {
+			db.execute_raw(Statement::from_sql_and_values(
+				DbBackend::Sqlite,
+				sql,
+				values,
+			))
+			.await
+		};
+		for name in ["a", "b", "again"] {
+			run(
+				bob,
+				"INSERT INTO collection (uuid, name, created_at, updated_at) VALUES (?, 'of ' || ?, ?, ?)",
+				vec![Uuid::new_v4().into(), name.into(), now.into(), now.into()],
+			)
+			.await?;
+			run(
+				bob,
+				"INSERT INTO collection_entry (collection_id, entry_id, uuid, version, added_at, updated_at)
+				 SELECT c.id, e.id, ?1, 1, ?2, ?2 FROM collection c JOIN entries e
+				 ON c.name = 'of ' || e.name AND e.name = ?3 AND e.kind = 0",
+				vec![Uuid::new_v4().into(), now.into(), name.into()],
+			)
+			.await?;
+		}
+		assert_eq!(
+			collected(bob).await?,
+			["docs/a in of a", "docs/again in of again", "docs/b in of b"]
+		);
+
+		// The states are sent in the order of `indexed_at`.
+		let (first, second) = if reverse { ("b", "a") } else { ("a", "b") };
+		let id = async |name: &str| -> anyhow::Result<i32> {
+			let found = entities::entry::Entity::find()
+				.filter(entities::entry::Column::Name.eq(name))
+				.one(alice)
+				.await?;
+			Ok(found.ok_or_else(|| anyhow::anyhow!("no {name}"))?.id)
+		};
+		let (first_id, second_id, again) =
+			(id(first).await?, id(second).await?, id("again").await?);
+		let rename = "UPDATE entries SET name = ?, indexed_at = ? WHERE id = ?";
+		let later = now + ::time::Duration::seconds(1);
+		run(
+			alice,
+			rename,
+			vec!["aside".into(), now.into(), first_id.into()],
+		)
+		.await?;
+		run(
+			alice,
+			rename,
+			vec![first.into(), later.into(), second_id.into()],
+		)
+		.await?;
+		run(
+			alice,
+			rename,
+			vec![second.into(), now.into(), first_id.into()],
+		)
+		.await?;
+		run(
+			alice,
+			"UPDATE entries SET uuid = ?, indexed_at = ? WHERE id = ?",
+			vec![Uuid::new_v4().into(), now.into(), again.into()],
+		)
+		.await?;
+
+		let comparison = harness
+			.library_bob
+			.sync_service()
+			.unwrap()
+			.backfill_manager();
+		tokio::time::timeout(
+			Duration::from_secs(60),
+			comparison.reconcile_with_peer(harness.device_alice_id),
+		)
+		.await??;
+		assert_eq!(
+			collected(bob).await?,
+			["docs/a in of b", "docs/again", "docs/b in of a"],
+			"reverse: {reverse}"
+		);
+	}
+	Ok(())
+}
