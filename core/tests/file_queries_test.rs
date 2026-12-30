@@ -496,9 +496,13 @@ async fn paths_resolve_through_dotted_folders_and_sibling_locations() -> anyhow:
 		device_slug: "local".to_string(),
 		path: shelf.join("notes.txt"),
 	};
-	let entry = wing_core::ops::indexing::PathResolver::resolve_to_entry(db, &placeholder)
-		.await?
-		.expect("placeholder path in a location without a volume");
+	let entry = wing_core::ops::indexing::PathResolver::resolve_to_entry(
+		db,
+		harness.library.this_device(),
+		&placeholder,
+	)
+	.await?
+	.expect("placeholder path in a location without a volume");
 	assert_eq!(
 		(entry.name.as_str(), entry.extension.as_deref()),
 		("notes", Some("txt"))

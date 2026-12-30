@@ -378,7 +378,9 @@ impl crate::domain::resource::Identifiable for File {
 		db: &sea_orm::DatabaseConnection,
 		ids: &[Uuid],
 	) -> crate::common::errors::Result<Vec<Self>> {
-		File::from_entry_uuids(db, ids).await
+		// An event is built from the database alone. The device of the process is that of the
+		// library, unless a test runs several cores.
+		File::from_entry_uuids(db, crate::device::get_current_device_id(), ids).await
 	}
 }
 
@@ -692,12 +694,14 @@ impl File {
 	/// dependencies (Entry, ContentIdentity, Sidecar) change.
 	///
 	/// Efficiently loads all necessary data in batch queries and constructs
-	/// fully-populated File instances.
+	/// fully-populated File instances. `this_device` is the `Library::this_device` of the
+	/// library, which the paths call by its own name.
 	pub async fn from_entry_uuids(
 		db: &sea_orm::DatabaseConnection,
+		this_device: Uuid,
 		entry_uuids: &[Uuid],
 	) -> crate::common::errors::Result<Vec<File>> {
-		use crate::infra::db::entities::{content_identity, entry, location, sidecar};
+		use crate::infra::db::entities::{content_identity, entry, sidecar};
 		use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 		use std::collections::{HashMap, HashSet};
 
@@ -715,13 +719,8 @@ impl File {
 			return Ok(Vec::new());
 		}
 
-		// Collect content_ids and location_ids for batch loading
+		// Collect content_ids for batch loading
 		let content_ids: Vec<i32> = entries.iter().filter_map(|e| e.content_id).collect();
-
-		// Load locations to build WingPaths
-		// For now, we need to build a path from the entry. The challenge is that entries
-		// don't store full paths - we need to traverse up to the location root.
-		// This is a simplified version that creates Content-based paths when content_id exists
 
 		// Batch load content identities
 		let content_identities = if !content_ids.is_empty() {
@@ -898,6 +897,15 @@ impl File {
 			}
 		}
 
+		let paths = crate::ops::indexing::PathResolver::wing_paths(
+			db,
+			this_device,
+			entries
+				.iter()
+				.chain(entries_by_content_id.values().flatten()),
+		)
+		.await?;
+
 		// Build File instances
 		let mut files = Vec::new();
 		for entry_model in entries {
@@ -908,46 +916,33 @@ impl File {
 				))
 			})?;
 
-			// An entry is a concrete file, so address it by its own physical path.
-			// File operations (copy, move, delete, rename) act on that path; a
-			// content address picks an arbitrary copy and fails when duplicates
-			// exist. The content stays reachable through `content_identity` and
-			// `alternate_paths`. Content addressing is only the fallback when the
-			// entry has no resolvable path.
-			let wing_path =
-				match crate::ops::indexing::PathResolver::get_full_path(db, entry_model.id).await {
-					Ok(physical_path) => WingPath::Physical {
-						device_slug: crate::device::get_current_device_slug(),
-						path: physical_path,
-					},
-					Err(e) => {
-						let content_uuid = entry_model
-							.content_id
-							.and_then(|id| content_by_id.get(&id))
-							.and_then(|ci| ci.uuid);
-						let Some(content_id) = content_uuid else {
-							tracing::warn!(
-								"Failed to resolve path for entry {}: {}",
-								entry_model.id,
-								e
-							);
-							continue;
-						};
-						WingPath::Content { content_id }
-					}
-				};
+			// An entry is a concrete file, so address it by its own path. File operations
+			// (copy, move, delete, rename) act on that path; a content address picks an
+			// arbitrary copy and fails when duplicates exist. The content stays reachable
+			// through `content_identity` and `alternate_paths`. Content addressing is only
+			// the fallback when the entry has no resolvable path.
+			let own_path = paths.get(&entry_model.id);
+			let wing_path = match own_path {
+				Some(path) => path.clone(),
+				None => {
+					let content_uuid = entry_model
+						.content_id
+						.and_then(|id| content_by_id.get(&id))
+						.and_then(|ci| ci.uuid);
+					let Some(content_id) = content_uuid else {
+						tracing::warn!("No stored path for entry {}", entry_model.id);
+						continue;
+					};
+					WingPath::Content { content_id }
+				}
+			};
 
 			// Start with basic File from entity
-			let mut file = File::from_entity_model(entry_model.clone(), wing_path.clone());
+			let mut file = File::from_entity_model(entry_model.clone(), wing_path);
 
-			// ALWAYS populate alternate_paths with at least the current file's physical path
+			// ALWAYS populate alternate_paths with at least the current file's own path
 			// This ensures server-side filtering works even for files without content_id
-			if let WingPath::Physical { device_slug, path } = &wing_path {
-				file.alternate_paths.push(WingPath::Physical {
-					device_slug: device_slug.clone(),
-					path: path.clone(),
-				});
-			}
+			file.alternate_paths.extend(own_path.cloned());
 
 			// Enrich with content identity and alternate paths from duplicates
 			if let Some(content_id) = entry_model.content_id {
@@ -974,31 +969,15 @@ impl File {
 							file.sidecars = sidecars.clone();
 						}
 
-						// Add physical paths from OTHER entries with same content (duplicates)
+						// Add the paths of OTHER entries with same content (duplicates)
 						// Current entry's path was already added above
 						if let Some(alt_entries) = entries_by_content_id.get(&content_id) {
-							for alt_entry in alt_entries {
-								// Skip current entry to avoid duplicate
-								if alt_entry.id == entry_model.id {
-									continue;
-								}
-
-								// Build physical path for each OTHER entry with this content
-								if let Ok(physical_path) =
-									crate::ops::indexing::PathResolver::get_full_path(
-										db,
-										alt_entry.id,
-									)
-									.await
-								{
-									let device_slug = crate::device::get_current_device_slug();
-
-									file.alternate_paths.push(WingPath::Physical {
-										device_slug,
-										path: physical_path,
-									});
-								}
-							}
+							file.alternate_paths.extend(
+								alt_entries
+									.iter()
+									.filter(|alt_entry| alt_entry.id != entry_model.id)
+									.filter_map(|alt_entry| paths.get(&alt_entry.id).cloned()),
+							);
 						}
 					}
 				}

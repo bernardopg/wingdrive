@@ -385,6 +385,7 @@ async fn subscriptions_forward_events_to_their_window_and_report_the_end() {
 		.build()
 		.unwrap();
 	let events = record(&app, "events:1");
+	let subscribed = record(&app, "events:1:subscribed");
 	let closed = record(&app, "events:1:closed");
 
 	let id = subscribe_to_events(
@@ -404,6 +405,8 @@ async fn subscriptions_forward_events_to_their_window_and_report_the_end() {
 		*events.lock().unwrap(),
 		[json!({"LibraryCreated": {"id": "l"}}).to_string()]
 	);
+	// The reply of the daemon, once, and not as an event.
+	assert_eq!(*subscribed.lock().unwrap(), ["null"]);
 	assert_eq!(*closed.lock().unwrap(), ["\"event stream closed\""]);
 	let received = daemon.await.unwrap();
 	assert_eq!(
@@ -476,6 +479,7 @@ async fn subscriptions_reject_bad_channels_and_report_unreachable_daemons() {
 		.unwrap_err();
 		assert_eq!(error, format!("Invalid event channel: {channel}"));
 	}
+	let subscribed = record(&app, "events:2:subscribed");
 	let closed = record(&app, "events:2:closed");
 	subscribe_to_events(
 		app.handle().clone(),
@@ -490,6 +494,7 @@ async fn subscriptions_reject_bad_channels_and_report_unreachable_daemons() {
 	.unwrap();
 	wait_for(|| !closed.lock().unwrap().is_empty()).await;
 	assert!(closed.lock().unwrap()[0].contains("connect failed"));
+	assert!(subscribed.lock().unwrap().is_empty());
 
 	// Closing the window's subscriptions succeeds even when none is left.
 	cleanup_all_connections(window, app.state()).await.unwrap();

@@ -57,6 +57,96 @@ describe('useNormalizedQuery filtered collections', () => {
 		expect(queryClient.getQueryData(listingKey)).toEqual({files: [movedIn], has_more: false});
 	});
 
+	describe('with the same folder on two devices', () => {
+		const devices = [
+			{id: '0b6c1f4e-2d3a-4c5b-8e7f-9a0b1c2d3e4f', slug: 'workstation', is_current: true},
+			{id: 'f1e2d3c4-b5a6-4789-9a0b-c1d2e3f4a5b6', slug: 'home-server', is_current: false},
+			{id: '11111111-2222-4333-8444-555555555555', slug: 'phone', is_current: false}
+		];
+		const [here, server] = devices as [(typeof devices)[0], (typeof devices)[0]];
+		const on = (device_slug: string, is_local?: boolean) => ({
+			id: `${device_slug}:${is_local}`,
+			is_local,
+			wing_path: {Physical: {device_slug, path: '/photos/a.jpg'}}
+		});
+		const kept = (scope: string, files: ReturnType<typeof on>[], known = devices) =>
+			[false, true].map((includeDescendants) =>
+				filterBatchResources(
+					files,
+					{...options, pathScope: {Physical: {device_slug: scope, path: '/photos'}}, includeDescendants},
+					known
+				).map((resource) => resource.id)
+			);
+		const both = (ids: string[]) => [ids, ids];
+
+		it('keeps each file in the listing of its device, whatever name the paths use', () => {
+			const ours = [on('workstation', true), on('local'), on('unknown-device'), on(here.id), on('workstation')];
+			const theirs = [on('home-server', false), on(server.id), on('home-server')];
+			const others = [on('phone', false)];
+			for (const scope of ['workstation', 'local', 'unknown-device', here.id]) {
+				expect(kept(scope, [...ours, ...theirs, ...others])).toEqual(both(ours.map(({id}) => id)));
+			}
+			for (const scope of ['home-server', server.id]) {
+				expect(kept(scope, [...ours, ...theirs, ...others])).toEqual(both(theirs.map(({id}) => id)));
+			}
+		});
+
+		it('drops no file it cannot place', () => {
+			const files = [on('workstation', true), on('home-server', false)];
+			const all = both(files.map(({id}) => id));
+			// The name the folder's device had before it was renamed, as a restored tab holds it.
+			expect(kept('old-name', files)).toEqual(all);
+			// Without the list of devices only `local` and the daemon's own word are certain.
+			expect(kept('workstation', [on('workstation'), on('renamed')], [])).toEqual(
+				both([on('workstation').id, on('renamed').id])
+			);
+			expect(kept('local', files, [])).toEqual(both([on('workstation', true).id]));
+			// The daemon and the list disagree about whose name it is.
+			expect(kept('local', [on('workstation', false)])).toEqual(both([on('workstation', false).id]));
+		});
+
+		it('reads the devices from the cache when an event arrives', () => {
+			const queryClient = new QueryClient();
+			queryClient.setQueryData(listingKey, []);
+			const apply = (resource: object) =>
+				handleResourceEvent(
+					{ResourceChanged: {resource_type: 'file', resource}},
+					options,
+					listingKey,
+					queryClient
+				);
+			queryClient.setQueryData(['query:devices.list', 'library-id', {include_offline: true}], devices);
+			apply(on('home-server', false));
+			expect(queryClient.getQueryData(listingKey)).toEqual([]);
+			apply(on('workstation', true));
+			expect(queryClient.getQueryData<{id: string}[]>(listingKey)?.map(({id}) => id)).toEqual([
+				'workstation:true'
+			]);
+		});
+
+		it('leaves a tagged file of another device where it was', () => {
+			const queryClient = new QueryClient();
+			const beach = {...on('home-server', false), id: 'beach', tags: [] as string[]};
+			const scope = {Physical: {device_slug: 'home-server', path: '/photos'}};
+			queryClient.setQueryData(listingKey, {files: [beach], has_more: false});
+			queryClient.setQueryData(['query:devices.list', 'library-id', {}], devices);
+			handleResourceEvent(
+				batch([{...beach, tags: ['summer']}], {
+					no_merge_fields: ['wing_path'],
+					alternate_ids: [],
+					affected_paths: [scope]
+				}),
+				{...options, pathScope: scope},
+				listingKey,
+				queryClient
+			);
+			expect(queryClient.getQueryData(listingKey)).toEqual({
+				files: [{...beach, tags: ['summer']}],
+				has_more: false
+			});
+		});
+	});
+
 	it('dispatches changes, batches, deletes and refreshes to an active cache', () => {
 		const queryClient = new QueryClient();
 		const first = file('a', '/photos/a.jpg');

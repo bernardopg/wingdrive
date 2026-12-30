@@ -27,7 +27,10 @@ use wing_core::{
 			bootstrap::start_server_until,
 			client::DaemonClient,
 			rpc::RpcServer,
-			types::{DaemonError, DaemonRequest, DaemonResponse, EventFilter, LogFilter},
+			types::{
+				DaemonError, DaemonRequest, DaemonResponse, EventFilter, EventSubscription,
+				LogFilter,
+			},
 		},
 		event::{log_emitter::LogMessage, Event},
 	},
@@ -569,6 +572,176 @@ async fn event_filters_select_the_library_and_resource() -> TestResult {
 		other => panic!("expected the tag deletion, got {other:?}"),
 	}
 
+	daemon.stop().await
+}
+
+/// A refresh stands for lost events, and a listing with a filter can have lost some of them.
+#[tokio::test]
+async fn a_refresh_reaches_a_subscription_with_a_resource_filter() -> TestResult {
+	let daemon = start_daemon().await?;
+	let mut connection = daemon
+		.raw(&serde_json::to_string(&DaemonRequest::Subscribe {
+			event_types: vec!["ResourceDeleted".into(), "Refresh".into()],
+			filter: Some(EventFilter {
+				library_id: None,
+				job_id: None,
+				device_id: None,
+				resource_type: Some("file".into()),
+				path_scope: Some(wing_core::domain::WingPath::local("/photos")),
+				include_descendants: None,
+			}),
+		})?)
+		.await?;
+	assert!(matches!(
+		connection.next().await,
+		Some(DaemonResponse::Subscribed)
+	));
+	daemon.core.events.emit(Event::Refresh);
+	// Without the refresh this event would be the next one.
+	daemon.core.events.emit(Event::ResourceDeleted {
+		resource_type: "file".into(),
+		resource_id: Uuid::new_v4(),
+	});
+	assert!(matches!(
+		connection.next().await,
+		Some(DaemonResponse::Event(Event::Refresh))
+	));
+	daemon.stop().await
+}
+
+/// The next tagged event, as the ids it was sent for and the library it is about.
+async fn next_tagged(connection: &mut RawConnection) -> (Vec<u64>, Event) {
+	loop {
+		match connection.next().await {
+			Some(DaemonResponse::SubscriptionEvent {
+				subscriptions,
+				event,
+			}) => return (subscriptions, event),
+			Some(DaemonResponse::Subscribed) => continue,
+			other => panic!("expected a tagged event, got {other:?}"),
+		}
+	}
+}
+
+#[tokio::test]
+async fn one_connection_follows_several_filters_and_changes_them() -> TestResult {
+	let daemon = start_daemon().await?;
+	let tags = |id| EventSubscription {
+		id,
+		event_types: vec!["ResourceDeleted".into(), "Refresh".into()],
+		filter: Some(EventFilter {
+			library_id: None,
+			job_id: None,
+			device_id: None,
+			resource_type: Some("tag".into()),
+			path_scope: None,
+			include_descendants: None,
+		}),
+	};
+	let deletions = |id| EventSubscription {
+		id,
+		event_types: vec!["ResourceDeleted".into()],
+		filter: None,
+	};
+	let deleted = |resource_type: &str| Event::ResourceDeleted {
+		resource_type: resource_type.into(),
+		resource_id: Uuid::new_v4(),
+	};
+	let kind = |event: &Event| event.resource_type().map(str::to_string);
+
+	let mut connection = daemon
+		.raw(&serde_json::to_string(&DaemonRequest::SetSubscriptions {
+			subscriptions: vec![tags(1), deletions(2)],
+		})?)
+		.await?;
+	assert!(matches!(
+		connection.next().await,
+		Some(DaemonResponse::Subscribed)
+	));
+
+	// Each event comes once, with every subscription that wants it.
+	daemon.core.events.emit(Event::CoreStarted);
+	daemon.core.events.emit(deleted("file"));
+	daemon.core.events.emit(deleted("tag"));
+	let (ids, event) = next_tagged(&mut connection).await;
+	assert_eq!((ids, kind(&event)), (vec![2], Some("file".into())));
+	let (ids, event) = next_tagged(&mut connection).await;
+	assert_eq!((ids, kind(&event)), (vec![1, 2], Some("tag".into())));
+
+	// Lost events could have been about tags, so a resource filter lets the refresh through.
+	daemon.core.events.emit(Event::Refresh);
+	let (ids, event) = next_tagged(&mut connection).await;
+	assert_eq!(ids, [1]);
+	assert!(matches!(event, Event::Refresh));
+
+	// A new list drops 1, keeps 2 and adds 3. Only 3 gets what the buffer still holds.
+	connection
+		.send(&DaemonRequest::SetSubscriptions {
+			subscriptions: vec![deletions(2), tags(3)],
+		})
+		.await;
+	let (ids, event) = next_tagged(&mut connection).await;
+	assert_eq!((ids, kind(&event)), (vec![3], Some("tag".into())));
+	let (ids, event) = next_tagged(&mut connection).await;
+	assert_eq!(ids, [3]);
+	assert!(matches!(event, Event::Refresh));
+	daemon.core.events.emit(deleted("tag"));
+	assert_eq!(next_tagged(&mut connection).await.0, [2, 3]);
+
+	connection
+		.send(&DaemonRequest::SetSubscriptions {
+			subscriptions: vec![],
+		})
+		.await;
+	assert!(matches!(
+		connection.next().await,
+		Some(DaemonResponse::Subscribed)
+	));
+	daemon.core.events.emit(deleted("tag"));
+	connection.send(&DaemonRequest::Unsubscribe).await;
+	assert!(matches!(
+		connection.next().await,
+		Some(DaemonResponse::Unsubscribed)
+	));
+	daemon.stop().await
+}
+
+/// A list of subscriptions is long enough to arrive in parts, and events go out meanwhile.
+#[tokio::test]
+async fn a_request_that_arrives_in_parts_between_events_stays_whole() -> TestResult {
+	let daemon = start_daemon().await?;
+	let everything = EventSubscription {
+		id: 1,
+		event_types: vec!["ResourceDeleted".into()],
+		filter: None,
+	};
+	let mut connection = daemon
+		.raw(&serde_json::to_string(&DaemonRequest::SetSubscriptions {
+			subscriptions: vec![everything.clone()],
+		})?)
+		.await?;
+	assert!(matches!(
+		connection.next().await,
+		Some(DaemonResponse::Subscribed)
+	));
+
+	let request = serde_json::to_string(&DaemonRequest::SetSubscriptions {
+		subscriptions: vec![EventSubscription {
+			id: 2,
+			..everything
+		}],
+	})? + "\n";
+	let (start, end) = request.split_at(request.len() / 2);
+	connection.writer.write_all(start.as_bytes()).await?;
+	// This event wins against the half request that the daemon is waiting on.
+	daemon.core.events.emit(Event::ResourceDeleted {
+		resource_type: "tag".into(),
+		resource_id: Uuid::new_v4(),
+	});
+	assert_eq!(next_tagged(&mut connection).await.0, [1]);
+	connection.writer.write_all(end.as_bytes()).await?;
+	// The new subscription starts with the buffered event.
+	assert_eq!(next_tagged(&mut connection).await.0, [2]);
 	daemon.stop().await
 }
 

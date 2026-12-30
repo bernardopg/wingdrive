@@ -62,40 +62,41 @@ export class TauriTransport implements Transport {
 	 * calling window, so a callback sees only the events its filter asked
 	 * for. When the stream ends without being cancelled (daemon restart,
 	 * dropped connection), the subscription reopens with backoff until the
-	 * caller unsubscribes.
+	 * caller unsubscribes. The events in between are lost, so a caller that
+	 * asked for `Refresh` gets one as soon as the daemon has it back.
 	 */
 	async subscribe(
 		callback: (event: any) => void,
 		options?: SubscriptionOptions,
 	): Promise<() => void> {
 		const channel = `core-event:${newChannelId()}`;
-		const args = {
-			eventTypes: options?.event_types ?? DEFAULT_EVENT_SUBSCRIPTION,
-			filter: options?.filter ?? null,
-			channel,
-		};
+		const eventTypes: string[] = options?.event_types ?? DEFAULT_EVENT_SUBSCRIPTION;
+		const args = { eventTypes, filter: options?.filter ?? null, channel };
 
 		let disposed = false;
 		let subscriptionId: unknown = null;
 		let retry: ReturnType<typeof setTimeout> | null = null;
 		let attempt = 0;
+		let gap = false;
 
 		// Listen FIRST so buffered events replayed by the daemon are not lost.
 		const unlistenEvents = await this.listen(channel, (tauriEvent: any) => {
 			attempt = 0;
 			callback(tauriEvent.payload);
 		});
+		const unlisteners = [unlistenEvents];
+		const unlisten = () => {
+			for (const stop of unlisteners) stop();
+		};
 
 		const open = async () => {
 			subscriptionId = await this.invoke("subscribe_to_events", args);
 		};
 
 		const reopen = () => {
+			gap = true;
 			if (disposed || retry) return;
-			const delay = Math.min(
-				RESUBSCRIBE_MAX_DELAY_MS,
-				RESUBSCRIBE_BASE_DELAY_MS * 2 ** attempt,
-			);
+			const delay = resubscribeDelay(attempt);
 			attempt += 1;
 			retry = setTimeout(async () => {
 				retry = null;
@@ -108,27 +109,28 @@ export class TauriTransport implements Transport {
 			}, delay);
 		};
 
-		let unlistenClosed: () => void;
-		try {
-			unlistenClosed = await this.listen(`${channel}:closed`, reopen);
-		} catch (e) {
-			unlistenEvents();
-			throw e;
-		}
+		// The command returns before the shell has reached the daemon. Only this
+		// message says that the subscription is in place.
+		const confirmed = () => {
+			attempt = 0;
+			if (!gap) return;
+			gap = false;
+			if (eventTypes.includes("Refresh")) callback("Refresh");
+		};
 
 		try {
+			unlisteners.push(await this.listen(`${channel}:closed`, reopen));
+			unlisteners.push(await this.listen(`${channel}:subscribed`, confirmed));
 			await open();
 		} catch (e) {
-			unlistenEvents();
-			unlistenClosed();
+			unlisten();
 			throw e;
 		}
 
 		return async () => {
 			disposed = true;
 			if (retry) clearTimeout(retry);
-			unlistenEvents();
-			unlistenClosed();
+			unlisten();
 			try {
 				await this.invoke("unsubscribe_from_events", { subscriptionId });
 			} catch {
@@ -140,6 +142,10 @@ export class TauriTransport implements Transport {
 
 const RESUBSCRIBE_BASE_DELAY_MS = 500;
 const RESUBSCRIBE_MAX_DELAY_MS = 15_000;
+
+/** How long to wait before an attempt to get a lost event stream back. */
+const resubscribeDelay = (attempt: number) =>
+	Math.min(RESUBSCRIBE_MAX_DELAY_MS, RESUBSCRIBE_BASE_DELAY_MS * 2 ** attempt);
 
 function newChannelId(): string {
 	return typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -300,23 +306,44 @@ export class TcpSocketTransport extends LineSocketTransport {
 	}
 }
 
+/** A subscription as wing-server passes it to the daemon. */
+interface StreamSubscription {
+	id: number;
+	event_types: string[];
+	filter: EventFilter | null;
+}
+
 /**
  * HTTP transport for browser environments talking to wing-server.
  *
- * RPC requests are POSTed to `${baseUrl}/rpc` as JSON. Subscriptions open
- * an EventSource against `${baseUrl}/events` — wing-server bridges the
- * daemon's event stream into SSE messages so the browser receives Event
- * and LogMessage payloads in real time.
+ * RPC requests are POSTed to `${baseUrl}/rpc` as JSON. Events arrive over one
+ * EventSource on `${baseUrl}/events/stream`, whatever the number of
+ * subscriptions: browsers cap HTTP/1.1 connections at 6 per origin, and one
+ * stream per subscription would leave none for RPC. The first message names the
+ * stream. The transport then POSTs the filters of its subscribers to
+ * `${baseUrl}/events/stream/{id}`, and the daemon sends an event only if one of
+ * them matches, with the ids of those that do.
+ *
+ * The events of a time without a stream are lost. Once the daemon has the
+ * filters again, every subscriber that asked for `Refresh` gets one.
  */
 export class HttpTransport implements Transport {
 	private baseUrl: string;
-	// Single shared EventSource for all subscribers. Browsers cap HTTP/1.1
-	// connections at 6 per origin; opening one EventSource per subscription
-	// exhausts the pool and stalls RPC POSTs. The daemon's `/events` stream
-	// is already a broadcast of every event, so we multiplex here and let
-	// subscribers filter client-side.
-	private sharedSource: EventSource | null = null;
-	private sharedCallbacks = new Set<(event: any) => void>();
+	private source: EventSource | null = null;
+	/** Set once the stream has said its name; a reconnected stream has a new one. */
+	private streamId: string | null = null;
+	private subscribers = new Map<
+		number,
+		{ subscription: StreamSubscription; callback: (event: any) => void }
+	>();
+	private nextId = 1;
+	private registering = false;
+	/** The subscribers changed since the last list that wing-server took. */
+	private changed = false;
+	/** Events may be lost, because the stream broke or a list was refused, and no `Refresh` said so yet. */
+	private gap = false;
+	private reopening: ReturnType<typeof setTimeout> | null = null;
+	private attempt = 0;
 
 	constructor(baseUrl: string = "") {
 		// Strip trailing slash so `${baseUrl}/rpc` is well-formed.
@@ -342,65 +369,138 @@ export class HttpTransport implements Transport {
 
 	async subscribe(
 		callback: (event: any) => void,
-		_options?: SubscriptionOptions,
+		options?: SubscriptionOptions,
 	): Promise<() => void> {
-		this.sharedCallbacks.add(callback);
-		this.ensureSharedSource();
+		const id = this.nextId++;
+		this.subscribers.set(id, {
+			subscription: {
+				id,
+				event_types: options?.event_types ?? DEFAULT_EVENT_SUBSCRIPTION,
+				filter: options?.filter ?? null,
+			},
+			callback,
+		});
+		this.openStream();
+		this.register();
 
 		return () => {
-			this.sharedCallbacks.delete(callback);
-			if (this.sharedCallbacks.size === 0 && this.sharedSource) {
-				this.sharedSource.close();
-				this.sharedSource = null;
+			if (!this.subscribers.delete(id)) return;
+			if (this.subscribers.size === 0) {
+				if (this.reopening) clearTimeout(this.reopening);
+				this.reopening = null;
+				this.source?.close();
+				this.source = null;
+				this.streamId = null;
+				this.gap = false;
+				this.attempt = 0;
+			} else {
+				this.register();
 			}
 		};
 	}
 
-	private ensureSharedSource() {
-		if (this.sharedSource) return;
+	private deliver(id: number, event: any) {
+		try {
+			this.subscribers.get(id)?.callback(event);
+		} catch (err) {
+			console.error("[HttpTransport] Subscriber callback threw:", err);
+		}
+	}
 
-		const source = new EventSource(`${this.baseUrl}/events`);
+	private openStream() {
+		if (this.source || this.reopening) return;
+
+		const source = new EventSource(`${this.baseUrl}/events/stream`);
 
 		source.onmessage = (e) => {
-			let parsed: any;
+			let message: any;
 			try {
-				parsed = JSON.parse(e.data);
+				message = JSON.parse(e.data);
 			} catch (err) {
 				console.error("[HttpTransport] Failed to parse SSE event:", err);
 				return;
 			}
 
-			if (!parsed || typeof parsed !== "object") return;
-
-			// Match the shape the existing transports forward: callback gets
-			// the inner Event payload (or LogMessage payload), not the
-			// DaemonResponse envelope.
-			let payload: any | undefined;
-			if (parsed.Event !== undefined) {
-				payload = parsed.Event;
-			} else if (parsed.LogMessage !== undefined) {
-				payload = parsed.LogMessage;
-			} else {
-				return;
-			}
-
-			for (const cb of this.sharedCallbacks) {
-				try {
-					cb(payload);
-				} catch (err) {
-					console.error("[HttpTransport] Subscriber callback threw:", err);
-				}
+			if (message?.Stream) {
+				this.streamId = message.Stream.id;
+				this.attempt = 0;
+				this.register();
+			} else if (message?.SubscriptionEvent) {
+				const { subscriptions, event } = message.SubscriptionEvent;
+				for (const id of subscriptions) this.deliver(id, event);
 			}
 		};
 
 		source.onerror = (e) => {
-			// EventSource auto-reconnects on transient failures. We log once
-			// and let the browser retry — there's nothing useful to do at
-			// this layer beyond surfacing it.
+			if (this.source !== source) return;
 			console.warn("[HttpTransport] SSE connection error", e);
+			// The next stream knows no subscription until it has said its name.
+			this.streamId = null;
+			this.gap = true;
+			// EventSource tries again by itself after a network error, but not after
+			// a reply other than 200, such as the 502 of a proxy during a restart.
+			if (source.readyState !== EventSource.CLOSED) return;
+			this.source = null;
+			this.reopening = setTimeout(() => {
+				this.reopening = null;
+				this.openStream();
+			}, resubscribeDelay(this.attempt));
+			this.attempt += 1;
 		};
 
-		this.sharedSource = source;
+		this.source = source;
+	}
+
+	/**
+	 * Sends the whole list of subscriptions, one request at a time.
+	 *
+	 * Opening a folder drops some subscriptions and adds others in one turn, so
+	 * the list waits for the end of the turn. A list is complete by itself: the
+	 * order of two of them would matter, so the next one waits for the last.
+	 */
+	private register() {
+		this.changed = true;
+		if (this.registering) return;
+		this.registering = true;
+		void this.sendSubscriptions();
+	}
+
+	private async sendSubscriptions() {
+		let attempt = 0;
+		await Promise.resolve();
+		while (this.changed && this.streamId) {
+			const stream = this.streamId;
+			this.changed = false;
+			const taken = await fetch(`${this.baseUrl}/events/stream/${stream}`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(
+					Array.from(this.subscribers.values(), ({ subscription }) => subscription),
+				),
+			}).then(
+				(response) => response.ok,
+				() => false,
+			);
+			if (taken) {
+				attempt = 0;
+				if (this.gap && this.streamId === stream) {
+					this.gap = false;
+					for (const [id, { subscription }] of [...this.subscribers]) {
+						if (subscription.event_types.includes("Refresh")) this.deliver(id, "Refresh");
+					}
+				}
+				continue;
+			}
+			this.changed = true;
+			// The daemon keeps events for five seconds only, and the next try can be later.
+			this.gap = true;
+			// A stream that wing-server does not know is about to end; its successor registers anew.
+			if (this.streamId !== stream) continue;
+			await new Promise((resolve) => setTimeout(resolve, resubscribeDelay(attempt)));
+			attempt += 1;
+		}
+		// In the same turn as the last look at `changed`, so that no change falls in between.
+		this.registering = false;
 	}
 }
 

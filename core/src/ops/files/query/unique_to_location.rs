@@ -8,16 +8,17 @@
 use crate::infra::query::{QueryError, QueryResult};
 use crate::{
 	context::CoreContext,
-	domain::{addressing::WingPath, File},
-	infra::db::entities::{device, entry, location},
+	domain::File,
+	infra::db::entities::{entry, location},
 	infra::query::LibraryQuery,
+	ops::indexing::PathResolver,
 };
 use sea_orm::{
 	ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, Statement,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 use uuid::Uuid;
 
 /// Input for finding files unique to a location
@@ -97,7 +98,8 @@ impl LibraryQuery for UniqueToLocationQuery {
 		let db = library.db().conn();
 
 		// Execute the query to find unique files
-		self.find_unique_files_in_location(db).await
+		self.find_unique_files_in_location(db, library.this_device())
+			.await
 	}
 }
 
@@ -112,6 +114,7 @@ impl UniqueToLocationQuery {
 	async fn find_unique_files_in_location(
 		&self,
 		db: &DatabaseConnection,
+		this_device: Uuid,
 	) -> QueryResult<UniqueToLocationOutput> {
 		let location_model = location::Entity::find()
 			.filter(location::Column::Uuid.eq(self.input.location_id))
@@ -127,12 +130,6 @@ impl UniqueToLocationQuery {
 				unhashed_size: 0,
 			});
 		};
-		let device_slug = device::Entity::find_by_id(location_model.device_id)
-			.one(db)
-			.await?
-			.map(|device| device.slug)
-			.ok_or_else(|| QueryError::Internal("Location device not found".to_string()))?;
-
 		let unique_files_query = r#"
 			WITH in_location AS (
 				SELECT descendant_id AS id FROM entry_closure WHERE ancestor_id = ?1
@@ -145,11 +142,10 @@ impl UniqueToLocationQuery {
 				  AND e.volume_id IN (SELECT id FROM volumes)
 				  AND e.id NOT IN (SELECT id FROM in_location)
 			)
-			SELECT e.id AS entry_id, e.size AS size, dp.path AS parent_path
+			SELECT e.id AS entry_id, e.size AS size
 			FROM entries e
 			JOIN in_location il ON il.id = e.id
 			JOIN content_identities ci ON ci.id = e.content_id
-			JOIN directory_paths dp ON dp.entry_id = e.parent_id
 			WHERE e.kind = 0
 			  AND ci.content_hash NOT IN (SELECT content_hash FROM elsewhere)
 			ORDER BY e.name, e.id
@@ -168,22 +164,20 @@ impl UniqueToLocationQuery {
 		for row in &rows {
 			let entry_id: i32 = row.try_get("", "entry_id")?;
 			let size: i64 = row.try_get("", "size")?;
-			let parent_path: String = row.try_get("", "parent_path")?;
 			total_size += size.max(0) as u64;
 			if self
 				.input
 				.limit
 				.map_or(true, |limit| listed.len() < limit as usize)
 			{
-				listed.push((entry_id, PathBuf::from(parent_path)));
+				listed.push(entry_id);
 			}
 		}
 
 		let mut models: HashMap<i32, entry::Model> = HashMap::new();
 		for chunk in listed.chunks(500) {
-			let ids = chunk.iter().map(|(id, _)| *id).collect::<Vec<_>>();
 			for model in entry::Entity::find()
-				.filter(entry::Column::Id.is_in(ids))
+				.filter(entry::Column::Id.is_in(chunk.iter().copied()))
 				.all(db)
 				.await?
 			{
@@ -191,19 +185,14 @@ impl UniqueToLocationQuery {
 			}
 		}
 
+		let mut paths = PathResolver::wing_paths(db, this_device, models.values()).await?;
 		let files = listed
 			.into_iter()
-			.filter_map(|(entry_id, parent_path)| {
-				let model = models.remove(&entry_id)?;
-				let file_name = match model.extension.as_deref() {
-					Some(ext) if !ext.is_empty() => format!("{}.{}", model.name, ext),
-					_ => model.name.clone(),
-				};
-				let wing_path = WingPath::Physical {
-					device_slug: device_slug.clone(),
-					path: parent_path.join(file_name),
-				};
-				Some(File::from_entity_model(model, wing_path))
+			.filter_map(|entry_id| {
+				Some(File::from_entity_model(
+					models.remove(&entry_id)?,
+					paths.remove(&entry_id)?,
+				))
 			})
 			.collect();
 

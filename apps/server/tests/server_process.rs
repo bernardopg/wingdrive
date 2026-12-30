@@ -2,7 +2,7 @@
 //! own daemon in a temporary home, and the shutdown on SIGTERM and on a second SIGINT.
 #![cfg(unix)]
 
-use std::io::{Read, Write};
+use std::io::{BufRead, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -335,6 +335,174 @@ fn a_second_interrupt_ends_a_shutdown_held_open_by_an_event_stream() {
 	drop(events);
 }
 
+/// An SSE response that is read message by message.
+struct EventStream {
+	reader: std::io::BufReader<TcpStream>,
+}
+
+impl EventStream {
+	fn open(port: u16, path: &str) -> Self {
+		let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+		stream
+			.set_read_timeout(Some(Duration::from_secs(20)))
+			.unwrap();
+		write!(
+			stream,
+			"GET {path} HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\n\r\n"
+		)
+		.unwrap();
+		Self {
+			reader: std::io::BufReader::new(stream),
+		}
+	}
+
+	/// The next message, which the server writes on one line.
+	fn next(&mut self) -> serde_json::Value {
+		let mut line = String::new();
+		loop {
+			line.clear();
+			let read = self.reader.read_line(&mut line).expect("an event in 20 s");
+			assert!(read > 0, "the event stream ended");
+			if let Some(data) = line.strip_prefix("data: ") {
+				return serde_json::from_str(data).expect("a JSON message");
+			}
+		}
+	}
+}
+
+/// `POST /events/stream/{id}` with the list of a browser. The HTTP status.
+fn follow(port: u16, stream: &str, subscriptions: &serde_json::Value) -> Option<u16> {
+	let body = subscriptions.to_string();
+	let mut connection = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+	connection
+		.set_read_timeout(Some(Duration::from_secs(20)))
+		.unwrap();
+	write!(
+		connection,
+		"POST /events/stream/{stream} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
+		 Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+		body.len()
+	)
+	.expect("request");
+	let mut reply = String::new();
+	connection.read_to_string(&mut reply).expect("reply");
+	status_of(Some(reply))
+}
+
+/// The web UI has one stream for all its filters, and gets nothing that no filter asked for.
+#[test]
+fn a_browser_gets_only_the_events_that_match_one_of_its_subscriptions() {
+	let mut server = Server::start(true);
+	let port = server.port;
+	let library = answer(
+		port,
+		"action:libraries.create.input",
+		serde_json::json!({ "name": "Photos", "path": null }),
+	);
+	let id = library["library_id"].as_str().unwrap().to_string();
+	let list = |folder: &str| {
+		let folder = server.root().join(folder);
+		let body = serde_json::json!({ "Query": {
+			"method": "query:files.directory_listing",
+			"library_id": id,
+			"payload": {
+				"path": { "Physical": { "device_slug": "local", "path": folder } },
+				"sort_by": "name"
+			}
+		}});
+		let mut connection = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+		connection
+			.set_read_timeout(Some(Duration::from_secs(20)))
+			.unwrap();
+		let body = body.to_string();
+		write!(
+			connection,
+			"POST /rpc HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
+			 Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+			body.len()
+		)
+		.expect("request");
+		let mut reply = String::new();
+		connection.read_to_string(&mut reply).expect("reply");
+		assert_eq!(status_of(Some(reply)), Some(200), "{}", folder.display());
+	};
+	for folder in ["shown", "hidden"] {
+		let folder = server.root().join(folder);
+		std::fs::create_dir(&folder).unwrap();
+		std::fs::write(folder.join("photo.jpg"), folder.display().to_string()).unwrap();
+	}
+
+	let mut events = EventStream::open(port, "/events/stream");
+	let stream = events.next()["Stream"]["id"].as_str().unwrap().to_string();
+	let on = |folder: &str| {
+		serde_json::json!({
+			"resource_type": "file",
+			"path_scope": { "Physical": { "device_slug": "local", "path": server.root().join(folder) } },
+			"include_descendants": false
+		})
+	};
+	let both = serde_json::json!(["ResourceChanged", "ResourceChangedBatch"]);
+	let subscriptions = serde_json::json!([
+		{ "id": 7, "event_types": both, "filter": on("shown") },
+		{ "id": 8, "event_types": ["JobFailed"], "filter": null },
+	]);
+	assert_eq!(follow(port, &stream, &subscriptions), Some(204));
+	let nobody = "00000000-0000-0000-0000-000000000000";
+	assert_eq!(follow(port, nobody, &subscriptions), Some(404));
+	assert_eq!(
+		follow(port, &stream, &serde_json::json!([{ "id": "seven" }])),
+		Some(422),
+		"a list the daemon cannot read does not reach it"
+	);
+
+	// Listing a folder for the first time scans it: that starts a job and announces its files.
+	// Those of `hidden` and all the job events have no subscriber, so none comes before `shown`.
+	list("hidden");
+	list("shown");
+	let message = events.next();
+	let event = &message["SubscriptionEvent"];
+	assert_eq!(event["subscriptions"], serde_json::json!([7]), "{message}");
+	let shown = server.root().join("shown").join("photo.jpg");
+	assert!(
+		event["event"].to_string().contains(shown.to_str().unwrap()),
+		"{message}"
+	);
+
+	// The page moves to the other folder on the same stream. The files that were announced a
+	// moment ago come from the buffer of the daemon.
+	let subscriptions = serde_json::json!([
+		{ "id": 9, "event_types": both, "filter": on("hidden") },
+	]);
+	assert_eq!(follow(port, &stream, &subscriptions), Some(204));
+	loop {
+		let message = events.next();
+		let event = &message["SubscriptionEvent"];
+		// What was on its way for the old folder.
+		if event["subscriptions"] == serde_json::json!([7]) {
+			continue;
+		}
+		assert_eq!(event["subscriptions"], serde_json::json!([9]), "{message}");
+		let hidden = server.root().join("hidden").join("photo.jpg");
+		assert!(
+			event["event"]
+				.to_string()
+				.contains(hidden.to_str().unwrap()),
+			"{message}"
+		);
+		break;
+	}
+
+	// A closed stream gives its name up, also when no event comes that could fail to arrive.
+	drop(events);
+	let deadline = Instant::now() + Duration::from_secs(20);
+	while follow(port, &stream, &subscriptions) != Some(404) {
+		assert!(Instant::now() < deadline, "the stream outlived its browser");
+		std::thread::sleep(Duration::from_millis(50));
+	}
+	server.signal("TERM");
+	server.wait_for_exit();
+}
+
 /// `me:secret`
 const SIGNED_IN: &str = "bWU6c2VjcmV0";
 
@@ -372,8 +540,14 @@ fn wingdrop_uses_the_folder_of_the_environment_and_only_answers_signed_in_client
 			assert_eq!(status, 401, "{method}");
 		}
 	}
-	let events = get(server.port, "/events").expect("answer");
-	assert!(events.starts_with("HTTP/1.1 401"));
+	for path in ["/events", "/events/stream"] {
+		let events = get(server.port, path).expect("answer");
+		assert!(events.starts_with("HTTP/1.1 401"), "{path}");
+	}
+	assert_eq!(
+		follow(server.port, nobody, &serde_json::json!([])),
+		Some(401)
+	);
 
 	// Nothing of that changed the folder.
 	let (status, reply) = rpc(server.port, Some(SIGNED_IN), "query:core.status", "null");

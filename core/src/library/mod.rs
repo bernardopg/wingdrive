@@ -258,6 +258,17 @@ impl Library {
 		&self.core_context
 	}
 
+	/// The device that opened this library.
+	///
+	/// Lookups take it from here and not from `get_current_device_id`, which is the device of
+	/// the last core that started in the process.
+	pub fn this_device(&self) -> Uuid {
+		self.core_context
+			.device_manager
+			.device_id()
+			.unwrap_or_else(|_| crate::device::get_current_device_id())
+	}
+
 	/// Initialize the sync service (called during library setup)
 	#[cfg_attr(test, allow(dead_code))] // Exposed for integration tests
 	pub async fn init_sync_service(
@@ -396,6 +407,9 @@ impl Library {
 			.map_err(|e| LibraryError::Other(format!("Failed to load devices: {}", e)))?;
 
 		let cache: HashMap<String, Uuid> = devices.into_iter().map(|d| (d.slug, d.uuid)).collect();
+		for (slug, id) in &cache {
+			crate::device::remember_device_slug(slug, *id);
+		}
 
 		debug!("Loaded {} devices into library cache", cache.len());
 
@@ -411,6 +425,11 @@ impl Library {
 
 		if slug == current_device_slug {
 			return Some(current_device_id);
+		}
+
+		// Paths name a device by its UUID when its slug would mean another one here.
+		if let Ok(device_id) = Uuid::parse_str(slug) {
+			return Some(device_id);
 		}
 
 		// Priority 2: Check library's device cache

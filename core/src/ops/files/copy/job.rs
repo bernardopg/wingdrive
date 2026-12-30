@@ -353,7 +353,8 @@ impl FileCopyJob {
 
 		// Try to get estimates from database
 		let db_estimates = {
-			let db_query = CopyDatabaseQuery::new(ctx.library_db().clone());
+			let db_query =
+				CopyDatabaseQuery::new(ctx.library_db().clone(), ctx.library().this_device());
 			match db_query.get_estimates_for_paths(&self.sources.paths).await {
 				Ok(estimates) => {
 					ctx.log(format!(
@@ -1776,7 +1777,9 @@ impl FileCopyJob {
 	async fn size_from_index(&self, ctx: &JobContext<'_>, source: &WingPath) -> Option<u64> {
 		use crate::ops::indexing::PathResolver;
 
-		match PathResolver::resolve_to_entry(ctx.library_db(), source).await {
+		match PathResolver::resolve_to_entry(ctx.library_db(), ctx.library().this_device(), source)
+			.await
+		{
 			Ok(Some(entry)) => {
 				let size = match entry.kind {
 					0 => entry.size as u64,           // File
@@ -1947,50 +1950,59 @@ impl FileCopyJob {
 				JobError::execution(format!("Failed to resolve source path: {}", e))
 			})?;
 
-			let (size_bytes, is_directory, entry_id) = if let Some(local_path) =
-				resolved_source.as_local_path()
-			{
-				// Local path - get from filesystem
-				let metadata = selection_metadata(local_path)
-					.await
-					.map_err(|e| JobError::execution(format!("Failed to read metadata: {}", e)))?;
+			let (size_bytes, is_directory, entry_id) =
+				if let Some(local_path) = resolved_source.as_local_path() {
+					// Local path - get from filesystem
+					let metadata = selection_metadata(local_path).await.map_err(|e| {
+						JobError::execution(format!("Failed to read metadata: {}", e))
+					})?;
 
-				let size = if metadata.is_dir() {
-					self.get_path_size(local_path).await.unwrap_or(0)
-				} else {
-					metadata.len()
-				};
+					let size = if metadata.is_dir() {
+						self.get_path_size(local_path).await.unwrap_or(0)
+					} else {
+						metadata.len()
+					};
 
-				// Try to find entry UUID for local paths too
-				let entry_id = PathResolver::resolve_to_entry(ctx.library_db(), &resolved_source)
+					// Try to find entry UUID for local paths too
+					let entry_id = PathResolver::resolve_to_entry(
+						ctx.library_db(),
+						ctx.library().this_device(),
+						&resolved_source,
+					)
 					.await
 					.ok()
 					.flatten()
 					.and_then(|e| e.uuid);
 
-				(size, metadata.is_dir(), entry_id)
-			} else {
-				// Remote path - query database for synced metadata
-				match PathResolver::resolve_to_entry(ctx.library_db(), &resolved_source).await {
-					Ok(Some(entry)) => {
-						let size = match entry.kind {
-							0 => entry.size as u64,
-							1 => entry.aggregate_size as u64,
-							_ => 0,
-						};
-						let is_dir = entry.kind == 1;
-						(size, is_dir, entry.uuid)
+					(size, metadata.is_dir(), entry_id)
+				} else {
+					// Remote path - query database for synced metadata
+					match PathResolver::resolve_to_entry(
+						ctx.library_db(),
+						ctx.library().this_device(),
+						&resolved_source,
+					)
+					.await
+					{
+						Ok(Some(entry)) => {
+							let size = match entry.kind {
+								0 => entry.size as u64,
+								1 => entry.aggregate_size as u64,
+								_ => 0,
+							};
+							let is_dir = entry.kind == 1;
+							(size, is_dir, entry.uuid)
+						}
+						Ok(None) | Err(_) => {
+							// Entry not found - skip this file
+							ctx.log(format!(
+								"Warning: Could not find metadata for remote source: {}",
+								resolved_source.display()
+							));
+							continue;
+						}
 					}
-					Ok(None) | Err(_) => {
-						// Entry not found - skip this file
-						ctx.log(format!(
-							"Warning: Could not find metadata for remote source: {}",
-							resolved_source.display()
-						));
-						continue;
-					}
-				}
-			};
+				};
 
 			// Calculate destination path
 			let dest_path = if let Some(dest_local) = self.destination.as_local_path() {

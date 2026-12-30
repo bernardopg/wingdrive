@@ -65,15 +65,17 @@ describe("HttpTransport", () => {
 		const unsubB = await transport.subscribe((event) => b.push(event));
 
 		expect(MockEventSource.instances).toHaveLength(1);
-		expect(MockEventSource.instances[0].url).toBe("http://localhost:8080/events");
+		expect(MockEventSource.instances[0].url).toBe("http://localhost:8080/events/stream");
 
-		MockEventSource.instances[0].emit({ Event: { JobStarted: { job_id: "1" } } });
-		MockEventSource.instances[0].emit({ LogMessage: { message: "hi" } });
-		MockEventSource.instances[0].emit({ Subscribed: true });
+		const started = { JobStarted: { job_id: "1" } };
+		const emit = (message: unknown) => MockEventSource.instances[0].emit(message);
+		emit({ SubscriptionEvent: { subscriptions: [1, 2], event: started } });
+		emit({ SubscriptionEvent: { subscriptions: [2], event: "CoreStarted" } });
+		emit({ Subscribed: true });
 		MockEventSource.instances[0].onmessage?.({ data: "not-json" });
 
-		expect(a).toEqual([{ JobStarted: { job_id: "1" } }, { message: "hi" }]);
-		expect(b).toEqual(a);
+		expect(a).toEqual([started]);
+		expect(b).toEqual([started, "CoreStarted"]);
 
 		unsubA();
 		expect(MockEventSource.instances[0].close).not.toHaveBeenCalled();

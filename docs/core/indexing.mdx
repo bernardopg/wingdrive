@@ -309,6 +309,8 @@ In typical filesystems, filenames like `index.js`, `.DS_Store`, or `conf.yaml` r
 
 While the database uses an adjacency list (`parent_id`) for structure, recursive queries are slow. The `directory_paths` table caches the full absolute path of every directory, enabling O(1) path resolution for any file without recursive parent traversal.
 
+The path text does not say which device it is on. Two computers can have the same home folder, and both store `/home/sam/photos`. Use `PathResolver::wing_paths` to get the full address of entries and `PathResolver::find_folder` to find a folder by its address. Folders of a cloud volume store a service URI, such as `gdrive://sam@example.com/photos`.
+
 ## Indexer Rules
 
 The `IndexerRuler` applies filtering rules during discovery to skip unwanted files:

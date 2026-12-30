@@ -106,12 +106,9 @@ impl IndexingHarnessBuilder {
 			)
 			.await?;
 
-		// Use the real device UUID so the watcher can find locations
-		let device_id = if !self.recovery_enabled {
-			wing_core::device::get_current_device_id()
-		} else {
-			core.context.device_manager.device_id()?
-		};
+		// The device of this core. The process-wide one is that of the last core that a test in
+		// this process started, and the locations here would belong to a device of its library.
+		let device_id = core.context.device_manager.device_id()?;
 		// Make device name unique per test to avoid slug collisions in parallel tests
 		let device_name = format!(
 			"{}-{}",

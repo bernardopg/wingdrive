@@ -2,12 +2,12 @@
 
 use crate::{
 	context::CoreContext,
-	domain::{addressing::WingPath, File},
+	domain::File,
 	infra::{
 		db::entities::{content_identity, entry, tag, user_metadata, user_metadata_tag},
 		query::{LibraryQuery, QueryError, QueryResult},
 	},
-	ops::tags::manager::TagManager,
+	ops::{indexing::PathResolver, tags::manager::TagManager},
 };
 use sea_orm::ExprTrait;
 use sea_orm::{
@@ -16,7 +16,6 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -111,14 +110,11 @@ impl LibraryQuery for GetFilesByTagQuery {
 				e.modified_at as entry_modified_at,
 				e.accessed_at as entry_accessed_at,
 				e.content_id as entry_content_id,
-				dp.path as parent_path,
-				d.slug as device_slug,
+				e.parent_id as entry_parent_id,
+				e.volume_id as entry_volume_id,
 				ck.name as content_kind_name,
 				ci.uuid as content_identity_uuid
 			FROM entries e
-			LEFT JOIN directory_paths dp ON dp.entry_id = e.parent_id
-			LEFT JOIN volumes v ON e.volume_id = v.id
-			LEFT JOIN devices d ON v.device_id = d.uuid
 			LEFT JOIN content_identities ci ON e.content_id = ci.id
 			LEFT JOIN content_kinds ck ON ci.kind_id = ck.id
 			WHERE e.id IN ({})
@@ -151,6 +147,9 @@ impl LibraryQuery for GetFilesByTagQuery {
 		// Batch load tags (same logic as directory_listing)
 		let tags_by_entry =
 			load_tags_for_entries(conn, &entry_uuids, &content_uuids, &rows).await?;
+
+		let mut paths =
+			PathResolver::wing_paths_of_rows(conn, library.this_device(), &rows).await?;
 
 		// Build File objects — skip rows where required fields can't be decoded
 		let mut files = Vec::new();
@@ -195,29 +194,9 @@ impl LibraryQuery for GetFilesByTagQuery {
 			let entry_accessed_at: Option<crate::timestamp::Timestamp> =
 				row.try_get("", "entry_accessed_at").ok();
 			let content_kind_name: Option<String> = row.try_get("", "content_kind_name").ok();
-			let parent_path: Option<String> = row.try_get("", "parent_path").ok();
-			let device_slug: Option<String> = row.try_get("", "device_slug").ok();
-
-			let file_path = if let Some(dir_path) = parent_path {
-				let file_name = if let Some(ext) = &entry_extension {
-					format!("{}.{}", entry_name, ext)
-				} else {
-					entry_name.clone()
-				};
-				crate::domain::addressing::join_entry_path(&dir_path, &file_name)
-			} else {
-				let file_name = if let Some(ext) = &entry_extension {
-					format!("{}.{}", entry_name, ext)
-				} else {
-					entry_name.clone()
-				};
-				format!("/{}", file_name)
-			};
-
-			let wing_path = WingPath::Physical {
-				device_slug: device_slug
-					.unwrap_or_else(|| crate::device::get_current_device_slug()),
-				path: PathBuf::from(file_path),
+			let Some(wing_path) = paths.remove(&entry_id) else {
+				tracing::warn!("Skipping row {}: no stored path", entry_id);
+				continue;
 			};
 
 			let entry_content_id: Option<i32> = row.try_get("", "entry_content_id").ok();

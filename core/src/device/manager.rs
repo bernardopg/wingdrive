@@ -312,6 +312,7 @@ impl DeviceManager {
 		cache.retain(|_, cached_id| *cached_id != device_id);
 		let address = address_slug(&slug, device_id, &own_slug, &cache);
 		cache.insert(address.clone(), device_id);
+		crate::device::remember_device_slug(&address, device_id);
 		tracing::debug!("Cached paired device: {} -> {}", address, device_id);
 		Ok(address)
 	}
@@ -416,9 +417,7 @@ impl DeviceManager {
 		}
 
 		// Update the global device slug
-		if let Ok(mut slug_guard) = crate::device::id::CURRENT_DEVICE_SLUG.write() {
-			*slug_guard = config.slug.clone();
-		}
+		crate::device::set_current_device_slug(config.slug.clone());
 
 		Ok(())
 	}
@@ -449,9 +448,7 @@ impl DeviceManager {
 			config.save()?;
 		}
 
-		if let Ok(mut slug_guard) = crate::device::id::CURRENT_DEVICE_SLUG.write() {
-			*slug_guard = config.slug.clone();
-		}
+		crate::device::set_current_device_slug(config.slug.clone());
 
 		Ok(config.clone())
 	}

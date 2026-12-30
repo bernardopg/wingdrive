@@ -97,7 +97,7 @@ export function LocationsGroup({
     let cancelled = false;
     let unsubscribe: (() => void) | undefined;
     void client
-      .subscribe((event) => {
+      .subscribeFiltered({ event_types: ["IntegrationAccountChanged"] }, (event) => {
         if (
           typeof event === "object" &&
           event !== null &&
