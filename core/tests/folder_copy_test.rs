@@ -16,7 +16,7 @@ use std::{
 	path::{Path, PathBuf},
 	pin::Pin,
 	sync::{
-		atomic::{AtomicBool, Ordering},
+		atomic::{AtomicBool, AtomicUsize, Ordering},
 		Arc, Mutex,
 	},
 	task::Poll,
@@ -24,7 +24,7 @@ use std::{
 };
 
 use anyhow::{anyhow, Context, Result};
-use folding_disk::{folding_disks, folds_case, folds_unicode_forms, FoldingDisk};
+use folding_disk::{as_root, folding_disks, folds_case, folds_unicode_forms, FoldingDisk};
 use iroh::EndpointId;
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -41,14 +41,19 @@ use wing_core::{
 		},
 	},
 	library::Library,
-	ops::files::copy::{
-		action::FileConflictResolution,
-		input::CopyMethod,
-		job::{CopyOptions, FileCopyJob, MoveMode},
+	ops::files::{
+		copy::{
+			action::FileConflictResolution,
+			cloud::{transfer_tree, Endpoint, TransferJournal, TransferTotals},
+			input::CopyMethod,
+			job::{CopyOptions, FileCopyJob, MoveMode},
+		},
+		undo::FileUndoJob,
 	},
 	service::network::protocol::{
 		FileTransferMessage, FileTransferProtocolHandler, ProtocolEvent, ProtocolHandler,
 	},
+	volume::LocalBackend,
 	Core,
 };
 
@@ -84,7 +89,12 @@ struct Rules {
 	refused: Option<&'static str>,
 	/// Do what `CopyStep::Begin` asks, and never answer it.
 	silent: bool,
+	/// Send so many bytes of what a pull asks for, and then nothing more.
+	stalls_after: Option<usize>,
 }
+
+/// What the `steps` of a [`Gate`] say when it sends nothing more.
+const STALLED: &str = "Stalled";
 
 /// Stands before the file transfer handler of a device.
 struct Gate {
@@ -96,10 +106,13 @@ struct Gate {
 	unanswered: Arc<Mutex<Vec<Box<dyn AsyncWrite + Send + Unpin>>>>,
 }
 
-/// Loses what is written while `muted` is set, and keeps the stream open.
+/// Loses what is written while `muted` is set, and keeps the stream open. Takes only as many
+/// bytes as are `left`.
 struct Mutable {
 	inner: Option<Box<dyn AsyncWrite + Send + Unpin>>,
 	muted: Arc<AtomicBool>,
+	left: Arc<AtomicUsize>,
+	steps: Arc<Mutex<Vec<String>>>,
 	unanswered: Arc<Mutex<Vec<Box<dyn AsyncWrite + Send + Unpin>>>>,
 }
 
@@ -112,7 +125,18 @@ impl AsyncWrite for Mutable {
 		if self.muted.load(Ordering::SeqCst) {
 			return Poll::Ready(Ok(bytes.len()));
 		}
-		Pin::new(self.inner.as_mut().unwrap()).poll_write(cx, bytes)
+		let left = self.left.load(Ordering::SeqCst);
+		if left == 0 {
+			// Nobody wakes this up again.
+			self.steps.lock().unwrap().push(STALLED.into());
+			return Poll::Pending;
+		}
+		let bytes = &bytes[..bytes.len().min(left)];
+		let written = Pin::new(self.inner.as_mut().unwrap()).poll_write(cx, bytes);
+		if let Poll::Ready(Ok(count)) = &written {
+			self.left.fetch_sub(*count, Ordering::SeqCst);
+		}
+		written
 	}
 
 	fn poll_flush(
@@ -141,8 +165,9 @@ impl Drop for Mutable {
 
 impl Gate {
 	/// What reaches the handler of the message that arrived.
-	fn pass(&self, frame: Vec<u8>, muted: &AtomicBool) -> Option<Vec<u8>> {
+	fn pass(&self, frame: Vec<u8>, muted: &AtomicBool, left: &AtomicUsize) -> Option<Vec<u8>> {
 		let rules = self.rules.lock().unwrap().clone();
+		left.store(rules.stalls_after.unwrap_or(usize::MAX), Ordering::SeqCst);
 		if let Ok(FileTransferMessage::Copy { step, .. }) = rmp_serde::from_slice(&frame) {
 			let step = format!("{step:?}");
 			muted.store(rules.silent && step.starts_with("Begin"), Ordering::SeqCst);
@@ -194,9 +219,12 @@ impl ProtocolHandler for Gate {
 	) {
 		let (mut forward, arrives) = tokio::io::duplex(1 << 20);
 		let muted = Arc::new(AtomicBool::new(false));
+		let left = Arc::new(AtomicUsize::new(usize::MAX));
 		let send = Box::new(Mutable {
 			inner: Some(send),
 			muted: muted.clone(),
+			left: left.clone(),
+			steps: self.steps.clone(),
 			unanswered: self.unanswered.clone(),
 		});
 		let pump = async {
@@ -208,7 +236,7 @@ impl ProtocolHandler for Gate {
 				if recv.read_exact(&mut frame).await.is_err() {
 					break;
 				}
-				if let Some(frame) = self.pass(frame, &muted) {
+				if let Some(frame) = self.pass(frame, &muted, &left) {
 					let mut bytes = vec![kind];
 					bytes.extend_from_slice(&(frame.len() as u32).to_be_bytes());
 					bytes.extend_from_slice(&frame);
@@ -689,6 +717,42 @@ async fn names_that_the_disk_treats_as_one_lose_no_content() -> Result<()> {
 	Ok(())
 }
 
+/// Cloud volumes have a way of their own. The service is a folder here, as the disk that gets
+/// the files decides.
+#[tokio::test]
+async fn a_cloud_folder_loses_no_content_on_a_disk_that_ignores_case() -> Result<()> {
+	let dir = TempDir::new()?;
+	if folds_case(dir.path()) {
+		return Ok(());
+	}
+	let expected = contents(&colliding(dir.path()));
+	let cloud = Endpoint::Cloud {
+		backend: Arc::new(LocalBackend::new(dir.path())),
+		path: "photos".into(),
+		volume: "gdrive://account".into(),
+	};
+	for disk in folding_disks() {
+		for conflict in [None, REPLACE] {
+			let destination = disk.folder(&format!("cloud-{conflict:?}"));
+			let mut totals = TransferTotals::default();
+			transfer_tree(
+				&cloud,
+				&Endpoint::Local(destination.join("photos")),
+				false,
+				conflict,
+				&mut totals,
+				&|_: &str, _: &TransferTotals| {},
+				&mut TransferJournal::none(),
+			)
+			.await?;
+			let case = format!("{} {conflict:?}", disk.kind);
+			assert_eq!(contents(&destination), expected, "{case}");
+			assert_eq!((totals.copied, totals.failed.len()), (11, 0), "{case}");
+		}
+	}
+	Ok(())
+}
+
 /// A move deletes its source, so a content that did not arrive would be gone for good.
 #[tokio::test]
 async fn a_move_to_a_disk_that_ignores_case_loses_no_content() -> Result<()> {
@@ -706,8 +770,6 @@ async fn a_move_to_a_disk_that_ignores_case_loses_no_content() -> Result<()> {
 			let mut job = way.job(&[&source], &destination, None);
 			job.options.delete_after_copy = true;
 			job.options.move_mode = Some(MoveMode::Move);
-			// The disk is too new for the job to know that a rename cannot reach it.
-			job.options.copy_method = CopyMethod::Streaming;
 			let ended = devices.run(job).await;
 			assert_eq!(
 				contents(&destination),
@@ -858,19 +920,23 @@ async fn pause_after(devices: &Devices, id: JobId, destination: &Path, count: us
 	wait_for_files(destination, count).await;
 	tokio::time::timeout(LIMIT, async {
 		devices.library.jobs().pause_job(id).await.unwrap();
-		// Until the task stopped, a resume would find it running.
-		let mut before = files_so_far(destination).len();
-		loop {
-			tokio::time::sleep(Duration::from_millis(300)).await;
-			let now = files_so_far(destination).len();
-			if now == before {
-				break;
-			}
-			before = now;
-		}
+		until_nothing_arrives(destination).await;
 	})
 	.await
 	.expect("the job stops");
+}
+
+/// Until the task of a paused job stopped, a resume would find it running.
+async fn until_nothing_arrives(destination: &Path) {
+	let mut before = files_so_far(destination).len();
+	loop {
+		tokio::time::sleep(Duration::from_millis(300)).await;
+		let now = files_so_far(destination).len();
+		if now == before {
+			break;
+		}
+		before = now;
+	}
 }
 
 /// A paused copy that goes on ends like one that was never paused: every content once.
@@ -1302,6 +1368,67 @@ async fn a_cancel_takes_back_what_a_pause_kept() -> Result<()> {
 	Ok(())
 }
 
+/// A pause and a cancel stop a pull within a file, also when the other device sends nothing
+/// any more.
+#[tokio::test]
+async fn a_pull_stops_within_a_file() -> Result<()> {
+	let devices = devices().await?;
+	let source = devices.folder("long").join("long.txt");
+	write(&source, &"long ".repeat(1 << 20));
+	for pause in [true, false] {
+		devices.set(Rules {
+			stalls_after: Some(2 << 20),
+			..Default::default()
+		});
+		devices.steps.lock().unwrap().clear();
+		let destination = devices.folder(&format!("long-{pause}"));
+		write(&destination.join("long.txt"), "the old file");
+		let (id, ended) = devices
+			.start(Way::Pull.job(&[&source], &destination, REPLACE))
+			.await;
+		let has_partial = || {
+			let found = files_so_far(&destination);
+			found
+				.keys()
+				.any(|path| path.to_string_lossy().starts_with(".wing-part-"))
+		};
+		let has_stalled = || devices.steps.lock().unwrap().iter().any(|s| s == STALLED);
+		tokio::time::timeout(LIMIT, async {
+			while !has_stalled() || !has_partial() {
+				tokio::time::sleep(Duration::from_millis(20)).await;
+			}
+		})
+		.await
+		.map_err(|_| anyhow!("the pull does not start"))?;
+
+		tokio::time::timeout(Duration::from_secs(20), async {
+			if pause {
+				devices.library.jobs().pause_job(id).await?;
+			} else {
+				devices.library.jobs().cancel_job(id).await?;
+			}
+			while has_partial() {
+				tokio::time::sleep(Duration::from_millis(20)).await;
+			}
+			anyhow::Ok(())
+		})
+		.await
+		.map_err(|_| anyhow!("the pull goes on, pause: {pause}"))??;
+
+		devices.set(Rules::default());
+		if pause {
+			until_nothing_arrives(&destination).await;
+			devices.library.jobs().resume_job(id).await?;
+			assert_eq!(ended.await?.counts(), (1, 0, 0));
+			assert!(contents(&destination) == contents(source.parent().unwrap()));
+		} else {
+			ended.await?.error();
+			assert_eq!(contents(&destination), ["the old file"]);
+		}
+	}
+	Ok(())
+}
+
 /// The other device sets the old file aside, and its answer is lost. The sender takes back
 /// what it began, or says where the old file is.
 #[tokio::test]
@@ -1411,6 +1538,23 @@ async fn a_job_that_ends_closes_its_copy() -> Result<()> {
 	devices.library.jobs().resume_job(id).await?;
 	assert_eq!(ended.await?.counts(), (FILES, 0, 0));
 	closes(4).await?;
+
+	// Neither device counts a transfer as one that goes on, or it would never forget it.
+	for node in [&devices.here, &devices.there] {
+		let registry = node.core.networking().unwrap().protocol_registry();
+		let handler = registry.read().await.get_handler("file_transfer").unwrap();
+		let handler = handler
+			.as_any()
+			.downcast_ref::<FileTransferProtocolHandler>()
+			.unwrap();
+		tokio::time::timeout(LIMIT, async {
+			while !handler.get_active_transfers().is_empty() {
+				tokio::time::sleep(Duration::from_millis(20)).await;
+			}
+		})
+		.await
+		.map_err(|_| anyhow!("{:?}", handler.get_active_transfers()))?;
+	}
 	Ok(())
 }
 
@@ -1534,6 +1678,190 @@ async fn every_local_method_keeps_both_files() -> Result<()> {
 			let ended = devices.run(job).await;
 			assert_eq!(contents(&destination), expected, "{} {method:?}", disk.kind);
 			assert_eq!(ended.counts(), (expected.len(), 0, 0), "{method:?}");
+		}
+	}
+	Ok(())
+}
+
+/// A second path to a folder, which goes away when it is dropped.
+#[cfg(unix)]
+struct Alias {
+	kind: &'static str,
+	path: PathBuf,
+}
+
+#[cfg(unix)]
+impl Drop for Alias {
+	fn drop(&mut self) {
+		if self.kind == BIND_MOUNT {
+			let _ = as_root(&["umount", "-l", self.path.to_str().unwrap()]);
+		}
+	}
+}
+
+#[cfg(unix)]
+const BIND_MOUNT: &str = "bind mount";
+
+/// Second paths to `folder`, made in the empty folder `place`: a link, and a bind mount where
+/// this machine can make one. A rename to a bind mount fails as if it were another disk.
+#[cfg(unix)]
+fn aliases(folder: &Path, place: &Path) -> Vec<Alias> {
+	let link = place.join("link");
+	std::os::unix::fs::symlink(folder, &link).unwrap();
+	let mut aliases = vec![Alias {
+		kind: "link",
+		path: link,
+	}];
+	if cfg!(target_os = "linux") {
+		let path = place.join("mount");
+		std::fs::create_dir(&path).unwrap();
+		let (from, to) = (folder.to_str().unwrap(), path.to_str().unwrap());
+		match as_root(&["mount", "--bind", from, to]) {
+			Ok(_) => aliases.push(Alias {
+				kind: BIND_MOUNT,
+				path,
+			}),
+			Err(reason) => {
+				assert!(std::env::var_os("CI").is_none(), "CI must mount: {reason}");
+				eprintln!("no bind mount: {reason}");
+			}
+		}
+	}
+	aliases
+}
+
+#[cfg(unix)]
+const METHODS: [CopyMethod; 3] = [CopyMethod::Auto, CopyMethod::Atomic, CopyMethod::Streaming];
+
+#[cfg(unix)]
+fn local_job(source: &Path, to: &Path, moves: bool, method: &CopyMethod) -> FileCopyJob {
+	let mut job = Way::Local.job(&[source], to, REPLACE);
+	job.options.copy_method = method.clone();
+	job.options.delete_after_copy = moves;
+	job.options.move_mode = moves.then_some(MoveMode::Move);
+	job
+}
+
+/// The destination is the folder that the item is in, by another path. The item is the only
+/// one there is, so a move that deletes its source would lose it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_move_to_where_the_item_is_keeps_it() -> Result<()> {
+	let devices = devices().await?;
+	let real = devices.folder("same/real");
+	write(&real.join("note.txt"), "note");
+	write(&real.join("box/inner.txt"), "inner");
+	let before = files(&real);
+	for alias in aliases(&real, &devices.folder("same/aliases")) {
+		for (from, to) in [(&real, &alias.path), (&alias.path, &real)] {
+			for item in ["note.txt", "box"] {
+				for method in METHODS {
+					let ended = devices
+						.run(local_job(&from.join(item), to, true, &method))
+						.await;
+					let case = format!("{} {item} {method:?}", alias.kind);
+					assert_eq!(files(&real), before, "{case}");
+					ended.error();
+				}
+			}
+		}
+	}
+	Ok(())
+}
+
+/// The destination is inside the source, or holds it, and only the disk can tell.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_folder_does_not_go_into_itself_through_another_path() -> Result<()> {
+	let devices = devices().await?;
+	let real = devices.folder("nested/real");
+	write(&real.join("box/inner.txt"), "inner");
+	// What is in the inner box at `deep/box` belongs in the outer one at the place of the inner box.
+	write(&real.join("box/deep/box/deep/box/last.txt"), "last");
+	let before = files(&real);
+	let inside = aliases(&real.join("box/deep"), &devices.folder("nested/inside"));
+	let around = aliases(&real, &devices.folder("nested/around"));
+	let cases = inside.iter().map(|alias| (alias, real.join("box"))).chain(
+		around
+			.iter()
+			.map(|alias| (alias, real.join("box/deep/box"))),
+	);
+	for (alias, source) in cases {
+		for moves in [true, false] {
+			for method in METHODS {
+				let ended = devices
+					.run(local_job(&source, &alias.path, moves, &method))
+					.await;
+				let case = format!("{source:?} to {:?} {moves} {method:?}", alias.path);
+				let after = files(&real);
+				for (path, content) in &before {
+					assert_eq!(after.get(path), Some(content), "{case}: {path:?}");
+				}
+				assert!(after.len() < 20, "{case}: {after:?}");
+				ended.error();
+			}
+		}
+	}
+	Ok(())
+}
+
+/// Two hard links are two items: one goes, and the other one stays with the content.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_move_over_another_link_to_the_file_removes_the_source() -> Result<()> {
+	let devices = devices().await?;
+	for method in METHODS {
+		let from = devices.folder(&format!("links/{method:?}/from"));
+		let to = devices.folder(&format!("links/{method:?}/to"));
+		write(&from.join("note.txt"), "note");
+		std::fs::hard_link(from.join("note.txt"), to.join("note.txt"))?;
+		let ended = devices
+			.run(local_job(&from.join("note.txt"), &to, true, &method))
+			.await;
+		assert_eq!(ended.counts(), (1, 0, 0), "{method:?}");
+		assert!(files(&from).is_empty(), "{method:?}");
+		assert_eq!(contents(&to), ["note"], "{method:?}");
+	}
+	Ok(())
+}
+
+#[tokio::test]
+async fn a_rename_that_changes_only_the_case_keeps_the_item() -> Result<()> {
+	let devices = devices().await?;
+	for disk in folding_disks() {
+		let folder = disk.folder("rename");
+		write(&folder.join("photo.JPG"), "photo");
+		write(&folder.join("trips/one.txt"), "one");
+		let is_named = |name: &str| {
+			let mut names = std::fs::read_dir(&folder).unwrap();
+			names.any(|entry| entry.unwrap().file_name().to_str() == Some(name))
+		};
+		for (old, new) in [("photo.JPG", "photo.jpg"), ("trips", "Trips")] {
+			let case = format!("{} {new}", disk.kind);
+			let job = FileCopyJob::new_rename(WingPath::local(folder.join(old)), new.into());
+			let (id, ended) = devices.start(job).await;
+			let ended = ended.await?;
+			assert_eq!(contents(&folder), ["one", "photo"], "{case}");
+			assert_eq!(ended.counts().1, 0, "{case}");
+			assert!(is_named(new), "{case}");
+
+			let undo = devices
+				.library
+				.jobs()
+				.dispatch(FileUndoJob { job_id: id.0 })
+				.await?;
+			assert!(
+				matches!(
+					undo.wait().await?,
+					JobOutput::FileUndo {
+						undone_count: 1,
+						..
+					}
+				),
+				"{case}"
+			);
+			assert_eq!(contents(&folder), ["one", "photo"], "{case}");
+			assert!(is_named(old), "{case}");
 		}
 	}
 	Ok(())

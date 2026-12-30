@@ -145,6 +145,15 @@ impl<'a> JobContext<'a> {
 		Ok(())
 	}
 
+	/// Waits until the job is paused or cancelled.
+	///
+	/// A request is told once, here or in [`Self::check_interrupt`], so the job has to stop
+	/// after this.
+	pub async fn interrupted(&self) {
+		let kind = self.interrupter.await;
+		debug!("Job {} received interrupt signal: {:?}", self.id, kind);
+	}
+
 	/// Why the job was interrupted, for a job that cleans up after a cancel and not before a
 	/// pause. `None` when nobody asked it to stop.
 	///
