@@ -48,6 +48,25 @@ to job history. Diagnostic logging may include search terms.
 Library scope searches the current index, including entries synchronized from
 other devices. It does not start searches on remote peers.
 
+## Filters and orders outside the index
+
+A search in a folder outside the index reads names, sizes, modified and created dates and hidden
+flags. Extensions and content kinds come from the name. A filter that needs more lists nothing there:
+
+| Filter | A file outside the index |
+|---|---|
+| Extension, content kind, size, modified or created date, hidden | Matches by what the folder shows. Folders have no extension or content kind |
+| Indexed or accessed date | Never matches. Neither is known |
+| With a tag, favorite | Never matches. Only an indexed file can have them |
+| Without a tag, not a favorite | Matches, for the same reason |
+| Location | Never matches |
+| At risk, redundancy status, volume, number of copies | Never matches |
+
+An empty list is no filter. `include_archived` has no effect on any search.
+
+`SortField::Type` groups files by extension, without case. Folders come first in both directions, and
+each group is in the order of the names.
+
 ## Ranking indexed filenames
 
 Use Filters in Explorer and select By filename topic. On the CLI, use

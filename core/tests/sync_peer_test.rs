@@ -814,8 +814,14 @@ async fn applying_changes_buffers_deletes_and_reports_failures() -> Result<()> {
 	// shared one is in the log from the start, so that a crash does not lose it.
 	peer.set_state_for_test(DeviceSyncState::CatchingUp { buffered_count: 0 })
 		.await;
-	let shared = |model_type: &str| SharedChangeEntry {
-		hlc: wing_core::infra::sync::HLC::now(alice, &wing_core::infra::sync::SystemTimeSource),
+	let mut last = None;
+	let mut shared = |model_type: &str| SharedChangeEntry {
+		// Two entries with one clock are the same entry to the log.
+		hlc: *last.insert(wing_core::infra::sync::HLC::generate(
+			last,
+			alice,
+			&wing_core::infra::sync::SystemTimeSource,
+		)),
 		model_type: model_type.to_string(),
 		record_uuid: Uuid::new_v4(),
 		change_type: ChangeType::Insert,
