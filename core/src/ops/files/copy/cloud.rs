@@ -806,6 +806,8 @@ impl Transfer<'_, '_> {
 			if replaces || source.kind().await? == Some(EntryKind::Directory) {
 				return Err(refused(format!("{} is already there", source.display())));
 			}
+			// A file at its own path needs conflict resolution. Only a folder can recurse.
+			self.journal.selected.inside = None;
 		}
 		self.item(source, wanted, siblings).await
 	}
@@ -1963,6 +1965,47 @@ mod tests {
 			std::fs::read_to_string(cloud_root.path().join("batch/user.txt")).unwrap(),
 			"the user's"
 		);
+	}
+
+	#[tokio::test]
+	async fn a_file_copied_to_its_own_folder_follows_the_conflict_choice() {
+		let root = tempfile::tempdir().unwrap();
+		std::fs::write(root.path().join("a.txt"), "original").unwrap();
+		for file in [
+			cloud(root.path(), "gdrive://a", "a.txt"),
+			Endpoint::Local(root.path().join("a.txt")),
+		] {
+			let mut totals = TransferTotals::default();
+			for choice in [
+				None,
+				Some(FileConflictResolution::Skip),
+				Some(FileConflictResolution::AutoModifyName),
+			] {
+				let result = transfer_tree(
+					&file,
+					&file,
+					false,
+					choice,
+					&mut totals,
+					&noop,
+					&mut TransferJournal::none(),
+				)
+				.await;
+				match choice {
+					None => assert!(result.unwrap_err().to_string().contains("already exists")),
+					Some(FileConflictResolution::Skip) => assert!(!result.unwrap()),
+					_ => assert!(result.unwrap()),
+				}
+			}
+			assert_eq!((totals.copied, totals.skipped), (1, 1));
+			let copy = root.path().join("a (2).txt");
+			assert_eq!(std::fs::read_to_string(&copy).unwrap(), "original");
+			assert_eq!(
+				std::fs::read_to_string(root.path().join("a.txt")).unwrap(),
+				"original"
+			);
+			std::fs::remove_file(copy).unwrap();
+		}
 	}
 
 	#[tokio::test]

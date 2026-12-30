@@ -881,9 +881,14 @@ pub async fn run_processing_phase(
 				}
 
 				None => {
-					if let (Some(inode), Some(entry_id)) =
-						(entry.inode, change_detector.without_inode(&entry.path))
-					{
+					if let (Some(inode), Some(entry_id)) = (
+						entry.inode.filter(|_| {
+							presence
+								.as_deref()
+								.is_some_and(|p| p.keeps_inodes(&entry.path))
+						}),
+						change_detector.without_inode(&entry.path),
+					) {
 						found_inodes.push((entry_id, inode as i64));
 					}
 					ctx.log(format!(" No change for: {}", entry.path.display()));

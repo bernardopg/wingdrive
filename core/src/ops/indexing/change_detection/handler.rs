@@ -674,7 +674,14 @@ pub async fn handle_rename<H: ChangeHandler>(
 		if !entry.is_directory()
 			&& replaced.is_some_and(|old| old.uuid != entry.uuid && !old.is_directory())
 		{
-			handle_remove(handler, from, config).await?;
+			// A swap can put another file at the source before the watcher reads the batch.
+			match path_exists_safe(from, config.volume_backend).await {
+				Ok(false) => handle_remove(handler, from, config).await?,
+				Ok(true) => handle_modify(handler, from, config).await?,
+				Err(error) => {
+					tracing::warn!(?from, %error, "Keeping the inaccessible source entry")
+				}
+			}
 			return handle_modify(handler, to, config).await;
 		}
 		let metadata = build_dir_entry(to, config.volume_backend).await?;

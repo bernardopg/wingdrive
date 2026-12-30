@@ -225,9 +225,12 @@ impl LibraryAction for AcceptDiskAction {
 				location_id: location.uuid,
 				full_rescan: false,
 			});
-			output
-				.jobs
-				.push(scan.execute(library.clone(), context.clone()).await?.job_id);
+			// Acceptance already committed. A failed scan must not invite a second acceptance.
+			match scan.execute(library.clone(), context.clone()).await {
+				Ok(started) => output.jobs.push(started.job_id),
+				Err(error) => tracing::warn!(location = %location.uuid, %error,
+					"Accepted the replacement disk but could not start its scan"),
+			}
 		}
 		Ok(output)
 	}

@@ -56,6 +56,8 @@ pub enum AccessError {
 		 its manager first, with `wing access manage`"
 	)]
 	NoManagerYet,
+	#[error("This library is still joining. Wait for the managing device to send its records")]
+	Joining,
 	#[error("This device can see everything of its own libraries")]
 	OwnDevice,
 	#[error("The key store does not answer: {0}")]
@@ -702,6 +704,10 @@ impl AccessControl {
 		self.change(library, |book| {
 			if book.ledger.root().is_some() {
 				return book.managed_by(&own).map(|_| ());
+			}
+			// A joining library is waiting for its existing manager's records.
+			if book.joined_from.is_some() {
+				return Err(AccessError::Joining);
 			}
 			book.ledger.trust(root);
 			book.first_way = Some(hex::encode(first_way.to_bytes()));

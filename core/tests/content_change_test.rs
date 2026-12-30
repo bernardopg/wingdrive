@@ -134,6 +134,46 @@ async fn watched(harness: &IndexingHarness, path: &Path) -> Result<()> {
 	.await
 }
 
+/// The watcher sees the final paths when several renames arrive in one batch.
+#[tokio::test]
+async fn swapping_names_keeps_both_entries_and_rehashes_their_contents() -> Result<()> {
+	let harness = IndexingHarnessBuilder::new("swapped_names").build().await?;
+	let handle = location(&harness, &[("a.txt", "first"), ("b.txt", "second version")]).await?;
+	watched(&harness, &handle.path).await?;
+	let db = harness.library.db().conn();
+	let ids = async || -> Result<BTreeMap<String, Uuid>> {
+		let files = entry::Entity::find()
+			.filter(entry::Column::Kind.eq(0))
+			.all(db)
+			.await?;
+		files
+			.into_iter()
+			.map(|file| Ok((file.name, file.uuid.context("missing file UUID")?)))
+			.collect()
+	};
+	let before = ids().await?;
+	assert_eq!(before.len(), 2);
+	let a = handle.path.join("a.txt");
+	let b = handle.path.join("b.txt");
+	let tmp = handle.path.join("swap.tmp");
+	std::fs::rename(&a, &tmp)?;
+	std::fs::rename(&b, &a)?;
+	std::fs::rename(&tmp, &b)?;
+	eventually("both files to have their new content", || async {
+		for path in [&a, &b] {
+			let (indexed, actual) = hashes(db, path).await?;
+			if indexed.is_none() || indexed != actual {
+				return Ok(false);
+			}
+		}
+		Ok(true)
+	})
+	.await?;
+	assert_eq!(ids().await?, before);
+	assert_counted(db).await?;
+	harness.shutdown().await
+}
+
 /// Other bytes of the same size, another size, a file that is saved by putting a new one in its
 /// place, and an edit just before a rename.
 #[tokio::test]
