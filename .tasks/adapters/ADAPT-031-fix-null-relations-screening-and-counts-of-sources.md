@@ -1,7 +1,7 @@
 ---
 id: ADAPT-031
 title: "Fix null relations, screening and counts of sources"
-status: To Do
+status: Done
 assignee: bernardopg
 parent: ADAPT-000
 priority: Medium
@@ -9,7 +9,7 @@ milestone: M8
 sprint: S19
 tags: [adapters, archive, security, bug]
 related_tasks: [ADAPT-028, ADAPT-032]
-last_updated: 2026-12-26
+last_updated: 2026-12-30
 ---
 
 ## Description
@@ -23,14 +23,18 @@ Found by ADAPT-028 and confirmed in the code (`crates/archive/src/db.rs` and `en
 
 ## Implementation Steps
 
-- [ ] Accept `null` as no parent, in both kinds of relation, and document it in the adapter contract
-- [ ] Screen the text of every model that the app can open
-- [ ] Mark quarantined items in the three queries and in the interface
-- [ ] Count the primary model, and name the other models apart if they are shown
+- [x] Accept `null` as no parent, in both kinds of relation, and document it in the adapter contract
+- [x] Screen the text of every model that the app can open
+- [x] Mark quarantined items in the three queries and in the interface
+- [x] Count the primary model, and name the other models apart if they are shown
 
 ## Acceptance Criteria
 
-- [ ] A record with a `null` parent is stored, and an update to `null` removes the old parent
-- [ ] A comment with an injected instruction gets the same verdict as an issue with it
-- [ ] A quarantined item is marked wherever its title or text shows
-- [ ] The count above a list equals the length of the list
+- [x] A record with a `null` parent is stored, and an update to `null` removes the old parent
+- [x] A comment with an injected instruction gets the same verdict as an issue with it
+- [x] A quarantined item is marked wherever its title or text shows
+- [x] The count above a list equals the length of the list
+
+## Evidence (2026-12-30)
+
+[PR #861](https://github.com/bernardopg/wingdrive/pull/861) merged as `26969dcfe`. The related_records_test and source_screening_test suites cover null parents, updates, counts and screening of related records. The RPC and SourceDetail tests and a browser against an isolated server checked the warnings in both languages. The tests supplied a screener. ADAPT-034 tracks the missing production classifier.

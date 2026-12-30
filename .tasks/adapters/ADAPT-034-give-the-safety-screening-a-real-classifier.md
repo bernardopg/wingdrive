@@ -9,7 +9,7 @@ milestone: M8
 sprint: S19
 tags: [adapters, archive, security, search]
 related_tasks: [ADAPT-031, ADAPT-033]
-last_updated: 2026-12-28
+last_updated: 2026-12-30
 ---
 
 ## Description
@@ -20,9 +20,9 @@ The embeddings are a stub too (`crates/archive/src/embed.rs`). Records are marke
 
 ## Implementation Steps
 
-- [ ] Compare classifiers that run on the device: license, size, speed on 20,000 notes, results in English and Portuguese, and use on the phones
+- [x] Compare classifiers that run on the device: license, size, speed on 20,000 notes, results in English and Portuguese, and use on the phones
 - [ ] Decide between a model that people download when they want it, rules without a model, or taking the feature away. Record the decision
-- [ ] Until then, say on the website that nothing is quarantined yet
+- [x] Until then, say on the website that nothing is quarantined yet
 - [ ] Screen the records again that have a verdict of the stub, by its version
 - [ ] Mark a record as embedded only when its embedding is stored
 
@@ -32,3 +32,7 @@ The embeddings are a stub too (`crates/archive/src/embed.rs`). Records are marke
 - [ ] A source of 3.20 gets verdicts of the new classifier without a new import
 - [ ] An item that was quarantined by mistake can be released by the person
 - [ ] No text of a source leaves the device for the screening
+
+## Evidence (2026-12-30)
+
+[PR #876](https://github.com/bernardopg/wingdrive/pull/876) merged as `c0853598b`. The comparison in [the design note](../../docs/design/safety-screening.md) came from #875 (5cf444d05). It covers local options, costs and English and Portuguese examples. The site now states the limit. The owner has yet to choose a classifier or decide to remove screening. No production classifier or automatic quarantine shipped.

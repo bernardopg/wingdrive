@@ -9,7 +9,7 @@ milestone: M8
 sprint: S19
 tags: [adapters, archive, search, performance]
 related_tasks: [ADAPT-030, ADAPT-031]
-last_updated: 2026-12-27
+last_updated: 2026-12-30
 ---
 
 ## Description
@@ -23,13 +23,17 @@ Measured on 2026-12-27 with 3.19.0 and an Obsidian vault of 20,000 notes (31 MB)
 
 ## Implementation Steps
 
-- [ ] Write many records in one transaction, also in the screening pass
-- [ ] Let searches read while an import writes
-- [ ] Show progress while a source has no finished import, instead of 0 items
+- [x] Write many records in one transaction, also in the screening pass
+- [x] Let searches read while an import writes
+- [x] Show progress while a source has no finished import, instead of 0 items
 - [ ] Repeat the measurement on an idle computer, before and after
 
 ## Acceptance Criteria
 
 - [ ] 20,000 notes are imported and searchable in less than two minutes on the same computer
-- [ ] A search during the import answers in less than 200 ms in the median
-- [ ] An import that is stopped halfway continues without losing or repeating records
+- [x] A search during the import answers in less than 200 ms in the median
+- [x] An import that is stopped halfway continues without losing or repeating records
+
+## Evidence (2026-12-30)
+
+[PR #861](https://github.com/bernardopg/wingdrive/pull/861) merged as `26969dcfe`. The release build of import_bench imported 20,000 generated notes on an idle Linux VM with four Xeon vCPUs, 16 GB and ext4. The two baseline runs took 86.4 and 100.9 seconds. The three new runs took 10.0, 10.0 and 10.1 seconds. Median search latency during import fell from 130 and 113 ms to 11, 11 and 12 ms. The PR does not specify cache state. The import_test suite killed and resumed the process at six points. Repeat the comparison on the original laptop before closing this task.

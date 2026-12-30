@@ -1,7 +1,7 @@
 ---
 id: CLI-014
 title: "Keep each instance apart in every command"
-status: To Do
+status: Done
 assignee: bernardopg
 parent: CLI-000
 priority: High
@@ -9,7 +9,7 @@ milestone: M3
 sprint: S11
 tags: [cli, server, daemon, data-loss, bug]
 related_tasks: [CLI-013, CORE-034]
-last_updated: 2026-12-28
+last_updated: 2026-12-30
 ---
 
 ## Description
@@ -30,16 +30,20 @@ Until this is released, do not use `--reset` together with `--instance`.
 
 ## Implementation Steps
 
-- [ ] Resolve the data folder of an instance in one function that every command uses
-- [ ] Show the folder and ask before `--reset` deletes it
-- [ ] Check the name of an instance in one place for all programs
-- [ ] Make a relative path absolute in the client
+- [x] Resolve the data folder of an instance in one function that every command uses
+- [x] Show the folder and ask before `--reset` deletes it
+- [x] Check the name of an instance in one place for all programs
+- [x] Make a relative path absolute in the client
 
 ## Acceptance Criteria
 
-- [ ] `wing --instance a stop --reset` deletes only the data of `a`, and a test proves that the default instance is unchanged
-- [ ] `wing-server` refuses each name that `wing` refuses, with the same message
-- [ ] `wing location add photos` adds the folder below the current directory
-- [ ] `wing status` prints the instance and its data folder
-- [ ] The login service of a named instance starts that instance
-- [ ] Each file command accepts what `wing location list` prints, also when the library renamed the device
+- [x] `wing --instance a stop --reset` deletes only the data of `a`, and a test proves that the default instance is unchanged
+- [x] `wing-server` refuses each name that `wing` refuses, with the same message
+- [x] `wing location add photos` adds the folder below the current directory
+- [x] `wing status` prints the instance and its data folder
+- [x] The login service of a named instance starts that instance
+- [x] Each file command accepts what `wing location list` prints, also when the library renamed the device
+
+## Evidence (2026-12-30)
+
+[PR #858](https://github.com/bernardopg/wingdrive/pull/858) merged as `38c61f7be`. On Linux, the cli_daemon tests reset a named instance and left the default library intact. The same operation used to delete it. The CLI and server tests cover invalid names, relative paths and status. The login tests recorded the service commands and files. The files_rpc_e2e_test suite exercised the library's device name. CLI-015 tracks the remaining installer and older client cases.
