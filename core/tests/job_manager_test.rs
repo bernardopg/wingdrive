@@ -6,9 +6,13 @@
 //! at a known point. The job registers through `inventory` the same way `#[derive(Job)]`
 //! registers core jobs, which lets the restart tests resume it from the jobs database.
 
+#[macro_use]
+#[path = "helpers/erased_job.rs"]
+mod erased_job;
+
 use std::{
 	collections::HashMap,
-	path::{Path, PathBuf},
+	path::Path,
 	sync::{Arc, Mutex, OnceLock},
 	time::Duration,
 };
@@ -16,18 +20,16 @@ use std::{
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
-use tokio::sync::{broadcast, mpsc, oneshot, watch, Notify};
+use tokio::sync::{broadcast, Notify};
 use wing_core::{
 	infra::job::{
-		context::{CheckpointHandler, JobContext},
-		database::JobDb,
+		context::JobContext,
 		error::{JobError, JobResult},
-		executor::JobExecutor,
 		handle::{JobHandle, JobUpdate},
 		output::JobOutput,
 		progress::Progress,
 		traits::{DynJob, Job, JobHandler},
-		types::{ErasedJob, JobId, JobPriority, JobRegistration, JobStatus},
+		types::{JobId, JobPriority, JobStatus},
 	},
 	library::Library,
 	Core,
@@ -158,75 +160,6 @@ impl JobHandler for OneShotJob {
 		}
 		Ok(JobOutput::Success)
 	}
-}
-
-/// Expands to what `#[derive(Job)]` generates inside the core.
-macro_rules! erased_job {
-	($job:ty) => {
-		impl ErasedJob for $job {
-			fn create_executor(
-				self: Box<Self>,
-				job_id: JobId,
-				job_name: String,
-				library: Arc<Library>,
-				job_db: Arc<JobDb>,
-				status_tx: watch::Sender<JobStatus>,
-				progress_tx: mpsc::UnboundedSender<Progress>,
-				broadcast_tx: broadcast::Sender<Progress>,
-				checkpoint_handler: Arc<dyn CheckpointHandler>,
-				output_handle: Arc<tokio::sync::Mutex<Option<Result<JobOutput, JobError>>>>,
-				networking: Option<Arc<wing_core::service::network::NetworkingService>>,
-				volume_manager: Option<Arc<wing_core::volume::VolumeManager>>,
-				job_logging_config: Option<wing_core::config::JobLoggingConfig>,
-				job_logs_dir: Option<PathBuf>,
-				persistence_complete_tx: Option<oneshot::Sender<()>>,
-				should_persist: bool,
-			) -> Box<dyn wing_task_system::Task<JobError>> {
-				Box::new(JobExecutor::new(
-					*self,
-					job_id,
-					job_name,
-					library,
-					job_db,
-					status_tx,
-					progress_tx,
-					broadcast_tx,
-					checkpoint_handler,
-					output_handle,
-					networking,
-					volume_manager,
-					job_logging_config,
-					job_logs_dir,
-					persistence_complete_tx,
-					should_persist,
-				))
-			}
-
-			fn serialize_state(&self) -> Result<Vec<u8>, JobError> {
-				rmp_serde::to_vec(self).map_err(|e| JobError::serialization(e.to_string()))
-			}
-		}
-
-		inventory::submit! {
-			JobRegistration {
-				name: <$job as Job>::NAME,
-				resumable: <$job as Job>::RESUMABLE,
-				schema_fn: <$job as Job>::schema,
-				create_fn: |data| {
-					let job: $job = serde_json::from_value(data)?;
-					Ok(Box::new(job))
-				},
-				deserialize_fn: |data| {
-					let job: $job = rmp_serde::from_slice(data)?;
-					Ok(Box::new(job))
-				},
-				deserialize_dyn_fn: |data| {
-					let job: $job = rmp_serde::from_slice(data)?;
-					Ok(Box::new(job))
-				},
-			}
-		}
-	};
 }
 
 erased_job!(CountingJob);

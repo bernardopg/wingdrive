@@ -150,22 +150,9 @@ impl Host {
 	}
 
 	/// Resumes a job and follows it. It may be over before the call returns.
-	///
-	/// `pause_job` returns when the job knows about the pause, and the task system finds the
-	/// task only once the guest has stopped. So this tries again until then.
 	pub async fn resume(&self, id: JobId) -> Result<RunningJob, JobError> {
 		let events = self.core.events.subscribe();
-		in_time("resume the job", async {
-			loop {
-				match self.library.jobs().resume_job(id).await {
-					Err(JobError::Other(error)) if error.contains("task not found") => {
-						tokio::time::sleep(Duration::from_millis(20)).await;
-					}
-					result => return result,
-				}
-			}
-		})
-		.await?;
+		in_time("resume the job", self.library.jobs().resume_job(id)).await?;
 		Ok(self.follow(id, events))
 	}
 
@@ -191,18 +178,13 @@ pub struct RunningJob {
 	events: EventSubscriber,
 }
 
-/// The guest's own message in a progress event. A job that was resumed from the database
-/// has it only in the text form of its progress.
+/// The guest's own message in a progress event.
 fn message(event: Event) -> Result<String, Box<Event>> {
 	match event {
 		Event::JobProgress {
 			generic_progress: Some(progress),
 			..
 		} => Ok(progress.message),
-		Event::JobProgress {
-			message: Some(message),
-			..
-		} => Ok(message),
 		other => Err(Box::new(other)),
 	}
 }

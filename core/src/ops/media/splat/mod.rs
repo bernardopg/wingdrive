@@ -31,6 +31,8 @@ pub async fn generate_splat_from_image(
 	output_dir: &Path,
 	model_path: Option<&Path>,
 ) -> Result<PathBuf> {
+	use crate::common::process::ChildGroup;
+	use std::process::Stdio;
 	use tokio::process::Command;
 
 	// Ensure output directory exists
@@ -38,29 +40,29 @@ pub async fn generate_splat_from_image(
 
 	// Build command
 	let mut cmd = Command::new("sharp");
-	crate::common::process::hide_console_window_async(&mut cmd);
 	cmd.arg("predict")
 		.arg("-i")
 		.arg(source_path)
 		.arg("-o")
 		.arg(output_dir)
-		// Otherwise SHARP goes on writing to a folder that its caller deleted.
-		.kill_on_drop(true);
+		.stdin(Stdio::null())
+		.stdout(Stdio::null())
+		.stderr(Stdio::piped());
 
 	// Add model path if provided
 	if let Some(model) = model_path {
 		cmd.arg("-c").arg(model);
 	}
 
-	// Execute
-	let output = cmd
-		.output()
-		.await
-		.context("Failed to execute 'sharp' command. Is it installed?")?;
+	// Execute. SHARP is a Python script that may start more programs, and all of them would go
+	// on writing to a folder that the caller deleted.
+	let (status, stderr) = ChildGroup::spawn(&mut cmd)
+		.context("Failed to execute 'sharp' command. Is it installed?")?
+		.wait_with_stderr()
+		.await?;
 
-	if !output.status.success() {
-		let stderr = String::from_utf8_lossy(&output.stderr);
-		anyhow::bail!("SHARP failed: {}", stderr);
+	if !status.success() {
+		anyhow::bail!("SHARP failed: {}", String::from_utf8_lossy(&stderr));
 	}
 
 	// The output file will be named based on input filename with .ply extension

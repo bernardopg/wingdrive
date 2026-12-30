@@ -15,26 +15,66 @@ A job represents a resumable unit of work. Jobs report progress, handle interrup
 Jobs are library-scoped. Each library maintains its own job database and execution queue.
 </Note>
 
-### Job Lifecycle
+### The Life of a Job
 
-Jobs transition through defined states during execution:
+A job is always in one of these states. The third column is the `status` in its row of `jobs.db`, which is what a restart finds.
 
-<Steps>
-<Step title="Queued">
-Job created and waiting for execution. Initial state after dispatch.
-</Step>
-<Step title="Running">
-Job actively executing. Progress updates flow to subscribers.
-</Step>
-<Step title="Paused">
-Job interrupted but resumable. State persisted to database. After a restart, transfer jobs that were running (copies, cloud sync, Google Photos) resume by themselves; other interrupted jobs and jobs the user paused wait for a resume.
-</Step>
-<Step title="Completed">
-Job finished successfully. Moved to history table.
-</Step>
-</Steps>
+| State | Clients see | Row | What it means |
+|---|---|---|---|
+| New | `queued` | `queued` | Waits for a free worker, also after a resume. |
+| Running | `running` | `running` | Does its work. |
+| Pause under way | `paused` | `running` | Was asked to pause and works on until it next checks for an interruption. |
+| Paused | `paused` | `paused` | Holds no worker. Its state is stored. |
+| Completed | `completed` | `completed` | Final. |
+| Failed | `failed` | `failed`, with the error | Final. |
+| Cancelled | `cancelled` | deleted | Final. A cancelled job cannot continue, so nothing of it is kept but its log. |
 
-Failed or cancelled jobs cannot resume. The system distinguishes between recoverable interruptions and permanent failures.
+These are all the ways from one state to another. A transition writes the row first, then the line in the log file of the job, and sends the event last, so a client that asks for the list when it hears of a change finds the new state.
+
+| From | To | Who causes it | Event | Line in the log |
+|---|---|---|---|---|
+| | New | An action, an extension or the core dispatches the job | none | none |
+| New | Running | A worker takes the job | `JobStarted` | `Started <type>` |
+| Running | Running | The job reports progress | `JobProgress` | `PROGRESS` line |
+| New | Paused | A person, or the shutdown of the daemon | `JobPaused` | `Paused` |
+| Running | Pause under way | A person, or the shutdown of the daemon | none | none |
+| Pause under way | Paused | The job reaches its next check | `JobPaused` | `Paused` |
+| Paused | New | A person. After a restart also the daemon, for transfers | `JobResumed` | `Resumed` |
+| Running, pause under way | Completed | The job returns its output | `JobCompleted` | `Completed` |
+| Running, pause under way | Failed | The job returns an error or panics | `JobFailed` | `Failed: <error>` |
+| Running | Cancelled | The job gives up by itself, because what it worked for is gone. Its row stays, with `cancelled` | `JobCancelled` | `Cancelled` |
+| New, running, pause under way, paused | Cancelled | A person, or the removal of the location that the job works on | `JobCancelled` | `Cancelled` |
+| New, running, pause under way | Paused | A restart, when the type of the job is resumable | none | none |
+| New, running, pause under way, paused | Failed | A restart, when the job cannot continue | none | none |
+
+The two transitions of a restart happen while the library opens, before a client can listen. The daemon log names the jobs. A job that is cancelled after a restart without having been resumed gets no line in its log, because nothing has the file open. Jobs that never show in a client, such as the walk of a folder that someone only looks at, send no events.
+
+When two of them meet, these rules decide:
+
+- **A resume waits for a pause that is under way.** Requests to pause and to resume one job are carried out in the order in which they arrive. `jobs.pause` and `jobs.resume` answer when it is done, so a pause takes as long as the job needs to reach its next check.
+- **Nothing runs without its row, or twice.** Two dispatches of the same work at the same moment are one job, two resumes of a stored job start it once, and a cancel that comes while a job is on its way to a worker ends it.
+- **The end of a job wins over a pause.** A job that finishes before its next check is completed, and the pause returns an error.
+- **A success wins over a cancel, and a cancel wins over an error.** A job that was done before it noticed the cancel keeps its result, and the cancel returns an error. A job that stumbles over its own cancel has not failed.
+- **A cancel waits for nobody but the job itself.** It also ends a job whose pause is under way, and a resume that waits for that pause returns an error.
+- **What a pause keeps, a cancel cleans up, and only once.** A job that runs does it itself. When nothing of the job runs, because it waits for a worker or is paused, the job manager does it (`JobManager::clean_up`): it tells the receiver of a Wingdrop, and it takes back the item that a copy left half way. The same holds when the job knew that it was paused, and the cancel came before it had stopped. The cancel then waits for the stop.
+- **Waiting for one job never delays another one.** No lock that covers all jobs is held meanwhile.
+
+A shutdown pauses every job and waits 30 seconds for all of them together, because the system ends a daemon that takes much longer. A job that needs more time is treated like one that a crash stopped. After a restart, transfers that were not paused by a person (copies, cloud sync, Google Photos and Wingdrop) continue by themselves. Every other job waits for a resume.
+
+`Lifecycle` in `core/src/infra/job/lifecycle.rs` is the only place that changes the state of a live job, and `core/tests/job_transitions_test.rs` makes the transitions and forces the order of each pair of requests.
+
+### How Fast a Cancel Is
+
+A job is interrupted where it calls `ctx.check_interrupt()`. A job that encodes a video would get there once per file, so the jobs that make thumbnails, thumbstrips, proxies, splats, transcripts and recognized text set `CANCEL_BY_DROP`. A cancel drops them at once, wherever they are:
+
+- **A program that the job started**, FFmpeg for proxies and SHARP for splats, is killed together with the programs that it started itself. It gets no request to stop first, because its unfinished file is deleted anyway.
+- **Work on a thread of the daemon** cannot be killed. The thread of a thumbstrip stops at its next frame and the thread of a transcript at the next step of the model. A thread that decodes one picture runs to its end. In each case its result is thrown away.
+- **What the job had already finished** stays. The thumbnails of its last batch are stored but not announced, so an open window shows them after its next refresh.
+- **The unfinished file** is in a scratch folder that goes away with the job. No reader ever sees it.
+
+A pause does not do this. It waits for the current file, which would otherwise be made again from the start.
+
+On Windows there are no process groups. The program that the job started is ended with `TerminateProcess`, which is enough for FFmpeg, a single process. Programs that it started itself go on, which can happen with SHARP, because `sharp.exe` starts Python. Ending those needs a job object, which WingDrive does not use yet.
 
 ### Key Components
 
@@ -46,111 +86,113 @@ The job system consists of several interconnected parts:
 
 **Job Context** provides execution environment. Jobs access the database, report progress, and interact with services through context. Implementation in `core/src/infra/job/context.rs`.
 
-**Job Executor** bridges jobs with the task system. It manages interruption signals and checkpoint operations. Found at `core/src/infra/job/executor.rs`.
+**Job Executor** runs one job as a task of the task system and turns its result into the next state. Found at `core/src/infra/job/executor.rs`.
+
+**Lifecycle** changes the state of a job and reports it to the database, the log and the clients. Found at `core/src/infra/job/lifecycle.rs`.
 
 ## Defining Jobs
 
-Jobs implement two traits: `Job` for metadata and `JobHandler` for execution logic.
+Jobs implement `Job` for metadata, `JobHandler` for the work, and `DynJob` for how the manager treats them:
 
 ```rust
-use wing_task_system::TaskId;
+use crate::infra::job::{prelude::*, traits::DynJob};
 use serde::{Serialize, Deserialize};
 
 #[derive(Debug, Serialize, Deserialize, Job)]
-struct ProcessFilesJob {
-    location_id: i32,
+pub struct ProcessFilesJob {
     files: Vec<PathBuf>,
     processed: usize,
 }
 
-#[typetag::serde(name = "process_files")]
 impl Job for ProcessFilesJob {
     const NAME: &'static str = "process_files";
-    const VERSION: u32 = 1;
-    const IS_RESUMABLE: bool = true;
+    const RESUMABLE: bool = true;
+}
+
+impl DynJob for ProcessFilesJob {
+    fn job_name(&self) -> &'static str {
+        Self::NAME
+    }
 }
 
 #[async_trait::async_trait]
 impl JobHandler for ProcessFilesJob {
-    async fn run(&mut self, ctx: &JobContext) -> Result<Vec<i32>, JobError> {
-        // Skip already processed files when resuming
-        let files_to_process = &self.files[self.processed..];
-        
-        for (idx, file) in files_to_process.iter().enumerate() {
-            // Check for interruption
-            if ctx.check_interrupted().await? {
-                return Err(JobError::Interrupted);
-            }
-            
-            // Process file
-            process_file(file, ctx).await?;
-            
-            // Update progress
+    type Output = JobOutput;
+
+    async fn run(&mut self, ctx: JobContext<'_>) -> JobResult<Self::Output> {
+        // Starts at `processed`, so a resumed job skips what it did before.
+        while self.processed < self.files.len() {
+            // Returns `JobError::Interrupted` for a pause and for a cancel.
+            ctx.check_interrupt().await?;
+
+            process_file(&self.files[self.processed]).await?;
             self.processed += 1;
-            ctx.report_count_progress(self.processed, self.files.len()).await;
-            
-            // Save checkpoint periodically
-            if idx % 100 == 0 {
-                ctx.checkpoint().await?;
-            }
+            ctx.progress(Progress::count(self.processed, self.files.len()));
         }
-        
-        Ok(vec![])
+        Ok(JobOutput::Success)
     }
 }
 ```
 
-<Info>
-The `#[typetag::serde]` attribute enables polymorphic serialization. Jobs must be serializable to support resumption.
-</Info>
+The struct is the state of the job. When the job stops for a pause, the executor stores it in the row, and a resume reads it back. Mark a field that must not be stored with `#[serde(skip)]`.
 
 ### Progress Reporting
 
-Jobs communicate progress through the context. The system supports multiple progress types:
+A job reports as often as it likes with `ctx.progress`:
 
 ```rust
-// Count-based progress
-ctx.report_count_progress(current, total).await;
+ctx.progress(Progress::count(current, total));
+ctx.progress(Progress::percentage(0.75));
+ctx.progress(Progress::bytes(processed_bytes, total_bytes));
 
-// Percentage progress
-ctx.report_percentage_progress(0.75).await;
-
-// Bytes processed
-ctx.report_bytes_progress(processed_bytes, total_bytes).await;
-
-// Custom structured data
-ctx.report_structured_progress("phase", json!({
-    "stage": "analyzing",
-    "files_found": 1500
-})).await;
+// The only kind with a phase and a message of its own. Prefer it.
+ctx.progress(Progress::generic(GenericProgress::new(0.75, "Analyzing", "1500 files found")));
 ```
 
-Progress updates throttle automatically. The system batches updates to prevent database overhead.
+Every report goes to the handles of the job and into its log. Clients redraw for each event, so they get fewer:
+
+- The first report is sent at once.
+- After that, a client gets at most one `JobProgress` per 100 ms, and it always is the newest report. A report that came too early is sent when its turn comes, so a job that goes quiet leaves the right number on the screen.
+- The last report is sent right before the event that says that the job completed, failed, was cancelled or paused, however short the job was.
+
+A job with 100,000 steps in 3 seconds sends about 30 events. The row gets the progress every 2 seconds, and at each change of state.
+
+A resumed job reports like a new one, also after a restart. `ProgressReporter` in `core/src/infra/job/reporter.rs` does this for every job.
 
 ### Error Handling
 
-Jobs distinguish between recoverable and permanent errors:
+Whatever error a job returns, it has failed, with one exception:
 
 ```rust
-// Recoverable - job can resume
-if network_unavailable() {
-    return Err(JobError::Interrupted);
-}
+// Pass on what `check_interrupt` returns. The job is paused or cancelled, whichever was asked for.
+ctx.check_interrupt().await?;
 
-// Permanent failure - job cannot resume
-if corrupt_data() {
-    return Err(JobError::Critical(
-        "Data corruption detected".into()
-    ));
-}
+// The job has failed. The text goes into the row, the event and the log.
+return Err(JobError::execution("Data corruption detected"));
 
-// Non-critical errors accumulate
-ctx.report_non_critical_error("Skipped locked file").await;
+// The job goes on. The text goes into the log.
+ctx.add_non_critical_error(JobError::execution("Skipped a locked file"));
 ```
 
+A job that returns `JobError::Interrupted` although nobody interrupted it ends as cancelled. A background job does this when what it worked for is gone.
+
 <Warning>
-Always check `ctx.check_interrupted()` in loops. This enables graceful shutdown and pause operations.
+Call `ctx.check_interrupt()` in every loop. A pause and the shutdown of the daemon wait for the next call. It tells of an interruption once, so return the error instead of going on.
 </Warning>
+
+### Pause or Cancel
+
+`check_interrupt` returns the same error for both. A job that keeps something for a resume, such as a half folder or an open transfer, asks which one it is before it cleans up:
+
+```rust
+if ctx.interruption() == Some(Interruption::Pause) {
+    // Store what a resume and a later cancel need.
+} else {
+    // Remove what is half done.
+}
+```
+
+The answer holds, so ask only when the job stops. The status of the job is no answer: it says `paused` until a cancel that came during the pause has ended the job. A job that keeps something also needs a branch in `JobManager::clean_up`, for a cancel that comes while it is paused.
 
 ## Dispatching Jobs
 
@@ -181,62 +223,54 @@ let result = handle.wait().await?;
 Job handles provide status monitoring and progress streaming:
 
 ```rust
-// Subscribe to status changes
-let mut status_rx = handle.status();
-while let Ok(status) = status_rx.recv().await {
-    match status {
-        JobStatus::Running => println!("Job started"),
-        JobStatus::Completed => break,
-        _ => {}
-    }
+// Follow the status
+let mut status = handle.subscribe_status();
+while !status.borrow().is_terminal() {
+    status.changed().await?;
 }
 
-// Stream progress updates
-let mut progress_rx = handle.progress();
-while let Ok(progress) = progress_rx.recv().await {
-    if let Some(count) = progress.count {
-        println!("Processed {}/{}", count.current, count.total);
-    }
+// Stream every progress report
+let mut reports = handle.subscribe_progress();
+while let Ok(progress) = reports.recv().await {
+    info!("{progress}");
 }
 ```
 
+A handle stays valid while its job is paused and resumed. After a restart, `get_job` gives a new one for a job that was resumed.
+
 ## Database Schema
 
-Jobs persist to a dedicated SQLite database (`jobs.db`) with three tables:
+Jobs persist to a dedicated SQLite database (`jobs.db`) in the folder of the library. A job type can opt out with `DynJob::should_persist`, and then a restart forgets it. The tables that matter here are:
 
 <ResponseField name="jobs" type="table">
-Active job records containing:
+One row per job until it is cancelled:
 <Expandable title="columns">
-<ResponseField name="id" type="UUID">
+<ResponseField name="id" type="TEXT">
 Unique job identifier
 </ResponseField>
 <ResponseField name="name" type="TEXT">
 Job type name for registry lookup
 </ResponseField>
-<ResponseField name="version" type="INTEGER">
-Schema version for migrations
-</ResponseField>
 <ResponseField name="status" type="TEXT">
-Current job state
+The state, as in the table above
 </ResponseField>
-<ResponseField name="data" type="BLOB">
-MessagePack serialized job state
+<ResponseField name="state" type="BLOB">
+The job as a MessagePack array: as dispatched, or as it was at its last pause
 </ResponseField>
-<ResponseField name="progress" type="BLOB">
-Latest progress snapshot
+<ResponseField name="progress_data" type="BLOB">
+Latest progress
 </ResponseField>
-<ResponseField name="metrics" type="TEXT">
-Performance statistics JSON
+<ResponseField name="error_message" type="TEXT">
+Why the job failed
+</ResponseField>
+<ResponseField name="action_context" type="BLOB">
+Who asked for the job, and with what input
 </ResponseField>
 </Expandable>
 </ResponseField>
 
-<ResponseField name="job_history" type="table">
-Completed jobs moved here for audit trails
-</ResponseField>
-
 <ResponseField name="job_checkpoints" type="table">
-Resumption checkpoints for long-running jobs
+What a job saved with `ctx.save_state` or `ctx.checkpoint_with_state` while it ran. A crash leaves the row as it was dispatched, so such a job reads its checkpoint first. Deleted when the job completes or is cancelled.
 </ResponseField>
 
 ## Advanced Features
@@ -275,7 +309,7 @@ keeps its checkpoint. See [Extensions](/docs/extensions/getting-started).
 
 The job system optimizes for throughput and resumability:
 
-- Progress updates batch at 2-second intervals
+- Progress reaches the row every 2 seconds and the clients at most every 100 ms
 - Checkpoints save incrementally
 - Database operations use prepared statements
 - Channels use bounded capacity to prevent memory growth
@@ -324,7 +358,7 @@ Jobs integrate with core WingDrive systems:
 
 **Task System**: Jobs execute as tasks with configurable priority. The executor handles work distribution across threads.
 
-**Event System**: State changes emit events for UI updates. Subscribe to `JOB_MANAGER_EVENTS` for notifications.
+**Event System**: State changes send the events of the table in [The Life of a Job](#the-life-of-a-job).
 
 **Action System**: User actions spawn jobs with audit context. The system tracks who initiated operations.
 
@@ -367,17 +401,15 @@ Process items in chunks for efficiency:
 const BATCH_SIZE: usize = 1000;
 
 for (batch_idx, chunk) in items.chunks(BATCH_SIZE).enumerate() {
-    if ctx.check_interrupted().await? {
-        self.batch_idx = batch_idx;
-        return Err(JobError::Interrupted);
-    }
-    
+    ctx.check_interrupt().await?;
+
     process_batch(chunk).await?;
-    
-    ctx.report_count_progress(
+    self.batch_idx = batch_idx + 1;
+
+    ctx.progress(Progress::count(
         batch_idx * BATCH_SIZE + chunk.len(),
         items.len()
-    ).await;
+    ));
     
     ctx.checkpoint().await?;
 }
@@ -421,21 +453,19 @@ ctx.wait_for_children(child_ids).await?;
 
 ## Debugging
 
-Enable file-based logging for troubleshooting:
+Every job with a row writes a plain-text log to `<library>/logs/<job id>.log`: its transitions, its progress and what it says with `ctx.log`. A job that is resumed, also after a restart, appends to the same file. The jobs of a protected library write none, because the file would name the files that the library encrypts.
 
-```rust
-std::env::set_var("WING_JOBS_FILE_LOG", "1");
-```
+`job_logging` in `wingdrive.json` sets it up:
 
-Logs write to `.wingdrive/jobs/{job_id}.log` with detailed execution traces.
+| Setting | Default | Effect |
+|---|---|---|
+| `max_file_size` | 10 MiB | The limit of one file in bytes. 0 means none, and anything below 2 KiB means 2 KiB. |
+| `include_debug` | off | Writes what a job says with `ctx.log_debug` too. |
+| `log_ephemeral_jobs` | off | Gives jobs without a row a log. |
 
-Monitor job metrics through the context:
+A file never passes its limit, however long its job runs. When the next line would, the middle is cut out. What is left is the beginning, up to a quarter of the limit, then a line that says how many lines are missing, then the newest quarter. The rest is room until the next cut. The new file replaces the old one in one step, so no line is lost without being counted, and a daemon that stops during a cut leaves a whole file. A single line that needs more than a quarter of the limit is shortened and says so. A cut needs room on the disk for a moment. When it fails, the daemon log says so once, the next lines of the job are dropped and counted, and the cut is tried again a minute later. A full disk is when jobs log most errors, and trying again for each of them would read the file every time.
 
-```rust
-let metrics = ctx.get_metrics();
-println!("Execution time: {}s", metrics.elapsed_seconds);
-println!("Memory used: {}MB", metrics.memory_mb);
-```
+A log that nothing wrote to for 7 days is deleted when its library opens, also that of a job that is still paused.
 
 <Danger>
 Never block the job executor thread. Use `tokio::task::spawn_blocking` for CPU-intensive work.

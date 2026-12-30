@@ -11,13 +11,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
-use tokio::sync::{oneshot, watch};
+use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use crate::context::CoreContext;
 use crate::domain::addressing::WingPath;
 use crate::infra::event::Event;
-use crate::infra::job::{generic_progress::GenericProgress, prelude::*};
+use crate::infra::job::{generic_progress::GenericProgress, lifecycle::Lifecycle, prelude::*};
 use crate::library::sharing::{self, ShareTarget, SharingDenied};
 use crate::ops::files::copy::strategy::{push_file_to_device, ReceiverRefused, SourceUnreadable};
 use crate::service::network::core::NetworkEvent;
@@ -295,7 +295,8 @@ struct Sending {
 	receiver_waits: bool,
 	/// Whether both devices can continue it later
 	resumable: bool,
-	job_status: watch::Receiver<JobStatus>,
+	/// Says why the job was interrupted. `None` when nothing of it runs.
+	life: Option<Arc<Lifecycle>>,
 	/// What the history lists, and how many of these the receiver confirmed
 	files: Vec<WingdropHistoryFile>,
 	delivered: usize,
@@ -576,8 +577,11 @@ impl Sending {
 /// Runs for every ending, as a cancelled job's future is dropped, not resumed.
 impl Drop for Sending {
 	fn drop(&mut self) {
+		// Asked whether it matters or not: a cancelled job that asked has ended its drop, and
+		// nobody ends it once more.
+		let interruption = self.life.as_ref().and_then(|life| life.interruption());
 		// The files are kept there, and the job may still continue.
-		if self.resumable && *self.job_status.borrow() == JobStatus::Paused {
+		if self.resumable && interruption == Some(Interruption::Pause) {
 			self.context.wingdrop.pause_outgoing(self.drop_id);
 			self.update(|drop| drop.state = WingdropOutgoingState::Paused);
 			return;
@@ -643,7 +647,7 @@ impl JobHandler for WingdropSendJob {
 			drop_id: self.drop_id,
 			receiver_waits: saved.is_some(),
 			resumable: saved.as_ref().is_some_and(|saved| saved.can_resume),
-			job_status: ctx.status(),
+			life: Some(Arc::clone(&ctx.life)),
 			files: Vec::new(),
 			delivered: saved.as_ref().map_or(0, |saved| saved.done),
 		};
@@ -1199,6 +1203,11 @@ impl WingdropSendJob {
 				return;
 			}
 		};
+		// A drop that the other device cannot continue ended when its job paused.
+		let state = context.wingdrop.outgoing_state(job.drop_id);
+		if state.is_some_and(|state| !state.is_active()) {
+			return;
+		}
 		// Ending it is what dropping the guard of a cancelled job does.
 		drop(Sending {
 			context: context.clone(),
@@ -1206,7 +1215,7 @@ impl WingdropSendJob {
 			drop_id: job.drop_id,
 			receiver_waits: true,
 			resumable: false,
-			job_status: watch::channel(JobStatus::Cancelled).1,
+			life: None,
 			files: Vec::new(),
 			delivered: 0,
 		});

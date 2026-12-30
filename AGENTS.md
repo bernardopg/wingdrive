@@ -932,7 +932,7 @@ It defines measurement, diagnostics, defect records, regression validation and P
 
 ### Log Files
 
-Job logs live in the `job_logs` directory in the data folder root.
+Each job writes `logs/<job id>.log` in the folder of its library (`<data folder>/libraries/<name>.winglibrary`).
 
 ### Daemon Restart
 

@@ -121,7 +121,7 @@ A file at the final path is always whole, and a row says "ready" only after the 
 
 Scratch folders are in `sidecars/.generating/{run}/`, where `{run}` is a new ID each time the app starts. A generation that fails or is cancelled deletes its folder. A killed app cannot, so opening the library deletes the folders of earlier runs.
 
-A cancelled job stops at its next file. It finishes the current one first.
+A cancelled job drops the file that it works on. See [How Fast a Cancel Is](/core/jobs#how-fast-a-cancel-is). A paused one finishes it first.
 
 ### Recipes
 

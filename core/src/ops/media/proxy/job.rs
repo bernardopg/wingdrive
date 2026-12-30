@@ -97,6 +97,7 @@ impl ProxyJob {
 impl Job for ProxyJob {
 	const NAME: &'static str = "proxy_generation";
 	const RESUMABLE: bool = true;
+	const CANCEL_BY_DROP: bool = true;
 	const DESCRIPTION: Option<&'static str> = Some("Generate video proxies for smooth playback");
 }
 

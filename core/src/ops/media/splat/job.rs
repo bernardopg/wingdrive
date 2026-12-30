@@ -85,6 +85,7 @@ impl GaussianSplatJob {
 impl Job for GaussianSplatJob {
 	const NAME: &'static str = "gaussian_splat";
 	const RESUMABLE: bool = true;
+	const CANCEL_BY_DROP: bool = true;
 	const DESCRIPTION: Option<&'static str> =
 		Some("Generate 3D Gaussian splats from images for view synthesis");
 }

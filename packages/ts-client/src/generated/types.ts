@@ -4210,17 +4210,6 @@ export type PhotosUploadInput = {
 	new_album_title?: string | null,
 };
 
-export type PingInput = {
-	message: string,
-	count?: number | null,
-};
-
-export type PingOutput = {
-	echo: string,
-	count: number,
-	extension_works: boolean,
-};
-
 /**  What a copy or move does with one source, given the conflict policy. */
 export type PlanDecision = 
 /**  Nothing is in the way. */
@@ -7331,7 +7320,6 @@ export type LibraryQuery =
   |  { type: 'tags.by_id'; input: GetTagByIdInput; output: GetTagByIdOutput }
   |  { type: 'tags.children'; input: GetTagChildrenInput; output: GetTagChildrenOutput }
   |  { type: 'tags.search'; input: SearchTagsInput; output: SearchTagsOutput }
-  |  { type: 'test.ping'; input: PingInput; output: PingOutput }
   |  { type: 'volumes.list'; input: VolumeListQueryInput; output: VolumeListOutput }
   |  { type: 'wings.get'; input: WingGetQueryInput; output: WingGetOutput }
   |  { type: 'wings.get_layout'; input: WingLayoutQueryInput; output: WingLayout }
@@ -7574,7 +7562,6 @@ export const WIRE_METHODS = {
     'tags.by_id': 'query:tags.by_id',
     'tags.children': 'query:tags.children',
     'tags.search': 'query:tags.search',
-    'test.ping': 'query:test.ping',
     'volumes.list': 'query:volumes.list',
     'wings.get': 'query:wings.get',
     'wings.get_layout': 'query:wings.get_layout',

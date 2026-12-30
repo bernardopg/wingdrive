@@ -9,7 +9,17 @@
 //! cargo test -p wing-core --test network_rpc_test -- --test-threads=1
 //! ```
 
-use std::{sync::Arc, time::Duration};
+#[macro_use]
+#[path = "helpers/erased_job.rs"]
+mod erased_job;
+
+use std::{
+	sync::{
+		atomic::{AtomicUsize, Ordering},
+		Arc,
+	},
+	time::Duration,
+};
 
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
@@ -17,7 +27,17 @@ use tempfile::TempDir;
 use uuid::Uuid;
 use wing_core::{
 	domain::addressing::WingPath,
-	infra::{daemon::rpc::RpcServer, sync::NetworkTransport},
+	infra::{
+		daemon::rpc::RpcServer,
+		job::{
+			context::JobContext,
+			error::JobResult,
+			output::JobOutput,
+			traits::{DynJob, Job, JobHandler},
+			types::JobStatus,
+		},
+		sync::NetworkTransport,
+	},
 	library::SharingPolicy,
 	ops::files::delete::{strategy::FileDeleteMessage, DeleteMode},
 	service::network::{
@@ -2032,6 +2052,166 @@ async fn a_paused_drop_refuses_a_file_that_changed() -> Result<()> {
 			"the partial file stays"
 		);
 		tokio::time::sleep(Duration::from_millis(20)).await;
+	}
+	Ok(())
+}
+
+/// Keeps a worker busy until it is cancelled or paused.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct BusyJob;
+
+/// How many workers run a `BusyJob`.
+static BUSY: AtomicUsize = AtomicUsize::new(0);
+
+impl Job for BusyJob {
+	const NAME: &'static str = "test_busy_job";
+}
+
+impl DynJob for BusyJob {
+	fn job_name(&self) -> &'static str {
+		Self::NAME
+	}
+}
+
+#[async_trait::async_trait]
+impl JobHandler for BusyJob {
+	type Output = JobOutput;
+
+	async fn run(&mut self, ctx: JobContext<'_>) -> JobResult<JobOutput> {
+		BUSY.fetch_add(1, Ordering::SeqCst);
+		loop {
+			ctx.check_interrupt().await?;
+			tokio::time::sleep(Duration::from_millis(10)).await;
+		}
+	}
+}
+
+erased_job!(BusyJob);
+
+/// Nothing of a job runs while it waits for a worker, so nothing of it could tell the receiver
+/// that it was cancelled.
+#[tokio::test]
+async fn the_receiver_hears_of_the_cancel_of_a_resumed_drop_that_waits() -> Result<()> {
+	let drops = drops().await?;
+	let library = drops
+		.alice
+		.core
+		.libraries
+		.get_library(drops.library)
+		.await
+		.unwrap();
+	let control = |request: &'static str, job: Value| {
+		RpcServer::execute_json_operation(
+			match request {
+				"pause" => "action:jobs.pause.input",
+				"resume" => "action:jobs.resume.input",
+				_ => "action:jobs.cancel.input",
+			},
+			Some(drops.library),
+			json!({ "job_id": job }),
+			&drops.alice.core,
+		)
+	};
+	let file = drops.outbox.path().join("halfway.bin");
+	std::fs::File::create(&file)?.set_len(2 << 30)?;
+	let id = drops.send_until(&file, 1 << 20).await?;
+	let sent = outgoing_in_state(&drops.alice.core, "sending").await?;
+	assert_eq!(sent["drop_id"], id);
+	let job = sent["job_id"].clone();
+	let answer = control("pause", job.clone())
+		.await
+		.map_err(anyhow::Error::msg)?;
+	assert_eq!(answer["success"], true);
+	outgoing_in_state(&drops.alice.core, "paused").await?;
+
+	// Every worker gets one of these, however many jobs went before.
+	let workers = std::thread::available_parallelism()?.get().div_ceil(2);
+	for _ in 0..2 * workers {
+		library.jobs().dispatch(BusyJob).await?;
+	}
+	let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+	while BUSY.load(Ordering::SeqCst) < (std::thread::available_parallelism()?.get() / 2).max(1) {
+		anyhow::ensure!(tokio::time::Instant::now() < deadline, "a worker is free");
+		tokio::time::sleep(Duration::from_millis(10)).await;
+	}
+
+	let answer = control("resume", job.clone())
+		.await
+		.map_err(anyhow::Error::msg)?;
+	assert_eq!(answer["success"], true);
+	let info = library
+		.jobs()
+		.get_job_info(serde_json::from_value(job.clone())?)
+		.await?
+		.unwrap();
+	assert_eq!(serde_json::to_value(info.status)?, "queued");
+	let answer = control("cancel", job).await.map_err(anyhow::Error::msg)?;
+	assert_eq!(answer["success"], true);
+	let sent = outgoing_in_state(&drops.alice.core, "cancelled").await?;
+	assert_eq!(
+		(&sent["drop_id"], &sent["cause"]),
+		(&id, &json!("sender_cancelled"))
+	);
+	let received = incoming_in_state(&drops.bob.core, "cancelled", "halfway.bin").await?;
+	assert_eq!(received["offer"]["id"], id);
+	assert_eq!(received["cause"], "sender_cancelled");
+
+	// A drop that no worker took yet has offered nothing, so there is nobody to tell.
+	let small = drops.outbox.path().join("small.txt");
+	std::fs::write(&small, "small")?;
+	let job = send_drop(&drops.alice, drops.library, drops.bob_id, &small).await?;
+	let answer = control("cancel", job["id"].clone())
+		.await
+		.map_err(anyhow::Error::msg)?;
+	assert_eq!(answer["success"], true);
+	let known = |drops: Value| drops.as_array().map_or(0, Vec::len);
+	let query = "query:network.wingdrop.outgoing";
+	assert_eq!(known(rpc(&drops.alice.core, query, Value::Null).await?), 1);
+	let query = "query:network.wingdrop.incoming";
+	assert_eq!(known(rpc(&drops.bob.core, query, Value::Null).await?), 1);
+	Ok(())
+}
+
+/// The cancel comes while the job stops for its pause. Either the job ends its drop, or the job
+/// manager does it afterwards.
+#[tokio::test]
+async fn a_drop_that_is_cancelled_with_its_pause_ends_once() -> Result<()> {
+	let drops = drops().await?;
+	let library = drops
+		.alice
+		.core
+		.libraries
+		.get_library(drops.library)
+		.await
+		.unwrap();
+	let file = drops.outbox.path().join("halfway.bin");
+	std::fs::File::create(&file)?.set_len(2 << 30)?;
+	let id = drops.send_until(&file, 1 << 20).await?;
+	let sent = outgoing_in_state(&drops.alice.core, "sending").await?;
+	let job = serde_json::from_value(sent["job_id"].clone())?;
+
+	let jobs = library.jobs();
+	let handle = jobs.get_job(job).await.unwrap();
+	let cancel = async {
+		while handle.status() != JobStatus::Paused {
+			tokio::task::yield_now().await;
+		}
+		jobs.cancel_job(job).await
+	};
+	let (_, cancelled) = tokio::join!(jobs.pause_job(job), cancel);
+	cancelled?;
+
+	let sent = outgoing_in_state(&drops.alice.core, "cancelled").await?;
+	assert_eq!(
+		(&sent["drop_id"], &sent["cause"]),
+		(&id, &json!("sender_cancelled"))
+	);
+	let received = incoming_in_state(&drops.bob.core, "cancelled", "halfway.bin").await?;
+	assert_eq!(received["offer"]["id"], id);
+	assert_eq!(received["cause"], "sender_cancelled");
+	for core in [&drops.alice.core, &drops.bob.core] {
+		let ended = history(core).await?;
+		assert_eq!(ended.len(), 1, "{ended:?}");
 	}
 	Ok(())
 }

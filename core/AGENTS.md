@@ -103,5 +103,5 @@ crate::register_core_action!(LibraryCreateAction, "libraries.create");
 
 ## Debug Instructions
 
-- You can view the logs of a job in the job_logs directory in the root of the data folder
+- You can view the log of a job in `logs/<job id>.log` in the folder of its library
 - When testing the CLI, after compiling you must first use the `restart` command to ensure the WingDrive daemon is using the latest build.

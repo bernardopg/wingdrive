@@ -114,6 +114,7 @@ impl ThumbstripJob {
 impl Job for ThumbstripJob {
 	const NAME: &'static str = "thumbstrip_generation";
 	const RESUMABLE: bool = true;
+	const CANCEL_BY_DROP: bool = true;
 	const DESCRIPTION: Option<&'static str> =
 		Some("Generate video thumbstrips (storyboard thumbnails)");
 }

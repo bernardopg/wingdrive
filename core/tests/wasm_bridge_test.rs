@@ -8,7 +8,7 @@ use std::{path::Path, time::Duration};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 use uuid::Uuid;
-use wing_core::infra::extension::PluginError;
+use wing_core::infra::{extension::PluginError, job::error::JobError};
 
 #[path = "helpers/wasm_guest.rs"]
 mod wasm_guest;
@@ -442,7 +442,12 @@ fn nothing_is_read_after_a_revocation_even_by_a_running_job() {
 		let mut job = host.dispatch("fetches-late:run", json!("")).await;
 		assert_eq!(job.progress().await, "reading");
 		assert!(revoke(&host, "fetches-late").await);
-		host.library.jobs().pause_job(job.id).await.unwrap();
+		// The guest completes instead of pausing, and the pause says so.
+		let refused = host.library.jobs().pause_job(job.id).await;
+		assert!(
+			matches!(refused, Err(JobError::InvalidState(_))),
+			"{refused:?}"
+		);
 		job.finish().await.unwrap();
 		host.stop().await;
 	});

@@ -174,8 +174,25 @@ impl SidecarManager {
 	}
 
 	/// Gives up on a draft and marks its request as failed.
+	///
+	/// The files go first, so nothing is left of them once a client reads that it failed. The
+	/// claim is held until then, or this would mark the next request for the same sidecar.
 	pub async fn abandon(&self, library: &Library, draft: SidecarDraft) {
-		self.record_failure(library, &draft.content_uuid, &draft.kind, &draft.variant)
+		let SidecarDraft {
+			content_uuid,
+			kind,
+			variant,
+			scratch,
+			claim: _claim,
+			..
+		} = draft;
+		let folder = scratch.path().to_path_buf();
+		match tokio::task::spawn_blocking(move || scratch.close()).await {
+			Ok(Ok(())) => {}
+			Ok(Err(e)) => warn!("Cannot remove {}: {e}", folder.display()),
+			Err(e) => warn!("Cannot remove {}: {e}", folder.display()),
+		}
+		self.record_failure(library, &content_uuid, &kind, &variant)
 			.await;
 	}
 

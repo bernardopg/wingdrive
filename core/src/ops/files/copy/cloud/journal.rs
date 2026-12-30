@@ -238,7 +238,7 @@ impl<'a> TransferJournal<'a> {
 
 	/// Whether a stopped job goes on later. Otherwise it was cancelled.
 	pub(super) fn is_paused(&self) -> bool {
-		matches!(self.keeper, Keeper::Job(ctx) if *ctx.status().borrow() == JobStatus::Paused)
+		matches!(self.keeper, Keeper::Job(ctx) if ctx.interruption() == Some(Interruption::Pause))
 	}
 
 	/// What the earlier run did with `source`.
