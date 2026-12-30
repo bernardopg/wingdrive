@@ -725,12 +725,16 @@ The framework provides comprehensive test helpers in `core/tests/helpers/`:
 
 ### Interrupting a daemon during a test
 
-When you add a location over RPC, keep the `job_id` from `locations.add`.
-Files can appear in `files.by_path` while the indexer is still running.
-Before you kill the daemon to test another job, wait for that ID in
-`jobs.list` to show `completed` with a `completed_at` timestamp.
-Otherwise the indexer can also appear as paused after restart.
-See `core/tests/sidecar_kill_test.rs` for an example.
+Keep the job IDs that each action returns. In `core/tests/sidecar_kill_test.rs`,
+the generators need the file and content IDs from `files.by_path`. Those IDs can
+be ready while the indexer is still running. After restart, check the paused
+media jobs against the IDs from the splat and thumbnail requests. The only
+other job that may be paused is the one returned by `locations.add`. Resume
+every interrupted job and check the results.
+
+With a single worker, a blocked splat keeps the thumbnail decoder in the queue.
+The test interrupts the splat and proxy first, then restarts the daemon to
+interrupt the decoder. With two or more workers it interrupts all three at once.
 
 ### Test Volumes
 
