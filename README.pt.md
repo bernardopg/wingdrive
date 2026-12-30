@@ -45,15 +45,18 @@
 
 O WingDrive reúne pastas locais, discos externos e volumes de nuvem em uma biblioteca. O índice guarda informações sobre os arquivos e mantém os originais no lugar. Você pode pesquisar e organizar arquivos locais sem uma conta do WingDrive.
 
-## Novidades da versão 3.19.0
+## Novidades da versão 3.21.0
 
-- **Política de compartilhamento.** Decida o que pode sair de cada biblioteca. Uma biblioteca com senha não compartilha nada até você escolher, então escolha depois de atualizar.
-- **Backups.** Exporte uma biblioteca inteira com um comando e restaure sem rede.
-- **Fontes.** Vá de um comentário à issue dele, ou de uma nota às que apontam para ela. A busca encontra palavras enquanto você digita.
-- **Discos.** Desconectar um disco mantém as localizações, o índice e as tags dele. O WingDrive diz quanta certeza tem sobre o tipo de um disco.
-- **Processadores antigos.** O WingDrive roda em processadores de 64 bits sem SSE4.1.
+- **Acesso à biblioteca.** O pareamento por si só já não dá acesso. Escolha quais dispositivos podem consultar ou editar cada biblioteca.
+- **Proteção dos arquivos.** Confira o que será copiado para outro disco. O WingDrive só conta a segunda cópia depois de verificá-la e atualizar o índice.
+- **Troca de disco.** Compare o disco novo com o índice e confira as diferenças antes de aceitar a substituição.
+- **Transferências.** Pause cópias na nuvem e retome de onde parou.
 
-[Artigo](https://wingdrive.org/pt/blog/wingdrive-3-19-0/) · [Guia técnico em inglês](docs/releases/3.19.0.md) · [Histórico](CHANGELOG.md)
+Se várias instâncias usam a mesma pasta de biblioteca, pare todas, atualize-as juntas e reinicie-as. Use a mesma versão do daemon, da CLI, do servidor e do aplicativo de desktop.
+
+Ao atualizar da versão 3.20.0 ou anterior, [escolha quem gerencia cada biblioteca compartilhada](https://wingdrive.org/pt/docs/devices/#depois-de-atualizar-da-versão-320-ou-anterior). Antes de aceitar, confira se os códigos coincidem nos dois dispositivos. Mantenha o gerente disponível. Se você perder o único gerente, não poderá alterar as permissões. Dispositivos que ainda usam a versão antiga continuam dando acesso a todos os dispositivos pareados.
+
+[Notas da versão](https://github.com/bernardopg/wingdrive/releases/tag/v3.21.0) · [Histórico](CHANGELOG.md)
 
 > **Alpha.** Linux, Windows e Android são suportados. macOS e iPhone estão em prévia. Veja abaixo as condições de assinatura e instalação.
 
