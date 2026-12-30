@@ -328,14 +328,16 @@ fn read_root(root: &Path) -> io::Result<Option<Seen>> {
 		return Ok(None);
 	};
 	let real = root.canonicalize()?;
-	// Only local disks carry the file, and asking a share can take forever.
-	let local = |mount: &Mount| mount.is_local_disk.then(|| table.with_serial(mount));
-	let disk = |mount: &Mount| Disk {
-		point: mount.point.clone(),
-		id: mount
-			.is_local_disk
-			.then(|| volume_id(&mount.point))
-			.flatten(),
+	let with_disk = |mount: &Mount| {
+		let disk = Disk {
+			point: mount.point.clone(),
+			// Only local disks carry the file, and asking a share can take forever.
+			id: mount
+				.is_local_disk
+				.then(|| volume_id(&mount.point))
+				.flatten(),
+		};
+		(mount.clone(), disk)
 	};
 	let mount = table
 		.holder(&real)
@@ -343,13 +345,18 @@ fn read_root(root: &Path) -> io::Result<Option<Seen>> {
 	if table.lost_its_device(mount) {
 		return Err(io::Error::other("its disk was removed"));
 	}
+	let with_serial = |(mount, disk): (Mount, Disk)| (table.with_serial(&mount), disk);
 	Ok(Some(Seen {
 		// Its folder has just answered, so this asks also when it is a share.
-		root: (table.with_serial(mount), disk(mount)),
+		root: with_serial(with_disk(mount)),
 		nested: table
 			.below(&real)
 			.filter(|mount| !table.lost_its_device(mount))
-			.map(|mount| (local(mount).unwrap_or_else(|| mount.clone()), disk(mount)))
+			.map(with_disk)
+			.map(|seen| match seen.0.is_local_disk {
+				true => with_serial(seen),
+				false => seen,
+			})
 			.collect(),
 	}))
 }

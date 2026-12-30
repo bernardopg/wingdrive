@@ -74,6 +74,27 @@ impl MountTable {
 				.is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
 	}
 
+	/// A filesystem mounted over a folder hides the ones mounted below that folder before.
+	fn is_reachable(&self, mount: &Mount) -> bool {
+		let mut current = mount;
+		for _ in 0..self.mounts.len() {
+			let hidden = self.mounts.iter().any(|other| {
+				other.id != current.id
+					&& other.parent == current.parent
+					&& other.point != current.point
+					&& current.point.starts_with(&other.point)
+			});
+			if hidden {
+				return false;
+			}
+			match self.mounts.iter().find(|other| other.id == current.parent) {
+				Some(parent) if parent.id != current.id => current = parent,
+				_ => return true,
+			}
+		}
+		true
+	}
+
 	/// `mount` with a number that no other mount gets until the computer restarts.
 	///
 	/// A disk that takes the mount point of another one can also get its mount ID and its device
@@ -96,27 +117,6 @@ impl MountTable {
 		let number = std::fs::read_to_string(device.join("diskseq"))
 			.or_else(|_| std::fs::read_to_string(device.join("../diskseq")));
 		number.ok()?.trim().parse().ok()
-	}
-
-	/// A filesystem mounted over a folder hides the ones mounted below that folder before.
-	fn is_reachable(&self, mount: &Mount) -> bool {
-		let mut current = mount;
-		for _ in 0..self.mounts.len() {
-			let hidden = self.mounts.iter().any(|other| {
-				other.id != current.id
-					&& other.parent == current.parent
-					&& other.point != current.point
-					&& current.point.starts_with(&other.point)
-			});
-			if hidden {
-				return false;
-			}
-			match self.mounts.iter().find(|other| other.id == current.parent) {
-				Some(parent) if parent.id != current.id => current = parent,
-				_ => return true,
-			}
-		}
-		true
 	}
 }
 
@@ -336,23 +336,6 @@ not a mount
 		assert_eq!(table.below(Path::new("/Volumes")).count(), 1);
 	}
 
-	#[test]
-	fn a_pulled_disk_is_noticed_while_its_mount_is_still_there() {
-		let devices = tempfile::tempdir().unwrap();
-		let mut table = table(DISKS);
-		table.block_devices = devices.path().to_owned();
-		let usb = table.holder(Path::new("/media/ana/My Drive")).unwrap();
-		let share = table.holder(Path::new("/home/ana/nas")).unwrap();
-
-		// An empty or missing folder says nothing about devices.
-		assert!(!table.lost_its_device(usb));
-		std::fs::create_dir(devices.path().join("254:0")).unwrap();
-		assert!(table.lost_its_device(usb));
-		assert!(!table.lost_its_device(share));
-		std::fs::create_dir(devices.path().join("8:17")).unwrap();
-		assert!(!table.lost_its_device(usb));
-	}
-
 	/// Before Linux 6.8 the disk says whether it is another one: on its own when the whole disk
 	/// is mounted, through its folder when a partition is.
 	#[cfg(unix)]
@@ -382,6 +365,23 @@ not a mount
 		assert_ne!(first, second);
 		let share = table.holder(Path::new("/home/ana/nas")).unwrap();
 		assert_eq!(table.with_serial(share), *share);
+	}
+
+	#[test]
+	fn a_pulled_disk_is_noticed_while_its_mount_is_still_there() {
+		let devices = tempfile::tempdir().unwrap();
+		let mut table = table(DISKS);
+		table.block_devices = devices.path().to_owned();
+		let usb = table.holder(Path::new("/media/ana/My Drive")).unwrap();
+		let share = table.holder(Path::new("/home/ana/nas")).unwrap();
+
+		// An empty or missing folder says nothing about devices.
+		assert!(!table.lost_its_device(usb));
+		std::fs::create_dir(devices.path().join("254:0")).unwrap();
+		assert!(table.lost_its_device(usb));
+		assert!(!table.lost_its_device(share));
+		std::fs::create_dir(devices.path().join("8:17")).unwrap();
+		assert!(!table.lost_its_device(usb));
 	}
 
 	#[cfg(target_os = "linux")]
