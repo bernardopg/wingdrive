@@ -10,7 +10,7 @@ macro_rules! execute_action {
 			.core
 			.action(&input, Some(library_id))
 			.await
-			.map_err(|e| $crate::util::error::improve_core_error(e.to_string()))?;
+			.map_err($crate::util::error::improve_core_error)?;
 
 		// Deserialize the JSON response to the expected type
 		serde_json::from_value(json_response).map_err(|e| {
@@ -31,7 +31,7 @@ macro_rules! execute_core_action {
 			.core
 			.action(&input, None)
 			.await
-			.map_err(|e| $crate::util::error::improve_core_error(e.to_string()))?;
+			.map_err($crate::util::error::improve_core_error)?;
 
 		// Deserialize the JSON response to the expected type
 		serde_json::from_value(json_response).map_err(|e| {
@@ -53,7 +53,7 @@ macro_rules! execute_query {
 			.core
 			.query(&input, Some(library_id))
 			.await
-			.map_err(|e| $crate::util::error::improve_core_error(e.to_string()))?;
+			.map_err($crate::util::error::improve_core_error)?;
 
 		// Deserialize the JSON response to the expected type
 		serde_json::from_value(json_response).map_err(|e| {
@@ -74,7 +74,7 @@ macro_rules! execute_query_in {
 			.core
 			.query(&input, Some($library_id))
 			.await
-			.map_err(|e| $crate::util::error::improve_core_error(e.to_string()))?;
+			.map_err($crate::util::error::improve_core_error)?;
 
 		serde_json::from_value(json_response).map_err(|e| {
 			$crate::util::error::CliError::SerializationError(format!(
@@ -94,7 +94,7 @@ macro_rules! execute_core_query {
 			.core
 			.query(&input, None)
 			.await
-			.map_err(|e| $crate::util::error::improve_core_error(e.to_string()))?;
+			.map_err($crate::util::error::improve_core_error)?;
 
 		// Deserialize the JSON response to the expected type
 		serde_json::from_value(json_response).map_err(|e| {

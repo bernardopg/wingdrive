@@ -11,13 +11,69 @@ mod helpers;
 
 use std::time::Duration;
 
-use anyhow::Result;
-use helpers::IndexingHarnessBuilder;
-use sea_orm::{sea_query::Expr, EntityTrait, TransactionTrait};
-use wing_core::{
-	infra::db::{begin_write, entities},
-	location::IndexMode,
+use anyhow::{Context, Result};
+use helpers::{IndexingHarness, IndexingHarnessBuilder, LocationHandle};
+use sea_orm::{
+	sea_query::Expr, ConnectionTrait, DbBackend, EntityTrait, Statement, TransactionTrait,
 };
+use wing_core::{
+	domain::addressing::WingPath,
+	infra::{
+		action::LibraryAction,
+		db::{begin_write, entities},
+		job::types::JobStatus,
+	},
+	location::IndexMode,
+	ops::{
+		indexing::IndexerJob,
+		locations::rescan::action::{LocationRescanAction, LocationRescanInput},
+	},
+};
+
+/// Limit for one indexing job.
+const LIMIT: Duration = Duration::from_secs(60);
+
+/// Scans one folder of a location, as the watcher and folder actions do.
+async fn scan_folder(
+	harness: &IndexingHarness,
+	location: &LocationHandle<'_>,
+	folder: &str,
+) -> Result<()> {
+	let path = WingPath::local(location.path.join(folder));
+	let job = IndexerJob::shallow(location.uuid, path);
+	let handle = harness.library.jobs().dispatch(job).await?;
+	tokio::time::timeout(LIMIT, handle.wait()).await??;
+	Ok(())
+}
+
+/// The names below the root folder of a location, sorted.
+async fn indexed_names(location: &LocationHandle<'_>) -> Result<Vec<String>> {
+	let mut names: Vec<_> = location
+		.get_all_entries()
+		.await?
+		.into_iter()
+		.filter(|entry| Some(entry.id) != location.entry_id)
+		.map(|entry| match entry.extension {
+			Some(extension) => format!("{}.{extension}", entry.name),
+			None => entry.name,
+		})
+		.collect();
+	names.sort();
+	names.dedup();
+	Ok(names)
+}
+
+/// Deletes everything inside the folder of a location, and leaves the folder.
+fn empty(location: &LocationHandle<'_>) -> Result<()> {
+	for entry in std::fs::read_dir(&location.path)? {
+		let path = entry?.path();
+		match path.is_dir() {
+			true => std::fs::remove_dir_all(path)?,
+			false => std::fs::remove_file(path)?,
+		}
+	}
+	Ok(())
+}
 
 #[tokio::test]
 async fn test_basic_indexing() -> Result<()> {
@@ -817,4 +873,238 @@ async fn indexing_action_queues_one_job_per_path_and_rejects_an_empty_request() 
 
 	harness.shutdown().await?;
 	Ok(())
+}
+
+/// A scan of one folder read the size, dates and inode of that folder and wrote them to the
+/// root entry of the location.
+#[cfg(unix)]
+#[tokio::test]
+async fn scanning_a_folder_leaves_the_root_entry_alone() -> Result<()> {
+	use std::os::unix::fs::MetadataExt;
+
+	let harness = IndexingHarnessBuilder::new("subfolder_root_entry")
+		.disable_watcher()
+		.build()
+		.await?;
+	let location = harness.create_test_location("root").await?;
+	location.write_file("sub/a.txt", "a").await?;
+	let handle = location.index("Root", IndexMode::Shallow).await?;
+	let entry = async |path: &std::path::Path| -> Result<entities::entry::Model> {
+		let inode = path.metadata()?.ino() as i64;
+		let entries = handle.get_all_entries().await?;
+		let found = entries.into_iter().find(|entry| entry.inode == Some(inode));
+		found.with_context(|| format!("no entry has the inode of {}", path.display()))
+	};
+	let root = entry(&handle.path).await?;
+	assert_eq!(Some(root.id), handle.entry_id);
+
+	// The new time tells the folder from the root, whose size is often the same.
+	let sub = handle.path.join("sub");
+	handle.write_file("sub/b.txt", "b").await?;
+	let time = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+	std::fs::File::open(&sub)?.set_modified(time)?;
+	scan_folder(&harness, &handle, "sub").await?;
+
+	assert_eq!(indexed_names(&handle).await?, ["a.txt", "b.txt", "sub"]);
+	let after = entry(&handle.path).await?;
+	assert_eq!(after.id, root.id);
+	assert_eq!(
+		(after.size, after.modified_at, after.created_at),
+		(root.size, root.modified_at, root.created_at)
+	);
+	let folder = entry(&sub).await?;
+	assert_eq!(folder.name, "sub");
+	assert_eq!(folder.modified_at, time.into(), "the folder is up to date");
+	harness.shutdown().await
+}
+
+/// A scan that found nothing returned early and kept every entry of the files that were deleted.
+#[tokio::test]
+async fn rescanning_an_emptied_location_removes_its_entries() -> Result<()> {
+	let harness = IndexingHarnessBuilder::new("emptied_location")
+		.disable_watcher()
+		.build()
+		.await?;
+	let location = harness.create_test_location("root").await?;
+	location.write_file("a.txt", "a").await?;
+	location.write_file("sub/deep/b.txt", "bb").await?;
+	location.write_file("sub/c.txt", "ccc").await?;
+	let handle = location.index("Root", IndexMode::Shallow).await?;
+	let db = harness.library.db().conn();
+
+	// One folder first: the scan covers only that one.
+	std::fs::remove_file(handle.path.join("sub").join("c.txt"))?;
+	std::fs::remove_dir_all(handle.path.join("sub").join("deep"))?;
+	scan_folder(&harness, &handle, "sub").await?;
+	assert_eq!(indexed_names(&handle).await?, ["a.txt", "sub"]);
+
+	empty(&handle)?;
+	handle.reindex().await?;
+	assert!(indexed_names(&handle).await?.is_empty());
+	let root = entities::entry::Entity::find_by_id(handle.entry_id.context("no root")?)
+		.one(db)
+		.await?
+		.context("the root went too")?;
+	assert_eq!(
+		(root.aggregate_size, root.file_count, root.child_count),
+		(0, 0, 0)
+	);
+	// Paired devices learn about the deletions from these.
+	let tombstones = entities::device_state_tombstone::Entity::find()
+		.all(db)
+		.await?;
+	assert_eq!(tombstones.len(), 5);
+
+	// The location goes on.
+	handle.write_file("back.txt", "back").await?;
+	handle.reindex().await?;
+	assert_eq!(indexed_names(&handle).await?, ["back.txt"]);
+	harness.shutdown().await
+}
+
+/// An empty folder is also what a missing disk leaves behind. A location without a record of its
+/// disk, from before WATCH-009 or on a system without a mount table, loses entries only when the
+/// folder is the one that was indexed.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_empty_folder_that_is_not_the_indexed_one_keeps_the_entries() -> Result<()> {
+	use std::os::unix::fs::MetadataExt;
+
+	let harness = IndexingHarnessBuilder::new("empty_other_folder")
+		.disable_watcher()
+		.build()
+		.await?;
+	let location = harness.create_test_location("root").await?;
+	location.write_file("a.txt", "a").await?;
+	location.write_file("sub/b.txt", "b").await?;
+	let handle = location.index("Root", IndexMode::Shallow).await?;
+	let db = harness.library.db().conn();
+	let set = async |query: &str, value: Option<i64>| -> Result<()> {
+		db.execute_raw(Statement::from_sql_and_values(
+			DbBackend::Sqlite,
+			query,
+			[value.into()],
+		))
+		.await?;
+		Ok(())
+	};
+	let forget_disk = "UPDATE location_watcher_state SET mounts = ?";
+	let folder = "UPDATE entries SET inode = ? WHERE parent_id IS NULL";
+	let real = handle.path.metadata()?.ino() as i64;
+
+	empty(&handle)?;
+	set(forget_disk, None).await?;
+	set(folder, Some(real + 1)).await?;
+	// Neither the first scan nor a later one may take the empty folder for the location.
+	for _ in 0..2 {
+		let error = handle.reindex().await.unwrap_err().to_string();
+		assert!(error.contains("is empty"), "{error}");
+		assert_eq!(indexed_names(&handle).await?, ["a.txt", "b.txt", "sub"]);
+	}
+	let tombstones = entities::device_state_tombstone::Entity::find()
+		.all(db)
+		.await?;
+	assert!(tombstones.is_empty(), "peers were told to delete");
+
+	// The folder that was indexed is really empty.
+	set(folder, Some(real)).await?;
+	handle.reindex().await?;
+	assert!(indexed_names(&handle).await?.is_empty());
+	harness.shutdown().await
+}
+
+/// Only new and changed files were queued for hashing, so the ones a shallow scan had recorded
+/// stayed without a content identity.
+#[tokio::test]
+async fn a_rescan_with_a_deeper_mode_hashes_files_that_did_not_change() -> Result<()> {
+	let harness = IndexingHarnessBuilder::new("deeper_mode")
+		.disable_watcher()
+		.build()
+		.await?;
+	let location = harness.create_test_location("root").await?;
+	location.write_file("a.txt", "a").await?;
+	location.write_file("sub/b.txt", "b").await?;
+	location.write_file("empty.txt", "").await?;
+	let handle = location.index("Root", IndexMode::Shallow).await?;
+	let hashed = async || -> Result<Vec<String>> {
+		let mut names: Vec<_> = handle
+			.get_all_entries()
+			.await?
+			.into_iter()
+			.filter(|entry| entry.content_id.is_some())
+			.map(|entry| entry.name)
+			.collect();
+		names.sort();
+		Ok(names)
+	};
+	handle.reindex().await?;
+	assert!(hashed().await?.is_empty(), "a shallow scan hashes nothing");
+
+	entities::location::Entity::update_many()
+		.col_expr(
+			entities::location::Column::IndexMode,
+			Expr::value("content"),
+		)
+		.exec(harness.library.db().conn())
+		.await?;
+	handle.reindex().await?;
+	assert_eq!(hashed().await?, ["a", "b"]);
+	harness.shutdown().await
+}
+
+/// The first scan of a location without policies used the built-in rules, so the next one, with
+/// the rules of the library, added or removed files that nobody had touched.
+#[tokio::test]
+async fn the_first_scan_uses_the_rules_of_the_library() -> Result<()> {
+	let harness = IndexingHarnessBuilder::new("library_rules")
+		.disable_watcher()
+		.build()
+		.await?;
+	harness
+		.library
+		.update_config(|config| {
+			config.settings.indexer.no_hidden = true;
+			config.settings.indexer.no_dev_dirs = false;
+		})
+		.await?;
+	let location = harness.create_test_location("root").await?;
+	location.write_file("a.txt", "a").await?;
+	location.write_file(".hidden", "b").await?;
+	location.write_file("node_modules/c.js", "c").await?;
+	let handle = location.index("Root", IndexMode::Shallow).await?;
+	let expected = ["a.txt", "c.js", "node_modules"];
+	assert_eq!(indexed_names(&handle).await?, expected, "first scan");
+
+	let rescan = LocationRescanAction::new(LocationRescanInput {
+		location_id: handle.uuid,
+		full_rescan: false,
+	});
+	let output = rescan
+		.execute(harness.library.clone(), harness.core.context.clone())
+		.await?;
+	let jobs = harness.library.jobs();
+	tokio::time::timeout(LIMIT, async {
+		loop {
+			let job = jobs.get_job_info(output.job_id).await?;
+			let status = job.context("the rescan is not listed")?.status;
+			if status.is_terminal() {
+				anyhow::ensure!(
+					status == JobStatus::Completed,
+					"the rescan ended {status:?}"
+				);
+				return Ok(());
+			}
+			tokio::time::sleep(Duration::from_millis(50)).await;
+		}
+	})
+	.await??;
+	assert_eq!(indexed_names(&handle).await?, expected, "rescan");
+
+	// Scans of a single folder, by the watcher or an action, follow the same rules.
+	handle.write_file("node_modules/lib/d.js", "d").await?;
+	handle.write_file("node_modules/.cache", "e").await?;
+	scan_folder(&harness, &handle, "node_modules").await?;
+	let expected = ["a.txt", "c.js", "d.js", "lib", "node_modules"];
+	assert_eq!(indexed_names(&handle).await?, expected, "folder scan");
+	harness.shutdown().await
 }

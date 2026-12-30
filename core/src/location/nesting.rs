@@ -221,6 +221,11 @@ impl Boundaries {
 				.any(|parent| self.0.contains(parent))
 	}
 
+	/// Leaves the nested roots of `other` alone too.
+	pub(crate) fn extend(&mut self, other: Self) {
+		self.0.extend(other.0);
+	}
+
 	/// Follows a folder found at a new path during the scan.
 	pub fn moved(&mut self, from: &Path, to: &Path) {
 		if self.0.iter().any(|path| path.starts_with(from)) {
@@ -302,6 +307,42 @@ pub(crate) async fn folder_entry<C: ConnectionTrait>(
 	))
 	.one(db)
 	.await
+}
+
+/// The entry of the folder at `path` in the tree below `root`, or `root` itself.
+///
+/// Two devices can hold the same path, so the path alone finds the folder of either.
+pub(crate) async fn folder_below<C: ConnectionTrait>(
+	db: &C,
+	root: i32,
+	path: &Path,
+) -> Result<Option<i32>, DbErr> {
+	let path = path.to_string_lossy();
+	// Cloud listings store folders with and without the trailing slash.
+	let other = match path.contains("://") && !path.ends_with('/') {
+		true => format!("{path}/"),
+		false => path.to_string(),
+	};
+	db.query_one_raw(sql(
+		"SELECT dp.entry_id FROM directory_paths dp
+		 JOIN entry_closure c ON c.descendant_id = dp.entry_id
+		 WHERE dp.path IN (?, ?) AND c.ancestor_id = ? LIMIT 1",
+		[path.into_owned().into(), other.into(), root.into()],
+	))
+	.await?
+	.map(|row| row.try_get_by_index(0))
+	.transpose()
+}
+
+/// Whether the index holds anything inside a folder.
+pub(crate) async fn has_children<C: ConnectionTrait>(db: &C, folder: i32) -> Result<bool, DbErr> {
+	Ok(db
+		.query_one_raw(sql(
+			"SELECT 1 FROM entries WHERE parent_id = ? LIMIT 1",
+			[folder.into()],
+		))
+		.await?
+		.is_some())
 }
 
 /// The detached location root at `path` on the device that owns `volume_id`.
