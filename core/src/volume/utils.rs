@@ -172,8 +172,13 @@ pub fn is_network_mount(filesystem_type: &str, source: &str) -> bool {
 	let is_fuse = ["fuse", "macfuse", "osxfuse"]
 		.iter()
 		.any(|name| filesystem_type.to_lowercase().starts_with(name));
-	// `ana@nas:/photos` and `remote:photos`, but not the `/mnt/a:/mnt/b` that mergerfs joins.
-	let names_a_host = || !source.starts_with('/') && source.contains(':');
+	// Pools of local folders name them as their source, and mergerfs drops what all of them start
+	// with: `1:2` stands for `/mnt/disk1:/mnt/disk2`.
+	let is_pool = ["mergerfs", "mhddfs", "unionfs", "unionfs-fuse"]
+		.iter()
+		.any(|name| filesystem_type.to_lowercase() == format!("fuse.{name}"));
+	// `ana@nas:/photos` and `remote:photos`
+	let names_a_host = || !is_pool && !source.starts_with('/') && source.contains(':');
 	is_network_filesystem(filesystem_type)
 		|| source.starts_with("//")
 		|| source.contains("://")
@@ -597,6 +602,8 @@ mod tests {
 			("btrfs", "/dev/mapper/home"),
 			("zfs", "tank/data"),
 			("fuse.mergerfs", "/mnt/a:/mnt/b"),
+			("fuse.mergerfs", "1:2"),
+			("fuse.mergerfs", "disk1/media:disk2/media"),
 			("fuse.gocryptfs", "/home/ana/.secret"),
 			("fuse.portal", "portal"),
 			("overlay", "overlay"),
