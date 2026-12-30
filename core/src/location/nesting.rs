@@ -516,6 +516,30 @@ pub(crate) async fn set_volume<C: ConnectionTrait>(
 	Ok(())
 }
 
+/// Gives the tree of a location to the disk that took the place of its own.
+///
+/// Another disk hands out inode numbers of its own. With the old ones a scan could take a new file
+/// for a known one that moved, and give it the tags of that one, so they go. The scan finds each
+/// entry by its path and stores the new number.
+pub(crate) async fn give_to_disk<C: ConnectionTrait>(
+	db: &C,
+	entry_id: i32,
+	volume_id: i32,
+) -> Result<(), DbErr> {
+	db.execute_raw(sql(
+		"UPDATE entries SET volume_id = ?2, inode = NULL, indexed_at = ?3
+		 WHERE id IN (SELECT descendant_id FROM entry_closure WHERE ancestor_id = ?1)
+		   AND id NOT IN (
+			SELECT c.descendant_id FROM locations l
+			JOIN entry_closure inside ON inside.descendant_id = l.entry_id AND inside.depth > 0
+			JOIN entry_closure c ON c.ancestor_id = l.entry_id
+			WHERE inside.ancestor_id = ?1 AND l.index_mode <> 'none')",
+		[entry_id.into(), volume_id.into(), Timestamp::now().into()],
+	))
+	.await?;
+	Ok(())
+}
+
 /// UUIDs of the entries a location decides about: its tree without the trees of
 /// the locations nested in it.
 pub async fn own_entries<C: ConnectionTrait>(db: &C, location: Uuid) -> Result<Vec<Uuid>, DbErr> {

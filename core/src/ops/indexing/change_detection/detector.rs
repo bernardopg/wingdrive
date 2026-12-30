@@ -395,6 +395,12 @@ impl ChangeDetector {
 		Some(Change::New(path.to_path_buf()))
 	}
 
+	/// The known entry at `path`, when the index has no inode for it.
+	pub(crate) fn without_inode(&self, path: &Path) -> Option<i32> {
+		let entry = self.path_to_entry.get(path)?;
+		entry.inode.is_none().then_some(entry.id)
+	}
+
 	/// Find deleted entries (in DB but not seen during scan).
 	pub fn find_deleted(&self, seen_paths: &std::collections::HashSet<PathBuf>) -> Vec<Change> {
 		self.path_to_entry

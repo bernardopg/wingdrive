@@ -11,6 +11,8 @@
 #![cfg(target_os = "linux")]
 
 mod helpers;
+#[path = "location_unmount/replaced_disk.rs"]
+mod replaced_disk;
 
 use std::{
 	collections::BTreeSet,
@@ -252,6 +254,10 @@ async fn assert_kept(
 }
 
 async fn tag(harness: &IndexingHarness, entry_id: i32) -> Result<()> {
+	tag_all(harness, vec![entry_id]).await
+}
+
+async fn tag_all(harness: &IndexingHarness, entry_ids: Vec<i32>) -> Result<()> {
 	let actions = harness
 		.core
 		.context
@@ -262,7 +268,7 @@ async fn tag(harness: &IndexingHarness, entry_id: i32) -> Result<()> {
 		.map_err(anyhow::Error::msg)?;
 	let id = harness.library.id();
 	let tag = actions.dispatch_library(Some(id), tag).await?.tag_id;
-	let apply = ApplyTagsInput::user_tags_entry(vec![entry_id], vec![tag]);
+	let apply = ApplyTagsInput::user_tags_entry(entry_ids, vec![tag]);
 	let apply = ApplyTagsAction::from_input(apply).map_err(anyhow::Error::msg)?;
 	actions.dispatch_library(Some(id), apply).await?;
 	Ok(())

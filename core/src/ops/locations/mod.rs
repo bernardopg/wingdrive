@@ -7,6 +7,7 @@ pub mod history;
 pub mod import;
 pub mod list;
 pub mod remove;
+pub mod replaced_disk;
 pub mod rescan;
 pub mod services;
 pub mod set_class;
