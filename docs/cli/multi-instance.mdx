@@ -25,6 +25,9 @@ wing --instance bob stop
 
 A name has up to 64 letters, digits, hyphens and underscores. Add `--data-dir` to keep the instances
 below another folder. Use the same `--data-dir` for the daemon and for the commands that talk to it.
+The daemon, `wing`, `wing-server` and the desktop app refuse any other name, such as `../alice`.
+
+`wing --instance alice status` shows the name and the data directory of the daemon that answers.
 
 ### Start at Login
 
@@ -36,6 +39,11 @@ wing --instance alice daemon uninstall
 
 Linux gets the systemd user unit `wingdrive-daemon@alice.service`. macOS gets the LaunchAgent
 `com.wingdrive.daemon.alice.plist`. Both start the daemon with your `--data-dir` and `--instance`.
+
+A desktop app that runs with `WINGDRIVE_INSTANCE=alice` installs the same services. On Windows it
+registers the scheduled task `WingDriveDaemon-alice`, and the default instance has `WingDriveDaemon`.
+Versions up to 3.20 of the app registered a named instance as the default one. The app replaces that
+service on Linux and macOS when you install it again.
 
 ### Pair Two Instances
 
@@ -51,6 +59,45 @@ wing --instance alice network pair generate
 wing --instance bob network pair join "<12 words>"
 wing --instance bob network devices
 ```
+
+### Delete the Data of an Instance
+
+```bash
+wing --instance alice stop --reset
+wing --instance alice restart --reset
+```
+
+`--reset` deletes the libraries, the settings, the pairings, the Wingdrop history and the logs of that
+instance only.
+Without `--instance` it does this for the default instance, and the named ones stay. `wing` first
+shows the name of the instance, its full path and what it deletes, and asks for a yes. A script sets
+`WING_CLI_YES=1` to agree.
+
+`wing` waits until the daemon has ended, because it writes its data until then. When the daemon still
+runs after 60 seconds, `wing` deletes nothing and exits with 1. `--timeout 5m` waits longer. No daemon
+can start on the folder while its data goes.
+
+These stay in the folder:
+
+- `daemon.lock`, so the instance keeps its port
+- `cli.json`, the configuration of `wing`
+- `Wingdrop`, where received files can be
+- `instances`, the folders of the named instances
+- `file-chooser-portal.json`, which the desktop app needs to give the system its own file chooser back
+- Every file that WingDrive did not create
+
+A link is removed as a link. When `libraries` is a link to another disk, the libraries on that disk
+stay. When the folder of the instance itself is a link, `wing` deletes nothing and tells you where it
+leads.
+
+A daemon of version 3.20 or earlier has no lock. `wing` waits until it has closed its databases, but
+cannot keep one from starting during the reset. Do not start one then. On a filesystem without file
+locks nothing shows whether a daemon runs, so `wing` refuses to reset.
+
+**Reset All Data** in the settings of the app deletes the same data, of the instance that the app uses,
+and leaves the same files. The daemon runs on meanwhile. When it has a file open that cannot be deleted,
+which can happen on Windows, it deletes the rest and names what is left. `wing stop --reset` deletes that
+too.
 
 ## Data and Ports
 

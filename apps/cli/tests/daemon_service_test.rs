@@ -99,6 +99,26 @@ fn successful(output: Output) -> String {
 	String::from_utf8(output.stdout).unwrap()
 }
 
+/// systemd starts the daemon in the home folder.
+#[test]
+fn the_unit_has_the_whole_path_of_a_relative_data_folder() {
+	let fixture = Fixture::new();
+	let mut install = Command::new(&fixture.cli);
+	install
+		.args(["--data-dir", "relative", "daemon", "install"])
+		.current_dir(fixture.root.path())
+		.env("HOME", &fixture.home)
+		.env("PATH", &fixture.bin)
+		.env("WING_TEST_SYSTEMCTL_LOG", &fixture.log);
+	successful(install.output().unwrap());
+
+	let unit = fixture.unit().with_file_name("wingdrive-daemon.service");
+	let unit = fs::read_to_string(unit).unwrap();
+	let folder = fixture.root.path().join("relative");
+	let argument = format!(" --data-dir \"{}\"\n", folder.display());
+	assert!(unit.contains(&argument), "{unit}");
+}
+
 #[test]
 fn systemd_unit_quotes_both_executable_and_data_paths() {
 	let fixture = Fixture::new();

@@ -36,20 +36,32 @@ impl LibraryAction for IndexVerifyAction {
 	type Output = IndexVerifyOutput;
 
 	fn from_input(input: Self::Input) -> Result<Self, String> {
-		// Validate input
-		input
-			.validate()
-			.map_err(|errors| format!("Validation failed: {}", errors.join("; ")))?;
+		// Which folder an address names is known only with the library.
+		if !input.path.to_string_lossy().contains("://") {
+			input
+				.validate()
+				.map_err(|errors| format!("Validation failed: {}", errors.join("; ")))?;
+		}
 
 		Ok(Self { input })
 	}
 
 	async fn execute(
-		self,
+		mut self,
 		library: Arc<crate::library::Library>,
 		context: Arc<CoreContext>,
 	) -> Result<Self::Output, ActionError> {
 		let start = Instant::now();
+		let invalid = |message| ActionError::Validation {
+			field: "path".to_string(),
+			message,
+		};
+		self.input.path = PathResolver::local_path(library.db().conn(), &self.input.path)
+			.await
+			.map_err(invalid)?;
+		self.input
+			.validate()
+			.map_err(|errors| invalid(errors.join("; ")))?;
 		let path = self.input.path.clone();
 
 		tracing::info!(

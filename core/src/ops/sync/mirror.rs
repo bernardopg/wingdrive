@@ -29,6 +29,7 @@ use crate::{
 		query::{LibraryQuery, QueryError, QueryResult},
 	},
 	library::Library,
+	ops::indexing::PathResolver,
 	service::file_sync::{
 		conduit::ConduitUpdate,
 		endpoint::Endpoint,
@@ -192,8 +193,11 @@ fn notify(lib: &Library, id: Uuid, phase: &str) {
 }
 
 async fn root(lib: &Library, path: PathBuf) -> Result<(i32, PathBuf)> {
-	ensure!(path.is_absolute(), "Use an absolute indexed folder");
 	let db = lib.db().conn();
+	let path = PathResolver::local_path(db, &path)
+		.await
+		.map_err(anyhow::Error::msg)?;
+	ensure!(path.is_absolute(), "Use an absolute indexed folder");
 	let rows = directory_paths::Entity::find()
 		.filter(directory_paths::Column::Path.eq(path.to_str().context("Invalid path")?))
 		.all(db)

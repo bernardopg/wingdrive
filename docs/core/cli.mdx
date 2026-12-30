@@ -141,7 +141,7 @@ wing [--data-dir PATH] [--instance NAME] [--format FORMAT] <command> [args]
 ### Global Flags
 
 - `--data-dir` - Override default data directory
-- `--instance` - Connect to specific daemon instance
+- `--instance` - Connect to specific daemon instance. Every command, `stop --reset` included, works with this instance only
 - `--format` - Output format: `human` (default) or `json`
 - `--version` - Print the version. `wing-daemon --version` and `wing-server --version` do the same; `wing status` shows the version of the running daemon.
 
@@ -306,9 +306,12 @@ wing status
 # View logs
 wing logs follow
 
-# Reset data and restart
+# Delete the libraries, settings and pairings of the default instance and restart
 wing restart --reset
 ```
+
+Add `--instance` to reset a named instance instead. See
+[Delete the Data of an Instance](/cli/multi-instance#delete-the-data-of-an-instance).
 
 ### Update Fails
 

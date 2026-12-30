@@ -15,7 +15,10 @@ use wing_core::{
 	},
 };
 
-use crate::domains::index::args::IndexModeArg;
+use crate::domains::{
+	file::args::{address, shell_path},
+	index::args::IndexModeArg,
+};
 
 #[derive(Args, Debug)]
 pub struct LocationAddArgs {
@@ -44,8 +47,7 @@ impl LocationAddArgs {
 			.as_ref()
 			.ok_or_else(|| anyhow::anyhow!("Path is required in non-interactive mode"))?;
 
-		// Use WingPath::from_uri() to parse service-based paths or local paths
-		WingPath::from_uri(path_str).map_err(|e| anyhow::anyhow!("Invalid path: {}", e))
+		address(path_str).map_err(|e| anyhow::anyhow!("Invalid path: {}", e))
 	}
 
 	/// Check if interactive mode should be triggered
@@ -238,7 +240,7 @@ impl From<LocationExportArgs> for LocationExportInput {
 	fn from(args: LocationExportArgs) -> Self {
 		Self {
 			location_uuid: args.location_id,
-			export_path: args.output,
+			export_path: shell_path(&args.output),
 			include_content_identities: args.content,
 			include_media_data: args.media,
 			include_user_metadata: args.metadata,
@@ -264,7 +266,7 @@ pub struct LocationImportArgs {
 impl From<LocationImportArgs> for LocationImportInput {
 	fn from(args: LocationImportArgs) -> Self {
 		Self {
-			import_path: args.import_path,
+			import_path: shell_path(&args.import_path),
 			new_name: args.name,
 			skip_existing: args.skip_existing,
 		}
@@ -314,7 +316,7 @@ mod tests {
 		assert!(!a.is_interactive());
 		assert_eq!(
 			a.build_wing_path().unwrap().as_local_path().unwrap(),
-			std::path::Path::new("folder")
+			std::path::absolute("folder").unwrap()
 		);
 	}
 	#[test]
@@ -361,7 +363,7 @@ mod tests {
 			.args;
 		let input: LocationExportInput = a.into();
 		assert_eq!(input.location_uuid, Uuid::parse_str(ID).unwrap());
-		assert_eq!(input.export_path, PathBuf::from("dump.sql"));
+		assert_eq!(input.export_path, std::path::absolute("dump.sql").unwrap());
 		assert!(
 			input.include_content_identities
 				&& input.include_media_data
@@ -379,7 +381,7 @@ mod tests {
 			.unwrap()
 			.args;
 		let input: LocationImportInput = a.into();
-		assert_eq!(input.import_path, PathBuf::from("dump.sql"));
+		assert_eq!(input.import_path, std::path::absolute("dump.sql").unwrap());
 		assert_eq!(input.new_name.as_deref(), Some("new"));
 		assert!(input.skip_existing);
 	}
