@@ -51,6 +51,12 @@ pub enum AccessCmd {
 	Refuse(AnswerArgs),
 }
 
+#[derive(serde::Serialize)]
+struct AccessList {
+	devices: Vec<DeviceAccess>,
+	requests: Vec<AccessRequest>,
+}
+
 #[derive(Args, Debug)]
 pub struct GrantArgs {
 	/// Paired device, by ID or name
@@ -64,6 +70,9 @@ pub struct GrantArgs {
 	/// What it may do: viewer reads, editor also changes
 	#[arg(long, default_value = "editor")]
 	pub role: Role,
+	/// Allow a single-library grant to stop automatic access to future libraries
+	#[arg(long, short)]
+	pub yes: bool,
 }
 
 #[derive(Args, Debug)]
@@ -111,10 +120,15 @@ pub async fn run(ctx: &Context, cmd: AccessCmd) -> Result<()> {
 			};
 			let devices: Vec<DeviceAccess> =
 				execute_core_query!(ctx, DevicesAccessInput { device_id });
-			print_output!(ctx, &devices, print_devices);
-			if matches!(ctx.format, crate::context::OutputFormat::Human) {
-				print_requests(&requests(ctx).await?);
+			let mut requests = requests(ctx).await?;
+			if let Some(id) = device_id {
+				requests.retain(|request| request.device_id == id);
 			}
+			let list = AccessList { devices, requests };
+			print_output!(ctx, &list, |list: &AccessList| {
+				print_devices(&list.devices);
+				print_requests(&list.requests);
+			});
 		}
 		AccessCmd::Library { library } => {
 			let library_id = library_id(ctx, library.as_deref()).await?;
@@ -128,6 +142,15 @@ pub async fn run(ctx: &Context, cmd: AccessCmd) -> Result<()> {
 			} else {
 				let library_id = library_id(ctx, args.library.as_deref()).await?;
 				let current = device(ctx, device_id).await?;
+				if matches!(current.choice, Some(StandingChoice::Everything(_))) {
+					confirm_or_abort(
+						&format!(
+							"{} has access to everything. Switch to selected libraries and stop automatically sharing future libraries?",
+							current.device_name
+						),
+						args.yes,
+					)?;
+				}
 				with_library(&current, library_id, Some(args.role))
 			};
 			choose(ctx, device_id, choice).await?;
@@ -138,10 +161,12 @@ pub async fn run(ctx: &Context, cmd: AccessCmd) -> Result<()> {
 				Some(library) => {
 					let library_id = library_id(ctx, Some(library)).await?;
 					let current = device(ctx, device_id).await?;
-					(
-						with_library(&current, library_id, None),
-						format!("the library {library}"),
-					)
+					let what = if matches!(current.choice, Some(StandingChoice::Everything(_))) {
+						format!("the library {library} and automatic access to future libraries")
+					} else {
+						format!("the library {library}")
+					};
+					(with_library(&current, library_id, None), what)
 				}
 				None => (DeviceChoice::Nothing, "everything on this computer".into()),
 			};
@@ -255,7 +280,7 @@ async fn choose(ctx: &Context, device_id: Uuid, choice: DeviceChoice) -> Result<
 	let out: SetDeviceAccessOutput =
 		execute_core_action!(ctx, SetDeviceAccessInput { device_id, choice });
 	print_output!(ctx, &out, |out: &SetDeviceAccessOutput| {
-		print_devices(&vec![out.access.clone()]);
+		print_devices(std::slice::from_ref(&out.access));
 		for library in &out.unchanged {
 			println!("Not changed: {}. {}", library.library_name, library.reason);
 		}
@@ -386,7 +411,7 @@ fn describe_library(library: &DeviceLibrary) -> String {
 	format!("{}: {role}{notes}", library.library_name)
 }
 
-fn print_devices(devices: &Vec<DeviceAccess>) {
+fn print_devices(devices: &[DeviceAccess]) {
 	if devices.is_empty() {
 		println!("No device is paired with this one.");
 	}

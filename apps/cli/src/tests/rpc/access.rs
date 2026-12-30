@@ -1,5 +1,6 @@
 //! `wing access` against a scripted daemon.
 
+use super::scripted::{capture, Script};
 use super::*;
 
 const DEVICE: &str = "550e8400-e29b-41d4-a716-446655440002";
@@ -85,13 +86,101 @@ async fn list_shows_devices_and_what_waits() {
 	assert_eq!(sent[1]["device_id"], DEVICE);
 	let sent = ok(&["wing", "access", "list"], steps()).await;
 	assert_eq!(sent[1]["device_id"], json!(null));
-	let (result, _) = run(
+}
+
+#[tokio::test]
+async fn list_json_keeps_both_arrays_when_nothing_waits() {
+	let daemon = Script::with_library()
+		.ok("query:access.devices", json!([]))
+		.ok("query:access.requests", json!([]))
+		.start()
+		.await;
+	let out = capture(
+		&daemon,
 		&["wing", "access", "list"],
 		OutputFormat::Json,
-		vec![listing(), success("query:access.devices", None, json!([]))],
+		None,
 	)
 	.await;
-	result.unwrap();
+	assert_eq!(out.ok().json(), json!({"devices":[], "requests":[]}));
+}
+
+#[tokio::test]
+async fn list_json_includes_pending_requests_and_filters_both_lists_by_device() {
+	let mut requests = question(manager());
+	let mut other = question(json!({"type":"look"}))[0].clone();
+	other["device_id"] = json!(TAG);
+	other["id"] = json!(LIBRARY);
+	requests.as_array_mut().unwrap().push(other);
+	let daemon = Script::with_library()
+		.ok("query:access.devices", json!([device()]))
+		.ok("query:access.requests", requests)
+		.start()
+		.await;
+	let args = ["wing", "access", "list", DEVICE];
+	let all = capture(&daemon, &args[..3], OutputFormat::Json, None).await;
+	let all = all.ok().json();
+	assert_eq!(all["devices"][0]["device_id"], DEVICE);
+	assert_eq!(all["requests"].as_array().unwrap().len(), 2);
+	let one = capture(&daemon, &args, OutputFormat::Json, None).await;
+	let one = one.ok().json();
+	assert_eq!(one["requests"].as_array().unwrap().len(), 1);
+	assert_eq!(one["requests"][0]["id"], REQUEST);
+	assert_eq!(one["requests"][0]["question"]["code"], "1234 5678 9012");
+	assert_eq!(
+		daemon.payloads("query:access.devices")[1]["device_id"],
+		DEVICE
+	);
+}
+
+#[tokio::test]
+async fn changing_one_library_requires_consent_to_stop_sharing_future_libraries() {
+	let mut phone = device();
+	phone["choice"] = json!({"everything":"editor"});
+	let daemon = Script::with_library()
+		.ok("query:access.devices", json!([phone]))
+		.ok(
+			"action:access.set_device.input",
+			json!({"access":device(),"unchanged":[]}),
+		)
+		.start()
+		.await;
+	let mut args = vec![
+		"wing",
+		"access",
+		"grant",
+		DEVICE,
+		"--library",
+		"isolated",
+		"--role",
+		"viewer",
+	];
+	let method = "action:access.set_device.input";
+	for input in [Some("n\n"), None] {
+		let refused = capture(&daemon, &args, OutputFormat::Human, input).await;
+		refused.failed_with("Aborted by user");
+		assert!(refused.stderr.contains("future libraries"));
+		assert!(!daemon.called(method));
+	}
+	let revoke = ["wing", "access", "revoke", DEVICE, "--library", "isolated"];
+	let refused = capture(&daemon, &revoke, OutputFormat::Human, Some("n\n")).await;
+	refused.failed_with("Aborted by user");
+	assert!(refused.stderr.contains("future libraries"));
+	assert!(!daemon.called(method));
+
+	capture(&daemon, &args, OutputFormat::Human, Some("y\n"))
+		.await
+		.ok();
+	args.push("--yes");
+	capture(&daemon, &args, OutputFormat::Json, None)
+		.await
+		.ok()
+		.json();
+	let writes = daemon.payloads(method);
+	assert_eq!(writes.len(), 2);
+	assert_eq!(writes[0], writes[1]);
+	assert_eq!(writes[0]["choice"]["type"], "libraries");
+	assert_eq!(writes[0]["choice"]["libraries"][1]["role"], "viewer");
 }
 
 #[tokio::test]

@@ -121,6 +121,10 @@ wing volume list
 wing cloud                       # interactive cloud setup
 ```
 
+For scripts, `wing --format json access list` returns the `devices` and `requests` arrays. Add a device name after `list` to filter both.
+
+If a device has access to everything, changing access to one library stops automatic sharing of future libraries. The CLI asks before making that change. Use `--yes` to confirm in a script.
+
 ## Settings, trash and more
 
 ```bash

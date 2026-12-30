@@ -58,6 +58,15 @@ wing access everyone viewer --library Photos   # every paired device; "off" ends
 wing access library Photos                     # the manager, the code, and the devices
 ```
 
+`wing --format json access list` returns one object with two arrays, `devices` and `requests`.
+Add a device name or ID after `list` to filter both. Each pending request includes an `id`.
+For manager or library requests, pass that ID to `wing access accept` or `wing access refuse`.
+For a device asking what it may see, use `wing access grant` or `wing access revoke` with its device ID.
+
+If a device has access to everything, granting or revoking one library switches it to a list
+of selected libraries. The CLI asks before it stops sharing future libraries automatically.
+Pass `--yes` only when you intend to make that change.
+
 - Sharing a library with a device (`wing network sync setup`, or the sync dialog) gives it the role `editor`.
 - "Everything" is remembered on this device and applies to libraries that are created here later. It belongs to one pairing: a device that is paired again is asked about again. Access to single libraries belongs to the key of the device and stays.
 - "Nothing" holds on this device whatever a library says.

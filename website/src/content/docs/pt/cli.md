@@ -121,6 +121,10 @@ wing volume list
 wing cloud                       # configuração interativa da nuvem
 ```
 
+Em scripts, `wing --format json access list` retorna duas listas. `devices` mostra os dispositivos e `requests` traz os pedidos pendentes. Acrescente o nome do dispositivo depois de `list` para filtrar as duas listas.
+
+Se o dispositivo tem acesso a tudo, alterar o acesso a uma biblioteca interrompe o compartilhamento automático de bibliotecas futuras. A CLI pede confirmação antes da mudança. Use `--yes` para confirmar em um script.
+
 ## Configurações, lixeira e mais
 
 ```bash

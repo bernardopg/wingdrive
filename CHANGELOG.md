@@ -9,7 +9,7 @@ Choose which libraries each paired device can use, protect a file on a second di
 
 ### Added
 
-- Choose which libraries a paired device may view or edit on desktop, web and mobile. After upgrading, choose the computer or phone that manages access and confirm its code on the other devices (#857, #878, #881).
+- Choose which libraries a paired device may view or edit on desktop, web and mobile. After upgrading, choose the computer or phone that manages access and confirm its code on the other devices. Scripts can read pending requests with `wing --format json access list` (#857, #878, #881, #889).
 - Preview a second copy on another disk. WingDrive verifies the bytes and updates the index before it counts the new copy (#860).
 - Check which disk holds each copy and review the affected locations before accepting a replacement disk. If a scan cannot start, WingDrive names the locations to rescan (#871, #888).
 - Choose which video previews and proxies to generate. If a hardware encoder fails its test, WingDrive can use the software encoder (#886).

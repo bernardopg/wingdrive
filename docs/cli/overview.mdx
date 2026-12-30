@@ -473,6 +473,15 @@ wing network revoke <device-id>
 daemon, the local library's name for a shared library, and the remote library's name when you join
 one. `wing library sync-setup` stays for scripts that already pass IDs.
 
+### Library Access in Scripts
+
+`wing --format json access list` returns `devices` and pending `requests` in a single object.
+Use `wing --format json access list "Tablet"` to filter both arrays by device.
+
+Changing one library for a device with access to everything ends automatic access to future
+libraries. Both `grant` and `revoke` ask first. Use `--yes` to confirm in a script.
+See [library access](/docs/core/library-access) for how to answer requests.
+
 ### Wingdrop in Scripts
 
 A device goes by its name or its ID. When two paired devices have the same name, the command stops
