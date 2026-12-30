@@ -95,6 +95,8 @@ wing job cancel <job>
 
 ## Network, devices and volumes
 
+The `wing access` commands require a build after 3.20.0 on both devices. See [library access](/docs/devices/#what-a-paired-device-may-see).
+
 ```bash
 wing network status
 wing network pair generate

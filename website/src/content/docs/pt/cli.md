@@ -95,6 +95,8 @@ wing job cancel <job>
 
 ## Rede, dispositivos e volumes
 
+Os comandos `wing access` exigem uma versão posterior à 3.20.0 nos dois dispositivos. Veja [como conceder acesso à biblioteca](/pt/docs/devices/#o-que-um-dispositivo-pareado-pode-ver).
+
 ```bash
 wing network status
 wing network pair generate

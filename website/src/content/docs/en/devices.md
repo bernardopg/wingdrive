@@ -7,6 +7,8 @@ group: Using WingDrive
 
 WingDrive connects devices you own directly to each other. There is no WingDrive server in the middle: connections run over Iroh/QUIC, end-to-end encrypted.
 
+**Upgrading from 3.20.0 or earlier?** The library access questions appear in builds after 3.20.0. Update the devices together and [choose a manager](#after-an-update-from-version-320-or-older) before resuming sync.
+
 ## Pair two devices
 
 Pairing uses a one-time code. One device **generates** it, the other **joins** with it.

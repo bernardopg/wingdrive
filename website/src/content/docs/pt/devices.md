@@ -7,6 +7,8 @@ group: Usando o WingDrive
 
 O WingDrive conecta diretamente seus próprios dispositivos. Não há um servidor WingDrive intermediário: as conexões usam Iroh/QUIC, com criptografia de ponta a ponta.
 
+**Vai atualizar da versão 3.20.0 ou anterior?** As perguntas sobre acesso à biblioteca aparecem nas versões posteriores à 3.20.0. Atualize todos os dispositivos juntos e [escolha quem gerencia a biblioteca](#depois-de-atualizar-da-versão-320-ou-anterior) antes de retomar a sincronização.
+
 ## Emparelhe dois dispositivos
 
 O emparelhamento usa um código de uso único. Um dispositivo o **gera** e o outro **se conecta** com ele.

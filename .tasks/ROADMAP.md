@@ -8,7 +8,7 @@ The user decides when data moves. A failed or incomplete scan must never authori
 
 ## Changes since 3.20.0
 
-The [unreleased changes](../CHANGELOG.md#unreleased) cover library access, interrupted jobs, disk identity, indexing, source imports and verified copies. A merge does not establish a release or a physical device test. S08 still needs the Android transfer matrix. S10 tracks manager recovery and the release condition on peer catch-up. S11 tracks replacement disks, slow library copies and the Windows checks. S19 keeps the original laptop benchmark and classifier decision open.
+The [December audit](AUDIT.md#december-integration-2026-12-30) lists the 20 completed tasks and the checks that remain. The [unreleased changes](../CHANGELOG.md#unreleased) cover library access, interrupted jobs, disk identity, indexing, source imports and verified copies. A merge does not establish a release or a physical device test. S08 still needs the Android transfer matrix. S10 tracks manager recovery and the release condition on peer catch-up. S11 tracks replacement disks, slow library copies and the Windows checks. S19 keeps the original laptop benchmark and classifier decision open.
 
 ## Decisions for the next release cycles
 

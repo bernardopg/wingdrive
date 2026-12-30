@@ -68,7 +68,7 @@ Get-FileHash .\WingDrive-*-x64-setup.exe -Algorithm SHA256
 
 Baixe o APK ARM64 na [página de download](/pt/download/) e compare o resumo SHA-256 com o arquivo `SHA256SUMS`. Abra o APK no celular para instalar. O Android pode pedir autorização para instalar pelo app que abriu o arquivo.
 
-Na primeira abertura, permita o **acesso a todos os arquivos** para o WingDrive listar, copiar, mover e indexar as pastas que você escolher. Para ver os locais do computador no celular, abra **Rede → Gerar código** em um dispositivo e leia o QR code (ou digite as palavras) no outro. Depois cada dispositivo pergunta o que o outro pode ver: responda no computador para [dar acesso ao celular](/pt/docs/devices/#o-que-um-dispositivo-pareado-pode-ver). Para continuar sincronizando e recebendo arquivos com a tela desligada, ative **Configurações → Segundo plano → Continuar em segundo plano**: o WingDrive mostra uma notificação enquanto roda e pede uso de bateria sem restrição quando o celular limita.
+Na primeira abertura, permita o **acesso a todos os arquivos** para o WingDrive listar, copiar, mover e indexar as pastas que você escolher. Para ver os locais do computador no celular, abra **Rede → Gerar código** em um dispositivo e leia o QR code (ou digite as palavras) no outro. Nas versões posteriores à 3.20.0, cada dispositivo pergunta o que o outro pode ver: responda no computador para [dar acesso ao celular](/pt/docs/devices/#o-que-um-dispositivo-pareado-pode-ver). Para continuar sincronizando e recebendo arquivos com a tela desligada, ative **Configurações → Segundo plano → Continuar em segundo plano**: o WingDrive mostra uma notificação enquanto roda e pede uso de bateria sem restrição quando o celular limita.
 
 <div class="shots">
 <figure class="shot">
