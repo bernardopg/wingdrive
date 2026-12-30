@@ -368,9 +368,20 @@ impl CoreAction for TrashRestoreAction {
 	type Input = TrashRestoreInput;
 	type Output = TrashRestoreOutput;
 
-	fn from_input(input: Self::Input) -> Result<Self, String> {
+	fn from_input(mut input: Self::Input) -> Result<Self, String> {
 		if input.ids.is_empty() && input.original_paths.is_empty() {
 			return Err("nothing to restore".to_string());
+		}
+		// Trash belongs to this device. Only the daemon knows whether its slug is shared.
+		for original in &mut input.original_paths {
+			if original.starts_with("local://") {
+				let address = crate::domain::addressing::WingPath::from_uri(original)
+					.map_err(|error| error.to_string())?;
+				let local = address.as_local_path().ok_or_else(|| {
+					format!("Cannot restore {original} from this device's trash. Use local://local/... for this device")
+				})?;
+				*original = local.to_string_lossy().into_owned();
+			}
 		}
 		Ok(Self { input })
 	}
@@ -438,7 +449,7 @@ crate::register_core_action!(TrashPurgeAction, "trash.purge");
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-	use super::platform;
+	use super::{platform, CoreAction, TrashRestoreAction, TrashRestoreInput};
 
 	/// The tests point XDG_DATA_HOME, which is process-wide, at their own trash.
 	static TRASH_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -508,6 +519,15 @@ mod tests {
 	}
 
 	#[test]
+	fn trash_restore_rejects_a_remote_address_before_restoring_any_item() {
+		let result = TrashRestoreAction::from_input(TrashRestoreInput {
+			ids: vec!["first".into()],
+			original_paths: vec!["/one".into(), "local://other-device/two".into()],
+		});
+		assert!(matches!(result, Err(message) if message.contains("local://local/")));
+	}
+
+	#[test]
 	fn restores_by_original_path_and_purges_by_id() {
 		let _env = TRASH_ENV.lock().unwrap_or_else(|e| e.into_inner());
 		// The home trash follows XDG_DATA_HOME; keep the file on the same
@@ -524,8 +544,15 @@ mod tests {
 		let entry = listed.iter().find(|e| e.original_path == original).unwrap();
 		assert_eq!(entry.size, Some(5));
 
+		let address = crate::domain::addressing::WingPath::local(&file).to_uri();
+		let action = TrashRestoreAction::from_input(TrashRestoreInput {
+			ids: vec![],
+			original_paths: vec![address],
+		})
+		.unwrap();
+		assert_eq!(action.input.original_paths, [original.as_str()]);
 		assert_eq!(
-			platform::restore(root.path(), &[], &[original.clone()]).unwrap(),
+			platform::restore(root.path(), &[], &action.input.original_paths).unwrap(),
 			1
 		);
 		assert_eq!(std::fs::read(&file).unwrap(), b"hello");

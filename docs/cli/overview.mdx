@@ -331,18 +331,15 @@ address that does not parse is rejected; it no longer falls back to searching th
 ### File Operations
 
 ```bash
-# Copy files with progress tracking
-wing file copy ~/source.txt ~/destination.txt
-wing file copy ~/Photos/*.jpg ~/Backup/ --verify
+# Preview a copy, then copy and verify the files
+wing file copy ~/Photos/*.jpg --destination ~/Backup/ --dry-run
+wing file copy ~/Photos/*.jpg --destination ~/Backup/ --verify-checksum
 
 # Move files
-wing file move ~/Downloads/*.pdf ~/Documents/ --preserve-timestamps
+wing file copy ~/Downloads/*.pdf --destination ~/Documents/ --move-files
 
-# Advanced copy options
-wing file copy ~/Project/ ~/Backup/Project/ \
-  --overwrite \
-  --verify \
-  --preserve-timestamps
+# Copy to a folder on the device named studio
+wing file copy ~/report.pdf --destination local://studio/home/ana/Backup
 
 # List recent copies, moves, renames, trash operations and created entries, and what undo can still reverse
 wing file history
@@ -352,6 +349,10 @@ wing file history --limit 50
 wing file undo
 wing file undo <job-id>
 ```
+
+If the daemon finds a conflict, choose whether to overwrite the existing files, rename the
+incoming files or cancel the job. This also works with addresses from `wing location list`.
+Use `--overwrite` to replace existing files without a prompt.
 
 Undo skips any item that changed after the operation. A file that a copy overwrote stays for 7 days
 in a hidden `.wing-undo-<job>` folder next to it. Details in
@@ -540,9 +541,13 @@ wing settings set --notify-category indexing=false --sound-category transfers=fa
 wing trash list
 wing trash restore <trash-id>
 wing trash restore --path /home/me/report.pdf
+wing trash restore --path local://studio/home/ana/report.pdf
 wing trash purge <trash-id> -y
 wing trash purge --all
 ```
+
+`wing trash restore --path` restores the newest matching item from this device's trash.
+If two devices share the name `studio`, use `local://local/home/ana/report.pdf` for this device.
 
 `wing settings show` hides the Wingbot token, and `wing settings set` does not take it, so it never
 lands in your shell history. Set it in the desktop app.

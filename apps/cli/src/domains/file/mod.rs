@@ -41,77 +41,6 @@ pub enum FileCmd {
 	More(more::FileMoreCmd),
 }
 
-#[cfg(test)]
-mod conflict_tests {
-	use super::*;
-	use wing_core::{
-		domain::addressing::WingPath,
-		infra::action::LibraryAction,
-		ops::files::copy::{action::FileCopyAction, input::FileCopyInput},
-	};
-
-	#[tokio::test]
-	async fn detects_conflict_on_later_source() {
-		let dir = tempfile::tempdir().unwrap();
-		let dest = dir.path().join("dest");
-		std::fs::create_dir(&dest).unwrap();
-		std::fs::write(dest.join("second.txt"), b"existing").unwrap();
-		std::fs::write(dir.path().join("first.txt"), b"first").unwrap();
-		std::fs::write(dir.path().join("second.txt"), b"second").unwrap();
-		let input = FileCopyInput::new(
-			vec![dir.path().join("first.txt"), dir.path().join("second.txt")],
-			&dest,
-		);
-		let action = FileCopyAction::from_input(input).unwrap();
-		assert!(check_for_simple_conflicts(&action).await.unwrap());
-	}
-
-	#[tokio::test]
-	async fn detects_single_conflicts_and_accepts_free_destinations() {
-		let dir = tempfile::tempdir().unwrap();
-		let source = dir.path().join("source");
-		let dest = dir.path().join("dest");
-		std::fs::write(&source, b"source").unwrap();
-		let action =
-			FileCopyAction::from_input(FileCopyInput::new(vec![source.clone()], &dest)).unwrap();
-		assert!(!check_for_simple_conflicts(&action).await.unwrap());
-		std::fs::write(&dest, b"existing").unwrap();
-		assert!(check_for_simple_conflicts(&action).await.unwrap());
-		std::fs::remove_file(&dest).unwrap();
-		std::fs::create_dir(&dest).unwrap();
-		let action = FileCopyAction::from_input(FileCopyInput::new(vec![source], &dest)).unwrap();
-		assert!(!check_for_simple_conflicts(&action).await.unwrap());
-		std::fs::write(dest.join("source"), b"existing").unwrap();
-		assert!(check_for_simple_conflicts(&action).await.unwrap());
-	}
-
-	#[cfg(unix)]
-	#[tokio::test]
-	async fn detects_dangling_symlink_at_destination() {
-		let dir = tempfile::tempdir().unwrap();
-		let dest = dir.path().join("destination");
-		std::fs::write(dir.path().join("source"), b"source").unwrap();
-		std::os::unix::fs::symlink(dir.path().join("missing"), &dest).unwrap();
-		let action =
-			FileCopyAction::from_input(FileCopyInput::new(vec![dir.path().join("source")], &dest))
-				.unwrap();
-		assert!(check_for_simple_conflicts(&action).await.unwrap());
-	}
-
-	#[tokio::test]
-	async fn ignores_local_paths_when_destination_is_remote() {
-		let dir = tempfile::tempdir().unwrap();
-		let mut input = FileCopyInput::new(vec![dir.path().join("source")], dir.path());
-		input.destination = WingPath::Physical {
-			device_slug: "other-device".into(),
-			path: dir.path().to_path_buf(),
-		};
-		std::fs::write(dir.path().join("source"), b"local").unwrap();
-		let action = FileCopyAction::from_input(input).unwrap();
-		assert!(!check_for_simple_conflicts(&action).await.unwrap());
-	}
-}
-
 pub async fn run(ctx: &Context, cmd: FileCmd) -> Result<()> {
 	match cmd {
 		FileCmd::More(cmd) => more::run(ctx, cmd).await?,
@@ -142,7 +71,7 @@ pub async fn run(ctx: &Context, cmd: FileCmd) -> Result<()> {
 			print_plan(&plan);
 
 			// Handle confirmation for file copy operations
-			let receipt = run_copy_with_confirmation(ctx, input).await?;
+			let receipt = run_copy_with_confirmation(ctx, input, &plan).await?;
 			print_output!(ctx, &receipt, |receipt: &JobReceipt| {
 				println!("Dispatched copy job {}", receipt.id);
 			});
@@ -370,97 +299,32 @@ fn print_plan(plan: &FilePreflightOutput) {
 async fn run_copy_with_confirmation(
 	ctx: &Context,
 	mut input: wing_core::ops::files::copy::input::FileCopyInput,
+	plan: &FilePreflightOutput,
 ) -> Result<JobReceipt> {
 	use crate::util::confirm::prompt_for_choice;
-	use wing_core::infra::action::LibraryAction;
-	use wing_core::ops::files::copy::action::FileCopyAction;
+	use wing_core::infra::action::ConfirmationRequest;
 
-	// Build the action from input for validation purposes
-	let action = FileCopyAction::from_input(input.clone())
-		.map_err(|e| anyhow::anyhow!("Failed to build action: {}", e))?;
-
-	// Use the action's validation method to check for conflicts
-	// For CLI validation, we'll use a simplified approach since we don't have full library context
-	// In a production system, you'd want to pass the actual library context
-
-	// Simple conflict detection - check if destination exists and overwrite is not enabled
-	if !input.overwrite {
-		let has_conflict = check_for_simple_conflicts(&action).await?;
-		if has_conflict {
-			use wing_core::infra::action::ConfirmationRequest;
-
-			let request = ConfirmationRequest {
-				message: "Destination file(s) already exist. What would you like to do?"
-					.to_string(),
-				choices: vec![
-					"Overwrite the existing file(s)".to_string(),
-					"Rename the new file(s) (e.g., file.txt -> file (1).txt)".to_string(),
-					"Abort this copy operation".to_string(),
-				],
-				metadata: None,
-			};
-
-			let choice_index = prompt_for_choice(request)?;
-
-			// Apply the user's choice to the input
-			match choice_index {
-				0 => {
-					// Overwrite: set conflict resolution in input
-					use wing_core::ops::files::copy::action::FileConflictResolution;
-					input.on_conflict = Some(FileConflictResolution::Overwrite);
-				}
-				1 => {
-					// Auto-rename: set conflict resolution in input
-					use wing_core::ops::files::copy::action::FileConflictResolution;
-					input.on_conflict = Some(FileConflictResolution::AutoModifyName);
-				}
-				2 => {
-					// Abort
-					anyhow::bail!("Operation aborted by user");
-				}
-				_ => {
-					anyhow::bail!("Invalid choice selected");
-				}
-			}
-		}
+	// Only the daemon can resolve device slugs. Its total includes conflicts beyond the preview.
+	if !input.overwrite && plan.conflicts > 0 {
+		let choice = prompt_for_choice(ConfirmationRequest {
+			message: "Destination file(s) already exist. What would you like to do?".to_string(),
+			choices: vec![
+				"Overwrite the existing file(s)".to_string(),
+				"Rename the new file(s) (e.g., file.txt -> file (1).txt)".to_string(),
+				"Abort this copy operation".to_string(),
+			],
+			metadata: None,
+		})?;
+		input.on_conflict = Some(match choice {
+			0 => FileConflictResolution::Overwrite,
+			1 => FileConflictResolution::AutoModifyName,
+			2 => anyhow::bail!("Operation aborted by user"),
+			_ => anyhow::bail!("Invalid choice selected"),
+		});
 	}
 
-	// Execute the action using the input
 	let receipt: JobReceipt = execute_action!(ctx, input);
 	Ok(receipt)
-}
-
-/// Simple conflict detection for CLI
-async fn check_for_simple_conflicts(
-	action: &wing_core::ops::files::copy::action::FileCopyAction,
-) -> Result<bool> {
-	let Some(destination) = action.destination.as_local_path() else {
-		return Ok(false);
-	};
-	let is_directory = match tokio::fs::metadata(destination).await {
-		Ok(metadata) => metadata.is_dir(),
-		Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-		Err(error) => return Err(error.into()),
-	};
-	for source in &action.sources.paths {
-		let Some(source) = source.as_local_path() else {
-			continue;
-		};
-		let target = if is_directory || action.sources.paths.len() > 1 {
-			let Some(name) = source.file_name() else {
-				continue;
-			};
-			destination.join(name)
-		} else {
-			destination.to_path_buf()
-		};
-		match tokio::fs::symlink_metadata(target).await {
-			Ok(_) => return Ok(true),
-			Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-			Err(error) => return Err(error.into()),
-		}
-	}
-	Ok(false)
 }
 
 /// Get file information using the FileByPathQuery

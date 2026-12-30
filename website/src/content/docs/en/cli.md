@@ -77,13 +77,15 @@ Use `wing search files invoice --mode semantic` to find related files even when 
 ```bash
 wing file list ~/Downloads
 wing file info ./report.pdf
-wing file copy ./a.txt ~/Backup/
+wing file copy ./a.txt --destination ~/Backup/
 wing file rename ./old.txt new.txt
-wing file mkdir ~/Projects/new
+wing file mkdir ~/Projects new
 wing file delete ./tmp.log
 wing file undo                   # reverse the last copy, move, rename, trash or creation
 wing file history                # what can still be undone
 ```
+
+When the daemon finds a conflict, `wing file copy` asks whether to overwrite, rename or cancel. You can use a destination from `wing location list`, such as `--destination local://studio/home/ana/Backup`. Add `--dry-run` to preview the copy.
 
 ## Jobs
 
@@ -126,6 +128,7 @@ wing settings show                       # the daemon's settings
 wing settings set --theme dark
 wing trash list
 wing trash restore <trash-id>
+wing trash restore --path local://studio/home/ana/report.pdf
 wing tag files <tag>
 wing file favorite ./report.pdf
 wing file chmod 755 ./run.sh
@@ -134,6 +137,8 @@ wing media thumbnail ./photo.jpg
 wing archive compress ./a ./b --name bundle
 wing sources list
 ```
+
+Restore uses this device's trash. If two devices share the name `studio`, use `local://local/home/ana/report.pdf` to select this one.
 
 ## Multiple instances
 

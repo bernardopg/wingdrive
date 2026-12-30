@@ -305,6 +305,29 @@ async fn a_change_with_the_address_of_the_other_device_never_touches_this_one() 
 }
 
 #[tokio::test]
+async fn trash_restore_requires_an_unambiguous_local_address() -> Result<()> {
+	use wing_core::{
+		infra::action::CoreAction,
+		ops::trash::{TrashRestoreAction, TrashRestoreInput},
+	};
+
+	let shared = Shared::new("shared_slug_trash").await?;
+	let restore = |slug: &str| {
+		TrashRestoreAction::from_input(TrashRestoreInput {
+			ids: vec![],
+			original_paths: vec![
+				WingPath::physical(slug.into(), shared.folder.join("doc.txt")).to_uri(),
+			],
+		})
+	};
+	assert!(restore(&shared.slug).is_err());
+	assert!(restore(&shared.first_device.to_string()).is_err());
+	assert!(restore("local").is_ok());
+	assert!(restore(&wing_core::device::get_current_device_id().to_string()).is_ok());
+	shared.harness.shutdown().await
+}
+
+#[tokio::test]
 async fn this_device_answers_to_the_slug_of_the_library_and_to_no_device() -> Result<()> {
 	let shared = Shared::new("shared_slug_own").await?;
 	let id = wing_core::device::get_current_device_id().to_string();

@@ -77,13 +77,15 @@ Use `wing search files invoice --mode semantic` para encontrar arquivos relacion
 ```bash
 wing file list ~/Downloads
 wing file info ./report.pdf
-wing file copy ./a.txt ~/Backup/
+wing file copy ./a.txt --destination ~/Backup/
 wing file rename ./old.txt new.txt
-wing file mkdir ~/Projects/new
+wing file mkdir ~/Projects new
 wing file delete ./tmp.log
 wing file undo                   # desfaz a última cópia, movimentação, renomeação, envio à lixeira ou criação
 wing file history                # o que ainda pode ser desfeito
 ```
+
+Se o daemon encontrar um conflito, `wing file copy` pergunta se você quer sobrescrever, renomear ou cancelar. Você pode usar um destino de `wing location list`, como `--destination local://studio/home/ana/Backup`. Acrescente `--dry-run` para conferir o plano antes de copiar.
 
 ## Tarefas
 
@@ -126,6 +128,7 @@ wing settings show                       # as configurações do daemon
 wing settings set --theme dark
 wing trash list
 wing trash restore <trash-id>
+wing trash restore --path local://studio/home/ana/report.pdf
 wing tag files <tag>
 wing file favorite ./relatorio.pdf
 wing file chmod 755 ./run.sh
@@ -134,6 +137,8 @@ wing media thumbnail ./foto.jpg
 wing archive compress ./a ./b --name pacote
 wing sources list
 ```
+
+A restauração usa a lixeira deste dispositivo. Se dois dispositivos tiverem o nome `studio`, use `local://local/home/ana/report.pdf` para indicar o dispositivo atual.
 
 ## Múltiplas instâncias
 

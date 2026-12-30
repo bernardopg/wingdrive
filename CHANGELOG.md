@@ -31,6 +31,7 @@ Choose which libraries each paired device can use, protect a file on a second di
 - A second daemon for the same data folder or address ends with a clear message before it opens a library (#854).
 - `wing` finds the daemon of the desktop app when another installation has port 6969 (#854).
 - `wing file info` and the other file commands accept the addresses that `wing location list` prints (#854).
+- With an address for this device, `wing file copy` asks before replacing files and `wing trash restore --path` finds the original file (#889).
 - A location that was added with an empty name has the name of its folder (#854).
 - A folder with names that differ only in case, such as `a.txt` and `A.txt`, keeps every file when it goes to Windows, macOS, a memory card or a phone. One of them used to be lost, and the job said that all went well. The second one gets a name such as `a (1).txt` (#856).
 - Replace works between a file and a folder on another device, and the old item comes back when the copy fails (#856).
