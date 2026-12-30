@@ -573,6 +573,17 @@ pub async fn run_processing_phase(
 	}
 	all_entries.retain(|entry| !state.boundaries.hide(&entry.path));
 
+	if !is_cloud_path && location_root_path != location_actual_path {
+		let top = nesting::tree_top(ctx.library_db(), location_entry_id).await?;
+		let away = presence.as_deref().map_or(&[][..], Presence::away);
+		let is_away = |path: &Path| is_on_away_disk(path, away);
+		let nested = change_detector
+			.load_moved_here(ctx.library_db(), location_id, top, &all_entries, is_away)
+			.await?;
+		state.boundaries.extend(nested);
+		state.entry_id_cache.extend(change_detector.directory_ids());
+	}
+
 	all_entries.sort_by(|a, b| {
 		let a_depth = a.path.components().count();
 		let b_depth = b.path.components().count();
