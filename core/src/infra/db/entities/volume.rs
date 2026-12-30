@@ -2,7 +2,10 @@
 
 use crate::infra::sync::Syncable;
 use crate::volume::{medium::ClassEvidence, types::DiskType};
-use sea_orm::entity::prelude::*;
+use sea_orm::{
+	entity::prelude::*,
+	sea_query::{Query, SelectStatement},
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
@@ -74,6 +77,17 @@ impl Related<super::device::Entity> for Entity {
 }
 
 impl ActiveModelBehavior for ActiveModel {}
+
+impl Entity {
+	/// The IDs of the volumes that a device has, for a filter on `entries.volume_id`.
+	pub(crate) fn ids_of(device: Uuid) -> SelectStatement {
+		Query::select()
+			.column(Column::Id)
+			.from(Self)
+			.and_where(Column::DeviceId.eq(device))
+			.to_owned()
+	}
+}
 
 impl Model {
 	/// Convert database model to tracked volume

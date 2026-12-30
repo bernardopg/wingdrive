@@ -24,6 +24,8 @@ use crate::{
 	volume::mounts::{is_system_root, Mount, MountTable},
 };
 
+use super::{change_detection::handler::is_missing, database_storage::DatabaseStorage};
+
 /// How long the root folder may take to answer. A sleeping hard disk needs several seconds, and a
 /// share whose server left can block for good.
 const ANSWER_LIMIT: Duration = Duration::from_secs(30);
@@ -97,6 +99,7 @@ struct Expected {
 	mounts: Option<String>,
 	mount_point: Option<String>,
 	fingerprint: Option<String>,
+	inode: Option<i64>,
 }
 
 impl Expected {
@@ -153,6 +156,8 @@ impl Recorded {
 pub struct Presence {
 	location: Uuid,
 	root: PathBuf,
+	/// The inode of the root folder that was indexed.
+	inode: Option<i64>,
 	/// `None` on platforms without a mount table.
 	seen: Option<Seen>,
 	recorded: Recorded,
@@ -205,6 +210,7 @@ impl Presence {
 		Ok(Self {
 			location,
 			root: root.to_path_buf(),
+			inode: expected.inode,
 			seen,
 			recorded,
 			away: missing.iter().map(|disk| disk.point.clone()).collect(),
@@ -234,6 +240,74 @@ impl Presence {
 		&self.away
 	}
 
+	/// Finds disks inside the location that are away and were never on record, as when they left
+	/// before the first scan that knows about disks.
+	///
+	/// A file system gives its top folder a number that no other folder has. An indexed folder with
+	/// that number was a mount point, and one without it now has lost its disk.
+	pub async fn find_unrecorded(&mut self, db: &DatabaseConnection) -> Result<()> {
+		if self.seen.is_none() {
+			return Ok(());
+		}
+		// 2 on ext4, HFS+ and APFS, 1 on FAT, exFAT and FUSE.
+		let rows = db
+			.query_all_raw(Statement::from_sql_and_values(
+				DbBackend::Sqlite,
+				"SELECT dp.path, e.inode FROM locations l
+				 JOIN entry_closure c ON c.ancestor_id=l.entry_id AND c.depth>0
+				 JOIN entries e ON e.id=c.descendant_id
+				 JOIN directory_paths dp ON dp.entry_id=e.id
+				 WHERE l.uuid=? AND e.kind=1 AND e.inode IN (1,2)",
+				[self.location.into()],
+			))
+			.await?;
+		for row in rows {
+			let point = PathBuf::from(row.try_get::<String>("", "path")?);
+			let indexed: i64 = row.try_get("", "inode")?;
+			let is_mounted = |seen: &Seen| seen.nested.iter().any(|(_, disk)| disk.point == point);
+			if is_on_away_disk(&point, &self.away)
+				|| self.seen.as_ref().is_some_and(is_mounted)
+				|| !self.keeps_inodes(&point)
+			{
+				continue;
+			}
+			let now = tokio::fs::symlink_metadata(&point).await;
+			let has_left = match &now {
+				Ok(metadata) => inode(&point, metadata) != Some(indexed),
+				Err(error) => is_missing(error),
+			};
+			if has_left {
+				self.away.push(point.clone());
+				self.missing.push(Disk { point, id: None });
+			}
+		}
+		Ok(())
+	}
+
+	/// Treats these folders as mount points whose disk is away, for this scan alone.
+	pub(crate) fn keep(&mut self, folders: Vec<PathBuf>) {
+		for folder in folders {
+			if self.keeps_inodes(&folder) && !self.away.contains(&folder) {
+				self.away.push(folder);
+			}
+		}
+	}
+
+	/// Whether a folder at `path` is known to be another one when its inode is another one.
+	pub(crate) fn keeps_inodes(&self, path: &Path) -> bool {
+		self.seen.as_ref().is_some_and(|seen| {
+			let nested = seen
+				.nested
+				.iter()
+				.filter(|(mount, _)| mount.point != path && path.starts_with(&mount.point));
+			nested
+				.max_by_key(|(mount, _)| mount.point.components().count())
+				.unwrap_or(&seen.root)
+				.0
+				.keeps_inodes()
+		})
+	}
+
 	/// Confirms that the same filesystem held the root since [`Presence::check`]. What a scan did
 	/// not see in between is then really gone. A disk inside the location that left meanwhile
 	/// joins the ones that are away.
@@ -257,6 +331,22 @@ impl Presence {
 			self.missing.push(disk);
 		}
 		Ok(())
+	}
+
+	/// [`Presence::remember`] when nothing was read from the disks just now.
+	///
+	/// Without a record, the root can be the folder that a missing disk left behind. The disk under
+	/// it would go on record, and the right one be refused from then on. So the root must be the
+	/// folder that was indexed, or the next scan makes the first record.
+	pub async fn remember_unread(&self, db: &DatabaseConnection) -> Result<()> {
+		if self.recorded == Recorded::No {
+			let now = tokio::fs::symlink_metadata(&self.root).await?;
+			let indexed = self.inode.filter(|inode| *inode != 0);
+			if indexed.is_none() || inode(&self.root, &now) != indexed {
+				return Ok(());
+			}
+		}
+		self.remember(db).await
 	}
 
 	/// Saves the disks the index was read from, for [`Presence::check`] to compare with after the
@@ -309,6 +399,10 @@ impl Presence {
 	}
 }
 
+fn inode(path: &Path, metadata: &std::fs::Metadata) -> Option<i64> {
+	DatabaseStorage::get_inode(path, metadata).map(|inode| inode as i64)
+}
+
 /// See [`Presence::is_away`].
 pub fn is_away(path: &Path, away: &[PathBuf]) -> bool {
 	is_on_away_disk(path, away) || away.iter().any(|point| point.starts_with(path))
@@ -322,7 +416,8 @@ pub fn is_on_away_disk(path: &Path, away: &[PathBuf]) -> bool {
 async fn expected(db: &DatabaseConnection, location: Uuid) -> Result<Expected> {
 	Expected::find_by_statement(Statement::from_sql_and_values(
 		DbBackend::Sqlite,
-		"SELECT w.mounts, v.mount_point, v.fingerprint FROM locations l
+		"SELECT w.mounts, v.mount_point, v.fingerprint, e.inode FROM locations l
+		 LEFT JOIN entries e ON e.id=l.entry_id
 		 LEFT JOIN location_watcher_state w ON w.location_id=l.id
 		 LEFT JOIN volumes v ON v.id=l.volume_id WHERE l.uuid=?",
 		[location.into()],
@@ -664,6 +759,7 @@ mod tests {
 		let mut presence = Presence {
 			location: Uuid::nil(),
 			root: root.clone(),
+			inode: None,
 			seen: Some(seen.clone()),
 			recorded: Recorded::Place,
 			missing: Vec::new(),

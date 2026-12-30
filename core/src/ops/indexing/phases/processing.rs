@@ -502,7 +502,9 @@ pub async fn run_processing_phase(
 	if let (true, Some(presence), Some(entry_id)) =
 		(found_nothing, presence.as_deref(), scanned_entry_id)
 	{
-		if nesting::has_children(ctx.library_db(), entry_id).await?
+		// The deletion sweep keeps what is on a disk that is known to be away.
+		if !is_on_away_disk(location_root_path, presence.away())
+			&& nesting::has_children(ctx.library_db(), entry_id).await?
 			&& !is_indexed_folder(
 				ctx,
 				&location_record,
@@ -573,6 +575,14 @@ pub async fn run_processing_phase(
 	}
 	all_entries.retain(|entry| !state.boundaries.hide(&entry.path));
 
+	// Only with all that was found: what moved out of a folder tells that no disk left it behind.
+	if let Some(presence) = presence.as_deref_mut() {
+		if presence.keeps_inodes(location_root_path) {
+			presence.keep(change_detector.left_behind(location_root_path, &all_entries));
+			change_detector.never_moved(|path| is_on_away_disk(path, presence.away()));
+		}
+	}
+	change_detector.forget_reused_inodes(&all_entries);
 	if !is_cloud_path && location_root_path != location_actual_path {
 		let top = nesting::tree_top(ctx.library_db(), location_entry_id).await?;
 		let away = presence.as_deref().map_or(&[][..], Presence::away);
@@ -784,6 +794,13 @@ pub async fn run_processing_phase(
 					}
 				}
 
+				// The folder that a disk left behind. Its entry stays the one of the disk, or the
+				// next scan would take the folder for the indexed one.
+				Some(Change::Modified { .. })
+					if presence
+						.as_ref()
+						.is_some_and(|presence| presence.away().contains(&entry.path)) => {}
+
 				Some(Change::Modified { entry_id, .. }) => {
 					match DatabaseStorage::update_entry_in_conn(entry_id, &entry, &txn).await {
 						Ok(()) => {
@@ -989,7 +1006,11 @@ pub async fn run_processing_phase(
 	// "discovered" during the directory walk, so it never goes through the normal processing
 	// loop. Null inodes from older WingDrive versions are filled in here.
 	ctx.log("Checking the entry of the scanned folder for updates...");
-	if let Ok(metadata) = std::fs::symlink_metadata(location_root_path) {
+	let left_behind = presence
+		.as_ref()
+		.is_some_and(|presence| is_on_away_disk(location_root_path, presence.away()));
+	let metadata = std::fs::symlink_metadata(location_root_path);
+	if let Some(metadata) = metadata.ok().filter(|_| !left_behind) {
 		let entry = match scanned_entry_id {
 			Some(entry_id) => {
 				entities::entry::Entity::find_by_id(entry_id)

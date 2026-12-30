@@ -736,6 +736,34 @@ pub(crate) async fn remove_tree<C: ConnectionTrait>(
 	Ok(removal)
 }
 
+/// Deletes one entry. What is in it stays, without a folder, for its owner to say more about.
+///
+/// The root of a location is released instead, as in [`remove_tree`].
+pub(crate) async fn remove_entry<C: ConnectionTrait>(db: &C, entry_id: i32) -> Result<(), DbErr> {
+	let used = location::Entity::find()
+		.filter(location::Column::EntryId.eq(entry_id))
+		.one(db)
+		.await?;
+	if used.is_some() {
+		return remove_tree(db, entry_id).await.map(drop);
+	}
+	// The trees below keep the rows between their own entries.
+	db.execute_raw(sql(
+		"DELETE FROM entry_closure
+		 WHERE ancestor_id IN (SELECT ancestor_id FROM entry_closure WHERE descendant_id = ?1)
+		   AND descendant_id IN
+		       (SELECT descendant_id FROM entry_closure WHERE ancestor_id = ?1 AND depth > 0)",
+		[entry_id.into()],
+	))
+	.await?;
+	db.execute_raw(sql(
+		"UPDATE entries SET parent_id = NULL WHERE parent_id = ?",
+		[entry_id.into()],
+	))
+	.await?;
+	DatabaseStorage::delete_entries_by_id(&[entry_id], db).await
+}
+
 #[derive(FromQueryResult)]
 struct Doomed {
 	id: i32,

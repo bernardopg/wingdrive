@@ -128,7 +128,9 @@ if [ "$(uname -s)" = Linux ]; then
 		typescript_search_bridge_test
 		own_data_location_test
 		normalized_cache_fixtures_test
+		content_change_test
 		indexing_responder_reindex_test
+		reused_inode_test
 		indexing_database_reconciliation_test
 		proxy_pairing_protocol_test
 		analyze_events
@@ -198,6 +200,7 @@ fi
 # One name per line, so that parallel branches do not conflict.
 core_serial_tests=(
 	cloud_copy_test
+	content_change_test
 	file_move_test
 	file_queries_test
 	file_undo_test
@@ -226,6 +229,7 @@ core_serial_tests=(
 	public_share_test
 	redundancy_protect_test
 	redundancy_test
+	reused_inode_test
 	sidecar_address_contract_test
 	sidecar_generation_test
 	source_related_test

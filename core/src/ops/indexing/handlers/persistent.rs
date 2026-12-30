@@ -216,7 +216,7 @@ impl PersistentEventHandler {
 			// on the wrong folders, and no event tells.
 			if presence.recheck().await.is_err() {
 				crate::service::stale::disk_left(&library, meta.id).await;
-			} else if let Err(e) = presence.remember(library.db().conn()).await {
+			} else if let Err(e) = presence.remember_unread(library.db().conn()).await {
 				debug!("Could not save the disks of location {}: {}", meta.id, e);
 			}
 		});
@@ -749,8 +749,8 @@ impl PersistentEventHandler {
 
 	/// Whether the file now at `new_path` is the one recorded at `old_path`.
 	///
-	/// A rename preserves the entry kind. For files also compare size and
-	/// modification time to detect inode reuse.
+	/// A rename preserves the entry kind. An inode can also be reused: files are compared by size
+	/// and modification time, folders as in [`identity`](crate::ops::indexing::change_detection::identity).
 	async fn matches_recorded_entry(
 		db: &sea_orm::DatabaseConnection,
 		old_path: &std::path::Path,
@@ -773,7 +773,7 @@ impl PersistentEventHandler {
 			return false;
 		}
 		if metadata.is_dir() {
-			return true;
+			return Self::is_recorded_folder(db, &entry, new_path, &metadata).await;
 		}
 		let same_size = entry.size == metadata.len() as i64;
 		let same_mtime = metadata
@@ -783,6 +783,53 @@ impl PersistentEventHandler {
 			.map(|mtime| mtime.timestamp() == entry.modified_at.timestamp())
 			.unwrap_or(true);
 		same_size && same_mtime
+	}
+
+	/// Whether the folder at `path`, which has the inode of `entry`, is the recorded one.
+	async fn is_recorded_folder(
+		db: &sea_orm::DatabaseConnection,
+		entry: &crate::infra::db::entities::entry::Model,
+		path: &std::path::Path,
+		metadata: &std::fs::Metadata,
+	) -> bool {
+		use crate::infra::db::entities::entry;
+		use crate::ops::indexing::change_detection::identity::{holds_file, is_same_folder};
+		use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+
+		let born = metadata.created().ok();
+		if is_same_folder(entry.created_at, entry.indexed_at, born, false) {
+			return true;
+		}
+		let files: std::collections::HashMap<u64, (i64, i64)> = entry::Entity::find()
+			.filter(entry::Column::ParentId.eq(entry.id))
+			.filter(entry::Column::Kind.eq(0))
+			.all(db)
+			.await
+			.unwrap_or_default()
+			.into_iter()
+			.filter_map(|file| {
+				Some((
+					file.inode? as u64,
+					(file.size, file.modified_at.timestamp()),
+				))
+			})
+			.collect();
+		let path = path.to_path_buf();
+		let holds_known_file = tokio::task::spawn_blocking(move || {
+			holds_file(&path, |inode, metadata| {
+				let time = metadata
+					.modified()
+					.ok()
+					.map(crate::timestamp::Timestamp::from);
+				files.get(&inode).is_some_and(|&(size, indexed)| {
+					size == metadata.len() as i64
+						&& time.is_some_and(|time| time.timestamp() == indexed)
+				})
+			})
+		})
+		.await
+		.unwrap_or(false);
+		is_same_folder(entry.created_at, entry.indexed_at, born, holds_known_file)
 	}
 
 	/// The indexed file entry at `path`, looked up by parent directory and name.

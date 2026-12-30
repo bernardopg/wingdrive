@@ -249,7 +249,7 @@ pub trait Syncable: Serialize + Clone {
 	/// - `db`: Database connection
 	///
 	/// # Note
-	/// For entries, this triggers cascading deletion via delete_subtree_internal.
+	/// For entries, this deletes one entry: the owner sends a deletion for each.
 	/// For locations, this deletes the location and its root entry tree.
 	/// For volumes, this simply deletes the volume record.
 	fn apply_deletion(

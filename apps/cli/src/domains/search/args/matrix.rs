@@ -681,6 +681,60 @@ content_case!(
 	true
 );
 sort_case!(
+	sort_type_created_asc,
+	"type",
+	Type,
+	"created",
+	CreatedAt,
+	"asc",
+	Asc
+);
+sort_case!(
+	sort_type_created_desc,
+	"type",
+	Type,
+	"created",
+	CreatedAt,
+	"desc",
+	Desc
+);
+sort_case!(
+	sort_type_modified_asc,
+	"type",
+	Type,
+	"modified",
+	ModifiedAt,
+	"asc",
+	Asc
+);
+sort_case!(
+	sort_type_modified_desc,
+	"type",
+	Type,
+	"modified",
+	ModifiedAt,
+	"desc",
+	Desc
+);
+sort_case!(
+	sort_type_accessed_asc,
+	"type",
+	Type,
+	"accessed",
+	AccessedAt,
+	"asc",
+	Asc
+);
+sort_case!(
+	sort_type_accessed_desc,
+	"type",
+	Type,
+	"accessed",
+	AccessedAt,
+	"desc",
+	Desc
+);
+sort_case!(
 	sort_relevance_created_asc,
 	"relevance",
 	Relevance,

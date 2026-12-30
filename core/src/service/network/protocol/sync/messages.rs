@@ -50,7 +50,7 @@ pub enum SyncMessage {
 		model_type: String,
 		device_id: Uuid,
 		records: Vec<StateRecord>,
-		/// Root UUIDs of deleted trees (cascade on receiver)
+		/// Deleted records: every entry of a deleted folder, and a location alone for its tree
 		#[serde(default)]
 		deleted_uuids: Vec<Uuid>,
 		checkpoint: Option<String>,

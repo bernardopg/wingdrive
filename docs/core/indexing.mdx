@@ -157,7 +157,7 @@ Two rows can never describe one file: `entries` has unique indexes on the folder
 
 A scan of one folder needs an entry for that folder in the tree of its location. Without one it fails and stores nothing. The same path on a paired device is another folder.
 
-**A scan that finds nothing** removes every entry of the folder, because all files can be gone. A missing disk leaves an empty folder too, so the scan first checks that the folder is the one that was indexed. Either the identity file on the disk matches, or the folder has the same inode on the same volume. Otherwise the scan fails and keeps the index. A scan of a cloud location that finds nothing keeps the index.
+**A scan that finds nothing** removes every entry of the folder, because all files can be gone. A missing disk leaves an empty folder too, so the scan first checks that the folder is the one that was indexed. Either the identity file on the disk matches, or the folder has the same inode on the same volume. Otherwise the scan fails and keeps the index. A scan of a cloud location that finds nothing keeps the index. A folder inside a scanned one follows the same rule. If it is empty and has another inode than the indexed one, its entries stay until a file is in it. This does not hold when the scan finds the indexed folder, or something that was in it, at another path. Then no disk is missing: what moved keeps its entry, and what is gone leaves the index. This applies to file systems that keep the inode of a folder, such as ext4, XFS, Btrfs, ZFS, NFS and APFS, and not to FAT and exFAT.
 
 A scan does not enter the folder of a [nested location](/docs/core/locations#nested-locations). That location has scans of its own, with its own mode and exclusions, and the deletion sweep skips its entries.
 
@@ -190,6 +190,10 @@ Enables WingDrive's deduplication capabilities through Content Addressable Stora
   - The registry loads the TOML files in `core/src/filetype/definitions/`. It first matches the extension. One match is the answer; several are settled by magic bytes, then by a content check for text and code, and last by the `priority` of the definitions. Each definition has its own `id`: a test fails when two share one, because the second replaced the first and the file came out as unknown.
   - A file whose extension matches nothing is identified by magic bytes alone. Without a match it is plain text when its first 4 KiB are valid UTF-8 without NUL bytes, and unknown otherwise.
 
+**A file that changed has no content identity** until it is hashed again. Another size or time is all that a scan or the watcher sees, so whoever stores it removes the link in the same write. A content or deep scan and the watcher then hash the file in the same pass. After a shallow scan it stays without one until the next scan that hashes. A file that was only touched gets the same identity back, with its thumbnails. Other permissions change nothing.
+
+**The database counts the files** of a content identity (`entry_count`). Triggers on `entries` follow every change of a link, whoever writes it: a scan, the watcher, the offline recovery, a deletion or a paired device.
+
 ### Phase 5: Finalizing
 **Used by: Persistent Only**
 
@@ -218,12 +222,16 @@ let deleted = detector.find_deleted(&seen_paths);
 
 The detector tracks paths by inode to identify moves. On Unix systems, inodes provide stable file identity across renames. Windows falls back to path-only matching since file indices are unstable across reboots.
 
-**A move into a new folder** keeps the entry, its UUID and its tags. The watcher handles moves before new folders, and it can miss the event of a folder that was created a moment ago. So it adds the missing folders to the index first, moves the entry, and then scans the topmost new folder. A scan of one folder loads the entries of that folder only. For what is new in it, it also looks for an entry with the same inode in the rest of the location. That entry moves when its old path is gone and there is evidence that it is the same one, because a disk gives the inode of something deleted to the next new file or folder:
+**A known inode at a new path** is a move only with evidence, because a disk gives the inode of something deleted to the next new file or folder. Without evidence the file or folder is new, so it never gets the tags of a deleted one. The same rule holds in every scan, and for the folders that the watcher sees:
 
-- **A file** has the size and time that were indexed.
+- **A file** was born when the index says, to the second, or it has the size and time that were indexed.
 - **A folder** was born when the index says, to the second. If the system has no birth time, or the index has another date in its place, a file of the folder must still be in it, unchanged, and the folder must not be born after its entry was written.
 
-Without evidence it is new. A folder that moved brings the entries of what is in it, and the same scan removes those of files that are gone. On a system without birth times, a folder that moved while it was empty, or after all of its files changed, gets a new entry.
+On a system without birth times, a file that moved and changed between two scans gets a new entry. So does a folder that moved while it was empty, or after all of its files changed.
+
+**A move into a new folder** keeps the entry, its UUID and its tags. The watcher handles moves before new folders, and it can miss the event of a folder that was created a moment ago. So it adds the missing folders to the index first, moves the entry, and then scans the topmost new folder. A scan of one folder loads the entries of that folder only. For what is new in it, it also looks for an entry with the same inode in the rest of the location. That entry moves when its old path is gone and there is evidence that it is the same one. A folder that moved brings the entries of what is in it, and the same scan removes those of files that are gone.
+
+**An edit just before a move** is reported under the old name. The watcher compares the size and time after each move, so it is not lost. When a new version takes the place of an indexed file, as when an editor saves or a download ends, the entry that has the name stays and is updated.
 
 ### Real-Time Change Detection
 

@@ -47,6 +47,12 @@ pub struct Mount {
 }
 
 impl Mount {
+	/// A folder keeps its inode here for as long as it exists. FAT, exFAT and many FUSE programs
+	/// number the folders anew with each mount.
+	pub fn keeps_inodes(&self) -> bool {
+		keeps_inodes(&self.file_system)
+	}
+
 	/// Whether another computer, or the host of a virtual machine, serves the files.
 	pub fn is_network(&self) -> bool {
 		utils::is_network_mount(&self.file_system, &self.source)
@@ -272,6 +278,28 @@ fn kernel_uuid(_path: &Path) -> Option<String> {
 	None
 }
 
+/// See [`Mount::keeps_inodes`]. A filesystem that is not known to do so does not count.
+fn keeps_inodes(filesystem: &str) -> bool {
+	matches!(
+		filesystem,
+		"ext2"
+			| "ext3"
+			| "ext4"
+			| "xfs"
+			| "btrfs"
+			| "zfs"
+			| "f2fs"
+			| "bcachefs"
+			| "jfs"
+			| "ntfs3"
+			| "tmpfs"
+			| "nfs"
+			| "nfs4"
+			| "apfs"
+			| "hfs"
+	)
+}
+
 #[cfg(target_os = "linux")]
 fn read_mounts() -> Option<Vec<Mount>> {
 	std::fs::read_to_string("/proc/self/mountinfo")
@@ -410,6 +438,8 @@ not a mount
 		assert_eq!(table.mounts.len(), 3);
 		let local: Vec<_> = table.mounts.iter().map(|m| m.is_local_disk).collect();
 		assert_eq!(local, [true, true, false]);
+		let keeps: Vec<_> = table.mounts.iter().map(|m| m.keeps_inodes()).collect();
+		assert_eq!(keeps, [true, false, false]);
 		assert_eq!(holder(&table, "/media/ana/My Drive"), "/media/ana/My Drive");
 		assert_eq!(
 			holder(&table, "/media/ana/My Drive/a/b"),

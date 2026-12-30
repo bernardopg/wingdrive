@@ -823,17 +823,72 @@ async fn test_watcher_content_links_reach_the_peer() -> anyhow::Result<()> {
 		"watched.txt reached Bob without its content identity"
 	);
 
-	// The file grows: the update must apply on Bob, not wait for a dependency.
+	// The file grows: the update must apply on Bob, not wait for a dependency. Bob has no content
+	// for the new size until Alice hashed the file, instead of the one of the old bytes.
+	let first = named().one(bob).await?.unwrap().content_id;
 	std::fs::write(&path, "only seen by the watcher, now longer")?;
 	let grown = dir_entry(path.clone())?;
-	adapter.update(&entry, &grown).await?;
+	assert!(adapter.update(&entry, &grown).await?);
 	assert!(
 		eventually(Duration::from_secs(30), || async {
-			named().one(bob).await.ok().flatten().map(|e| e.size) == Some(grown.size as i64)
+			named()
+				.one(bob)
+				.await
+				.ok()
+				.flatten()
+				.is_some_and(|file| file.size == grown.size as i64 && file.content_id.is_none())
 		})
 		.await,
-		"Bob kept the first size of watched.txt"
+		"Bob kept the first size or the first content of watched.txt"
 	);
+	adapter.run_processors(&entry, false).await?;
+	assert!(
+		eventually(Duration::from_secs(30), || async {
+			let file = named().one(bob).await.ok().flatten();
+			file.is_some_and(|file| file.content_id.is_some() && file.content_id != first)
+		})
+		.await,
+		"Bob never got the new content of watched.txt"
+	);
+	// Only the time changes, and the same bytes lead back to the same content.
+	let second = named().one(bob).await?.unwrap();
+	std::fs::File::options()
+		.write(true)
+		.open(&path)?
+		.set_modified(std::time::SystemTime::now() + Duration::from_secs(5))?;
+	assert!(adapter.update(&entry, &dir_entry(path.clone())?).await?);
+	adapter.run_processors(&entry, false).await?;
+	assert!(
+		eventually(Duration::from_secs(30), || async {
+			let file = named().one(bob).await.ok().flatten();
+			file.is_some_and(|file| {
+				file.modified_at > second.modified_at && file.content_id == second.content_id
+			})
+		})
+		.await,
+		"Bob lost the content of a file that was only touched"
+	);
+	for (device, db) in [("Alice", harness.library_alice.db().conn()), ("Bob", bob)] {
+		let count = async |id: i32| -> anyhow::Result<i32> {
+			let content = entities::content_identity::Entity::find_by_id(id)
+				.one(db)
+				.await?;
+			Ok(content.map_or(-1, |content| content.entry_count))
+		};
+		let now = named().one(db).await?.unwrap().content_id.unwrap();
+		assert_eq!(
+			count(now).await?,
+			1,
+			"files with the new content on {device}"
+		);
+		if device == "Bob" {
+			assert_eq!(
+				count(first.unwrap()).await?,
+				0,
+				"files with the old content"
+			);
+		}
+	}
 	let original = named().one(bob).await?.unwrap();
 	let renamed = fixture.path().join("renamed.txt");
 	std::fs::rename(&path, &renamed)?;
