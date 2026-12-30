@@ -75,6 +75,9 @@ pub async fn run(ctx: &Context, cmd: JobCmd) -> Result<()> {
 						(j.progress * 100.0) as u32,
 						j.status
 					);
+					if let Some(error) = &j.error_message {
+						println!("  {error}");
+					}
 				}
 			});
 		}

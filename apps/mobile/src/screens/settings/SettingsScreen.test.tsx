@@ -1,9 +1,11 @@
 import { act } from "react";
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import type { DeviceInfo, LibraryInfo } from "@wingdrive/ts-client";
-import { alert, changeAppState, openSettings, permission, removeAppStateListener, screen } from "../../__fixtures__/screenTest";
+import type { LibraryAccess } from "@wingdrive/ts-client/generated/types";
+import { alert, changeAppState, openSettings, permission, removeAppStateListener, router, screen } from "../../__fixtures__/screenTest";
 import { registerScreenTest, mutate, queries, refetch, removeLibraryListener, setCurrentLibrary, settleAction } from "../../__fixtures__/screenClient";
 import { backgroundState, nativeModule } from "../../__fixtures__/nativeModule";
+import { libraryAccess, phone, wantsToManage } from "../../__fixtures__/access";
 import { asyncStorage, storage } from "../../stores/__fixtures__/asyncStorage";
 import { AppResetContext } from "../../contexts";
 import { LANGUAGE_CHOICE_KEY } from "../../i18n/language";
@@ -52,6 +54,33 @@ describe("Settings screen", () => {
 		expect(alert).toHaveBeenLastCalledWith("Error", "Name already taken");
 		await screen.unmount();
 		expect(removeLibraryListener).toHaveBeenCalled();
+	});
+
+	test("leads to who may use the library, and says when it waits", async () => {
+		setCurrentLibrary(library.id);
+		queries.set("access.library", { data: libraryAccess("Receipts") });
+		await showSettings();
+		expect(screen.text()).toContain("Who may use this libraryWaiting for your answer");
+		await screen.press("Who may use this library");
+		expect(router.push).toHaveBeenCalledWith({ pathname: "/library-access", params: { id: "receipts" } });
+
+		const states: [Partial<LibraryAccess>, string][] = [
+			[{ devices: [phone()] }, "Only this phone has this library."],
+			[{ manager_name: "Desk" }, "Waiting for Desk"],
+			[{ manager_name: "" }, "Waiting for another device"],
+			[{ manager_name: "Pocket", managed_here: true }, "This phone manages this library"],
+			[{ manager_name: "Desk", devices: [phone({ role: "editor" })] }, "Desk manages this library"],
+			[{ manager_name: "", devices: [phone({ role: "editor" })] }, "Another device manages this library"],
+		];
+		for (const [access, line] of states) {
+			queries.set("access.library", { data: libraryAccess("Receipts", access) });
+			await showSettings();
+			expect(screen.text()).toContain(`Who may use this library${line}`);
+		}
+		// The manager changes, and this phone has not answered yet.
+		queries.set("access.requests", { data: [wantsToManage("1", "Receipts", true)] });
+		await showSettings();
+		expect(screen.text()).toContain("Who may use this libraryWaiting for your answer");
 	});
 
 	test("discards a rename prompt when the selected library changes", async () => {

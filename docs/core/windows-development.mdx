@@ -150,6 +150,13 @@ locked for up to an hour. A Portuguese `ver` prints `versão` instead of `Versio
 Call Win32 APIs instead of parsing tool output, and test parsers with translated
 samples.
 
+## Child processes
+
+Start a program that works for a job with `ChildGroup` in `core/src/common/process.rs`.
+On Linux and macOS a cancel ends the program with everything it started. Windows has
+no process groups, so there only the program itself ends and its own children go on.
+A job object would end them too. Nothing uses one yet.
+
 ## Administrator retry verification
 
 Install NSIS and MSI separately. Keep wing-elevate.exe beside the packaged

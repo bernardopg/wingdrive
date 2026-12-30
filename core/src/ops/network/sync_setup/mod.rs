@@ -9,6 +9,7 @@ pub mod discovery;
 pub mod input;
 pub mod output;
 
+pub(crate) use action::join;
 pub use action::LibrarySyncSetupAction;
 pub use discovery::*;
 pub use input::*;

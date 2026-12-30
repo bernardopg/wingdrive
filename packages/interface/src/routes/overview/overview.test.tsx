@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, test} from 'bun:test';
-import type {Location, Volume} from '@wingdrive/ts-client';
+import type {ClassSignal, Location, Volume} from '@wingdrive/ts-client';
 import {
 	allByRole,
 	button,
@@ -7,8 +7,10 @@ import {
 	captureMenus,
 	cleanup,
 	click,
+	everyFormat,
 	fakeDaemon,
 	run,
+	settle,
 	waitFor,
 	waitForText,
 	type Answer
@@ -17,6 +19,7 @@ import {mountExplorer} from '../../__tests__/explorerHarness';
 import {deviceFixture, libraryFixture, locationFixture, volumeFixture} from '../../__tests__/fixtures';
 
 const {Overview} = await import('./index');
+const {useVolumeIndexingStore} = await import('../../stores/volumeIndexingStore');
 
 afterEach(cleanup);
 
@@ -54,6 +57,51 @@ function overview(answers: Record<string, Answer> = {}) {
 	});
 	return mountExplorer(<Overview />, {daemon, path: null}).then(view => ({view, daemon}));
 }
+
+describe('the index bar of a volume', () => {
+	const fingerprint = volumeFixture().fingerprint;
+	const runs = {id: 'index-1', name: 'Job index-1', status: 'running', progress: 0.4, created_at: ''};
+	afterEach(() => useVolumeIndexingStore.getState().clearVolumeJob(fingerprint));
+
+	/** `job` is what the core says about the job when the app asks. */
+	async function indexing(job: Answer) {
+		const {daemon} = await overview({'query:jobs.info': job});
+		await waitForText('System');
+		useVolumeIndexingStore.getState().setVolumeJob(fingerprint, 'index-1');
+		const progress = (job_id: string) => ({
+			JobProgress: {job_id, generic_progress: {percentage: 0.4, completion: {completed: 8, bytes_completed: 1024}, performance: {rate: 2}}}
+		});
+		await run(() => daemon.emit(progress('another')));
+		expect(document.body.textContent).not.toContain('Indexing: ');
+		await run(() => daemon.emit(progress('index-1')));
+		await waitForText('Indexing: 40.0%');
+		return daemon;
+	}
+
+	test('goes away with the job', async () => {
+		const daemon = await indexing(runs);
+		await run(() => daemon.emit({JobCompleted: {job_id: 'index-1', output: {type: 'Success'}}}));
+		await waitFor(() => !document.body.textContent?.includes('Indexing: '), 'the bar to go');
+	});
+
+	// The core does not store the index job of a volume, so it answers null once the job ended.
+	test('goes away when the event about the end was lost', async () => {
+		const daemon = await indexing(null);
+		await run(() => daemon.emit('Refresh'));
+		await waitFor(() => !document.body.textContent?.includes('Indexing: '), 'the bar to go');
+	});
+
+	test('stays while the job runs, and when the core gives no answer', async () => {
+		for (const answer of [runs, () => { throw new Error('connection lost'); }]) {
+			const daemon = await indexing(answer);
+			await run(() => daemon.emit('Refresh'));
+			await waitFor(() => daemon.callsTo('query:jobs.info').length > 0, 'the question to the core');
+			await settle();
+			expect(document.body.textContent).toContain('Indexing: 40.0%');
+			cleanup();
+		}
+	});
+});
 
 describe('statistics', () => {
 	test('shows a loading state until the library statistics arrive', async () => {
@@ -157,7 +205,7 @@ describe('disk type of a volume', () => {
 				{type: 'FileSystem', name: 'exfat'},
 				{type: 'UsbBridge'},
 				{type: 'Rotational'},
-				{type: 'Probe', read_us: 9000, write_us: 12000}
+				{type: 'Probe', read_us: 9000, write_us: 12000, spread: true}
 			]
 		}
 	});
@@ -180,9 +228,18 @@ describe('disk type of a volume', () => {
 			'Filesystem: exfat',
 			'Connected by USB: the adapter can hide the disk',
 			'The system says that the disk spins',
-			'Measured: 9000 µs for a random read, 12000 µs for a flushed write'
+			'Measured: 9000 µs for a random read all over the disk, 12000 µs for a flushed write'
 		]);
 		expect(button('Automatic').getAttribute('aria-pressed')).toBe('true');
+	});
+
+	test('a measurement says when its reads could come from the memory of the disk', async () => {
+		const signals: ClassSignal[] = [{type: 'Probe', read_us: 460, write_us: 9600, spread: false}];
+		await open({...usb, class_evidence: {confidence: 'Low', signals}});
+		await click(button('Hard disk · Low confidence'));
+		expect(section().textContent).toContain(
+			'Measured: 460 µs for a random read in a new file, 9600 µs for a flushed write'
+		);
 	});
 
 	test('says so when nothing is known, instead of naming a type', async () => {
@@ -302,7 +359,7 @@ describe('location inspector', () => {
 	test('a job can be run now, and switched off while keeping its other settings', async () => {
 		const {daemon} = await openDocuments(
 			{'action:locations.triggerJob.input': {}, 'action:locations.update.input': {}},
-			{job_policies: {thumbnail: {enabled: true, sizes: [256], quality: 90, regenerate: false}} as Location['job_policies']}
+			{job_policies: {thumbnail: {enabled: true, sizes: [256], regenerate: false}} as Location['job_policies']}
 		);
 		await click(button(/^Jobs/));
 		await waitForText('Generate Thumbnails');
@@ -319,9 +376,50 @@ describe('location inspector', () => {
 			{
 				id: 'location-documents',
 				name: null,
-				job_policies: {thumbnail: {enabled: false, sizes: [256], quality: 90, regenerate: false}}
+				job_policies: {thumbnail: {enabled: false, sizes: [256], regenerate: false}}
 			}
 		]);
+	});
+
+	test('a location makes its proxies, and offers nothing that the daemon cannot make', async () => {
+		const {daemon} = await openDocuments({
+			'query:media.formats': everyFormat,
+			'action:locations.triggerJob.input': {},
+			'action:locations.update.input': {}
+		});
+		await click(button(/^Jobs/));
+		await waitForText('Speech to Text');
+		const kinds = [
+			['Generate Thumbstrips', 'thumbstrip'],
+			['Generate Proxies', 'proxy'],
+			['Speech to Text', 'speech_to_text']
+		] as const;
+		for (const [label, kind] of kinds) {
+			const row = byText(label).closest('.rounded-lg')!;
+			const [toggle] = [...row.querySelectorAll('button')];
+			await click(toggle!);
+			const sent = daemon.callsTo('action:locations.update.input').at(-1) as {
+				job_policies: Record<string, {enabled: boolean}>;
+			};
+			expect(Object.keys(sent.job_policies)).toEqual([kind]);
+		}
+		cleanup();
+
+		const enabled = {proxy: {enabled: true, regenerate: false}} as Location['job_policies'];
+		const proxies = everyFormat.derivatives.filter((entry) => entry.kind === 'proxy');
+		const released = await openDocuments(
+			{'query:media.formats': {derivatives: proxies}, 'action:locations.triggerJob.input': {}},
+			{job_policies: enabled}
+		);
+		await click(button(/^Jobs/));
+		await waitForText('Generate Proxies');
+		const row = byText('Generate Proxies').closest('.rounded-lg')!;
+		await click([...row.querySelectorAll('button')][1]!);
+		expect(released.daemon.callsTo('action:locations.triggerJob.input')).toEqual([
+			{location_id: 'location-documents', job_type: 'proxy', force: false}
+		]);
+		expect(document.body.textContent).not.toContain('Speech to Text');
+		expect(document.body.textContent).not.toContain('Generate Thumbstrips');
 	});
 
 	test('removing a location asks first and then names the location', async () => {

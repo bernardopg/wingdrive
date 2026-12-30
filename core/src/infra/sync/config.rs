@@ -47,7 +47,6 @@ impl SyncConfig {
 				backfill_batch_size: 5_000,
 				state_broadcast_batch_size: 500,
 				shared_broadcast_batch_size: 50,
-				max_snapshot_size: 50_000,
 				realtime_batch_max_entries: 50,
 				realtime_batch_flush_interval_ms: 25,
 			},
@@ -85,7 +84,6 @@ impl SyncConfig {
 				backfill_batch_size: 25_000,
 				state_broadcast_batch_size: 2_000,
 				shared_broadcast_batch_size: 200,
-				max_snapshot_size: 200_000,
 				realtime_batch_max_entries: 200,
 				realtime_batch_flush_interval_ms: 100,
 			},
@@ -125,7 +123,6 @@ impl SyncConfig {
 				backfill_batch_size: 5_000,
 				state_broadcast_batch_size: 500,
 				shared_broadcast_batch_size: 50,
-				max_snapshot_size: 50_000,
 				realtime_batch_max_entries: 50,
 				realtime_batch_flush_interval_ms: 100,
 			},
@@ -172,12 +169,6 @@ pub struct BatchingConfig {
 	/// Default: 100
 	pub shared_broadcast_batch_size: usize,
 
-	/// Maximum snapshot size for current state
-	///
-	/// Used for: SharedChangeResponse.current_state limit
-	/// Default: 100,000
-	pub max_snapshot_size: usize,
-
 	/// Real-time batching: maximum entries before flush
 	///
 	/// Used for: Event listener batching in peer.rs
@@ -197,7 +188,6 @@ impl Default for BatchingConfig {
 			backfill_batch_size: 10_000,
 			state_broadcast_batch_size: 1_000,
 			shared_broadcast_batch_size: 100,
-			max_snapshot_size: 100_000,
 			realtime_batch_max_entries: 100,
 			realtime_batch_flush_interval_ms: 50,
 		}
@@ -216,9 +206,11 @@ pub struct RetentionConfig {
 	/// Default: 7 days
 	pub tombstone_max_retention_days: u32,
 
-	/// Maximum retention for peer log entries (days)
+	/// How long the log keeps its entries for a device that does not ask for them (days)
 	///
-	/// Prevents offline devices from blocking pruning forever.
+	/// Prevents offline devices from blocking pruning forever. A device that comes back
+	/// later gets the full state in place of the entries. It is not worth more than
+	/// `reconcile_interval_days`: after that time the device compares everything anyway.
 	/// Default: 7 days
 	pub peer_log_max_retention_days: u32,
 

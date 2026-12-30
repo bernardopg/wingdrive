@@ -117,29 +117,72 @@ pub fn is_virtual_filesystem(filesystem: &str) -> bool {
 		|| fs_lower.contains("auto_")
 }
 
-/// Whether a mounted filesystem lives on another computer.
+/// Whether a filesystem of this type lives on another computer, or on the host of this one.
+///
+/// Prefer [`is_network_mount`] where the source of the mount is known, because WebDAV and some FUSE
+/// programs do not show in the type.
 pub fn is_network_filesystem(filesystem_type: &str) -> bool {
+	let name = filesystem_type.to_lowercase();
+	let name = name.strip_prefix("fuse.").unwrap_or(&name);
 	matches!(
-		filesystem_type.to_lowercase().as_str(),
+		name,
 		"nfs"
 			| "nfs4"
-			| "cifs"
-			| "smb"
-			| "smb3"
-			| "smbfs"
+			| "cifs" | "smb"
+			| "smb3" | "smbfs"
+			| "smbnetfs"
 			| "afpfs"
-			| "afs"
-			| "ceph"
+			| "afs" | "ceph"
+			| "ceph-fuse"
+			| "cephfs"
 			| "glusterfs"
+			| "lustre"
+			| "beegfs"
+			| "orangefs"
+			| "moosefs"
+			| "mfs" | "juicefs"
+			| "seaweedfs"
 			| "davfs"
+			| "davfs2"
 			| "webdav"
 			| "ncpfs"
-			| "fuse.sshfs"
-			| "fuse.rclone"
-			| "fuse.glusterfs"
-			| "fuse.davfs2"
-			| "fuse.s3fs"
+			| "sshfs"
+			| "curlftpfs"
+			| "ftpfs"
+			| "rclone"
+			| "s3fs" | "goofys"
+			| "gcsfuse"
+			| "blobfuse"
+			| "blobfuse2"
+			// Folders that the host of a virtual machine shares.
+			| "9p"
+			| "virtiofs"
+			| "vboxsf"
+			| "vmhgfs"
+			| "vmhgfs-fuse"
+			| "prl_fs"
 	)
+}
+
+/// Whether a mount shows files that another computer, or the host of this one, serves.
+///
+/// This decides before the path does. A share is a share under `/mnt`, `/media` or `/home` too, and
+/// WingDrive must not leave files of its own on a server.
+pub fn is_network_mount(filesystem_type: &str, source: &str) -> bool {
+	let is_fuse = ["fuse", "macfuse", "osxfuse"]
+		.iter()
+		.any(|name| filesystem_type.to_lowercase().starts_with(name));
+	// Pools of local folders name them as their source, and mergerfs drops what all of them start
+	// with: `1:2` stands for `/mnt/disk1:/mnt/disk2`.
+	let is_pool = ["mergerfs", "mhddfs", "unionfs", "unionfs-fuse"]
+		.iter()
+		.any(|name| filesystem_type.to_lowercase() == format!("fuse.{name}"));
+	// `ana@nas:/photos` and `remote:photos`
+	let names_a_host = || !is_pool && !source.starts_with('/') && source.contains(':');
+	is_network_filesystem(filesystem_type)
+		|| source.starts_with("//")
+		|| source.contains("://")
+		|| (is_fuse && names_a_host())
 }
 
 /// Whether the filesystem mounted here refuses every write right now.
@@ -529,6 +572,47 @@ mod tests {
 		assert_eq!(parse_size_string("none").unwrap(), 0);
 		assert!(parse_size_string("1.2.3G").is_err());
 		assert!(parse_size_string("12%").is_err());
+	}
+
+	#[test]
+	fn a_share_is_recognised_by_its_type_or_by_its_source() {
+		for (kind, source) in [
+			("nfs", "nas:/export"),
+			("nfs4", "nas:/export"),
+			("cifs", "//nas/share"),
+			("smb3", "//nas/share"),
+			("smbfs", "//ana@nas/share"),
+			("fuse.sshfs", "ana@nas:/"),
+			("fuse.rclone", "remote:photos"),
+			("fuse.s3fs", "s3fs"),
+			("9p", "hostshare"),
+			("virtiofs", "hostshare"),
+			// davfs2 mounts with the plain type.
+			("fuse", "https://cloud.example.com/dav/"),
+			("webdav", "https://cloud.example.com/dav/"),
+			("fuse", "curlftpfs#ftp://nas/"),
+			("macfuse", "ana@nas:/photos"),
+			("fuse.unknown", "nas:/photos"),
+		] {
+			assert!(is_network_mount(kind, source), "{kind} {source}");
+		}
+		for (kind, source) in [
+			("ext4", "/dev/sda1"),
+			("fuseblk", "/dev/sdb1"),
+			("btrfs", "/dev/mapper/home"),
+			("zfs", "tank/data"),
+			("fuse.mergerfs", "/mnt/a:/mnt/b"),
+			("fuse.mergerfs", "1:2"),
+			("fuse.mergerfs", "disk1/media:disk2/media"),
+			("fuse.gocryptfs", "/home/ana/.secret"),
+			("fuse.portal", "portal"),
+			("overlay", "overlay"),
+			("tmpfs", "tmpfs"),
+			("apfs", "/dev/disk3s5"),
+			("autofs", "map auto_home"),
+		] {
+			assert!(!is_network_mount(kind, source), "{kind} {source}");
+		}
 	}
 
 	#[test]

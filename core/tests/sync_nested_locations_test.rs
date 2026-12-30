@@ -22,7 +22,10 @@ use tokio::time::{Duration, Instant};
 use uuid::Uuid;
 use wing_core::{
 	domain::addressing::WingPath,
-	infra::{db::entities::location, sync::Syncable},
+	infra::{
+		db::entities::location,
+		sync::{registry, Syncable},
+	},
 	library::Library,
 	location::LocationManager,
 	ops::indexing::{IndexMode, IndexerJob},
@@ -201,6 +204,46 @@ async fn a_peer_gets_one_tree_and_keeps_the_inner_part() -> Result<()> {
 	Ok(())
 }
 
+/// A change that comes live and a catch-up can store two entries of one tree at the same time.
+/// Each copies its place in the tree from the folder above it, which must have one all the time.
+#[tokio::test]
+async fn entries_stored_at_the_same_time_keep_their_place_in_the_tree() -> Result<()> {
+	use wing_core::infra::db::entities::entry;
+
+	let harness = TwoDeviceHarnessBuilder::new("nested_locations_same_time")
+		.await?
+		.build()
+		.await?;
+	let files = fixture()?;
+	harness
+		.add_and_index_location_alice(files.path().to_str().unwrap(), "both at once")
+		.await?;
+	let expected = same_on_both(&harness, "location").await?;
+
+	let alice = harness.library_alice.db().conn();
+	let owner = Some(harness.device_alice_id);
+	let entries = entry::Model::query_for_sync(owner, None, None, 100, alice).await?;
+	let folder = |name: &str| {
+		let ends = |(uuid, _, _): &&(Uuid, _, _)| {
+			let path = expected[uuid].1.as_deref();
+			path.is_some_and(|path| Path::new(path).ends_with(name))
+		};
+		entries.records.iter().find(ends).context("no such folder")
+	};
+	let (above, below) = (&folder("work")?.1, &folder("deep")?.1);
+	let bob = harness.library_bob.db().conn();
+	for round in 0..300 {
+		let store = |data: &serde_json::Value| {
+			registry::apply_state_change("entry", data.clone(), std::sync::Arc::new(bob.clone()))
+		};
+		let (above, below) = tokio::join!(store(above), store(below));
+		above?;
+		below?;
+		assert_eq!(tree(bob).await?, expected, "round {round}");
+	}
+	Ok(())
+}
+
 /// Bob was offline while the inner tree joined the outer one and the inner location
 /// went away. All he hears about the inner location is its removal, so he drops the
 /// tree he still holds under it. The catch-up has to bring every entry of it back.
@@ -282,9 +325,11 @@ async fn locations_can_arrive_before_their_entries() -> Result<()> {
 	}
 	let alice = harness.library_alice.db().conn();
 	let owner = Some(harness.device_alice_id);
-	let mut locations = location::Model::query_for_sync(owner, None, None, 100, alice).await?;
+	let locations = location::Model::query_for_sync(owner, None, None, 100, alice).await?;
+	let mut locations = locations.records;
 	locations.sort_by_key(|(uuid, _, _)| *uuid != inner);
-	let mut entries = entry::Model::query_for_sync(owner, None, None, 100, alice).await?;
+	let entries = entry::Model::query_for_sync(owner, None, None, 100, alice).await?;
+	let mut entries = entries.records;
 	// Children first, so that every entry waits for its parent too.
 	entries.sort_by_key(|(uuid, _, _)| std::cmp::Reverse(expected[uuid].2));
 

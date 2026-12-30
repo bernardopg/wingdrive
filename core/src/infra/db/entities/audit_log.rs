@@ -92,47 +92,6 @@ impl crate::infra::sync::Syncable for Model {
 		vec![] // actor_device_id is already a UUID string
 	}
 
-	/// Query audit logs for backfill (shared resources)
-	///
-	/// Returns ALL audit logs across all devices for unified audit trail
-	async fn query_for_sync(
-		_device_id: Option<Uuid>,
-		since: Option<crate::timestamp::Timestamp>,
-		_cursor: Option<(crate::timestamp::Timestamp, Uuid)>,
-		batch_size: usize,
-		db: &DatabaseConnection,
-	) -> Result<Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)>, sea_orm::DbErr> {
-		use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
-
-		let mut query = Entity::find();
-
-		// Filter by timestamp if specified (for incremental sync)
-		if let Some(since_time) = since {
-			query = query.filter(Column::CreatedAt.gte(since_time));
-		}
-
-		// Apply batch limit
-		query = query.limit(batch_size as u64);
-
-		let results = query.all(db).await?;
-
-		// Convert to sync format
-		let mut sync_results = Vec::new();
-		for log in results {
-			let json = match log.to_sync_json() {
-				Ok(j) => j,
-				Err(e) => {
-					tracing::warn!(error = %e, uuid = %log.uuid, "Failed to serialize audit_log for sync");
-					continue;
-				}
-			};
-
-			sync_results.push((log.sync_id(), json, log.created_at));
-		}
-
-		Ok(sync_results)
-	}
-
 	/// Apply shared change with HLC-ordered conflict resolution
 	async fn apply_shared_change(
 		entry: crate::infra::sync::SharedChangeEntry,

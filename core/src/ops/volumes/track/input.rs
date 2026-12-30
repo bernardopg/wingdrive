@@ -9,6 +9,6 @@ pub struct VolumeTrackInput {
 	/// Fingerprint of the volume to track
 	pub fingerprint: String,
 
-	/// Optional custom display name
+	/// Name to show for the volume. It also renames a volume that is tracked already.
 	pub display_name: Option<String>,
 }

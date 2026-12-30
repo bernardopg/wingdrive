@@ -1,3 +1,4 @@
+import type { Event, EventOf, EventVariant } from '@wingdrive/ts-client';
 import { useEffect, useRef } from 'react';
 import { useWingDriveClient } from '../contexts/WingDriveContext';
 
@@ -8,42 +9,41 @@ import { useWingDriveClient } from '../contexts/WingDriveContext';
  * and `useWaitForJob` do. This hook used to listen for a `wingdrive-event`
  * client event that nothing emits, so its handlers only ran in tests.
  *
- * @param eventType - The event type, or types, to listen for (e.g., "JobCompleted");
- *   an empty string listens to every event
+ * Lost events (`"Refresh"`) need no handler when the event only says that a query is out of
+ * date: `WingDriveProvider` reads all queries again.
+ *
+ * @param eventType - The event type, or types, to listen for (e.g., "JobCompleted")
  * @param handler - Callback when event is received; the latest one is always used
  */
-export function useEvent(eventType: string | string[], handler: (event: any) => void) {
+export function useEvent<V extends EventVariant>(eventType: V | readonly V[], handler: (event: EventOf<V>) => void) {
+	useSubscription(typeof eventType === 'string' ? [eventType] : eventType, handler as (event: Event) => void);
+}
+
+/**
+ * Subscribe to all core events
+ */
+export function useAllEvents(handler: (event: Event) => void) {
+	useSubscription(ALL, handler);
+}
+
+/** The daemon and the client read an empty list as every event. */
+const ALL: readonly EventVariant[] = [];
+
+function useSubscription(eventTypes: readonly EventVariant[], handler: (event: Event) => void) {
 	const client = useWingDriveClient();
 	const handlerRef = useRef(handler);
 	handlerRef.current = handler;
-	const types = (Array.isArray(eventType) ? eventType : [eventType]).filter(Boolean);
-	const key = types.join(',');
+	const key = eventTypes.join(',');
 
 	useEffect(() => {
 		if (!client) return;
 
-		const wanted = key ? key.split(',') : [];
 		let unsubscribe: (() => void) | undefined;
 		let cancelled = false;
 
-		const handleEvent = (event: any) => {
-			// Events come as { EventName: { ...data } } not { type: "EventName", ...data }
-			if (!event || typeof event !== 'object') return;
-			if (wanted.length === 0 || wanted.some((type) => type in event)) {
-				handlerRef.current(event);
-			}
-		};
-
 		client
-			.subscribeFiltered(
-				{
-					event_types: wanted,
-					// A key of its own, so this is not multiplexed with resource subscriptions
-					resource_type: undefined,
-					path_scope: undefined,
-					library_id: undefined
-				},
-				handleEvent
+			.subscribeFiltered({ event_types: (key ? key.split(',') : []) as EventVariant[] }, (event) =>
+				handlerRef.current(event)
 			)
 			.then((unsub) => {
 				if (cancelled) unsub();
@@ -56,11 +56,4 @@ export function useEvent(eventType: string | string[], handler: (event: any) => 
 			unsubscribe?.();
 		};
 	}, [key, client]);
-}
-
-/**
- * Subscribe to all core events
- */
-export function useAllEvents(handler: (event: any) => void) {
-	return useEvent('', handler);
 }

@@ -13,7 +13,8 @@ mod common;
 use common::{
 	actors::SampleActor,
 	tasks::{
-		BogusTask, BrokenTask, NeverTask, PauseOnceTask, ReadyTask, SampleError, WaitSignalTask,
+		BogusTask, BrokenTask, NeverTask, PauseOnceTask, ReadyTask, SampleError, SlowPauseTask,
+		WaitSignalTask,
 	},
 };
 
@@ -294,5 +295,48 @@ async fn steal_test() {
 		.join()
 		.await;
 
+	system.shutdown().await;
+}
+
+/// The pause was acknowledged, but the task has not returned from its run yet.
+#[tokio::test]
+#[traced_test]
+async fn resume_of_a_task_that_is_pausing_runs_it_again() {
+	let system = TaskSystem::new();
+	let (task, slow) = SlowPauseTask::new();
+	let handle = system.dispatch(task).await.unwrap();
+	let task = handle.remote_controller();
+	slow.began.await.unwrap();
+	task.pause().await.unwrap();
+	slow.asked.await.unwrap();
+
+	task.resume().await.unwrap();
+	slow.go.send(()).unwrap();
+	let done = tokio::time::timeout(Duration::from_secs(5), handle).await;
+	assert!(matches!(done.unwrap(), Ok(TaskStatus::Done(_))));
+	system.shutdown().await;
+}
+
+/// The task does not read the cancel any more, so the worker has to act on it.
+#[tokio::test]
+#[traced_test]
+async fn cancel_of_a_task_that_is_pausing_ends_it() {
+	let system = TaskSystem::new();
+	let (task, slow) = SlowPauseTask::new();
+	let handle = system.dispatch(task).await.unwrap();
+	let task = handle.remote_controller();
+	slow.began.await.unwrap();
+	task.pause().await.unwrap();
+	slow.asked.await.unwrap();
+
+	task.resume().await.unwrap();
+	let cancel = tokio::spawn(async move { task.cancel().await });
+	for _ in 0..100 {
+		tokio::task::yield_now().await;
+	}
+	slow.go.send(()).unwrap();
+	let ended = tokio::time::timeout(Duration::from_secs(5), handle).await;
+	assert!(matches!(ended.unwrap(), Ok(TaskStatus::Canceled)));
+	cancel.await.unwrap().unwrap();
 	system.shutdown().await;
 }

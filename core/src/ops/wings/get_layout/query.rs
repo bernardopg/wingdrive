@@ -79,8 +79,9 @@ impl LibraryQuery for WingLayoutQuery {
 		let mut wing_items = Vec::new();
 
 		for item_model in wing_item_models {
-			let item_type: ItemType = serde_json::from_str(&item_model.item_type)
-				.map_err(|e| QueryError::Internal(format!("Failed to parse item_type: {}", e)))?;
+			let item_type = ItemType::read(&item_model, db, library.this_device())
+				.await
+				.map_err(|e| QueryError::Internal(e.to_string()))?;
 
 			// Resolve entry if entry_uuid is set
 			let resolved_file = if let Some(entry_uuid) = item_model.entry_uuid {
@@ -154,11 +155,9 @@ impl LibraryQuery for WingLayoutQuery {
 			let mut items = Vec::new();
 
 			for item_model in item_models {
-				// Parse item_type JSON
-				let item_type: ItemType =
-					serde_json::from_str(&item_model.item_type).map_err(|e| {
-						QueryError::Internal(format!("Failed to parse item_type: {}", e))
-					})?;
+				let item_type = ItemType::read(&item_model, db, library.this_device())
+					.await
+					.map_err(|e| QueryError::Internal(e.to_string()))?;
 
 				// Resolve entry if entry_uuid is set
 				let resolved_file = if let Some(entry_uuid) = item_model.entry_uuid {

@@ -6,8 +6,10 @@
 use std::{env, path::PathBuf, time::Duration};
 use tokio::time::timeout;
 use wing_core::{
-	domain::content_identity::ContentHashGenerator, service::file_sharing::TransferState,
-	testing::CargoTestRunner, Core,
+	domain::content_identity::ContentHashGenerator,
+	service::file_sharing::TransferState,
+	testing::{integration_utils::share_folder, CargoTestRunner},
+	Core,
 };
 
 /// Alice's scenario - pairs, restarts, then sends files
@@ -330,7 +332,7 @@ async fn bob_restart_scenario() {
 
 	// Create library
 	println!("Bob: Creating library...");
-	let _library = core
+	let library = core
 		.libraries
 		.create_library("Bob Transfer Library", None, core.context.clone())
 		.await
@@ -387,20 +389,7 @@ async fn bob_restart_scenario() {
 	// Create directory for received files and allow it as a transfer destination
 	let received_dir = std::path::Path::new("/tmp/received_files_restart");
 	std::fs::create_dir_all(received_dir).unwrap();
-	if let Some(networking) = core.networking() {
-		let protocol_registry = networking.protocol_registry();
-		let registry = protocol_registry.read().await;
-		if let Some(handler) = registry.get_handler("file_transfer") {
-			if let Some(ft_handler) =
-				handler
-					.as_any()
-					.downcast_ref::<wing_core::service::network::protocol::FileTransferProtocolHandler>(
-					) {
-				ft_handler.add_allowed_path(received_dir.to_path_buf());
-				println!("Bob: Added {} as allowed path", received_dir.display());
-			}
-		}
-	}
+	share_folder(&library, received_dir).await;
 
 	// Wait for expected files list
 	let expected_files = loop {

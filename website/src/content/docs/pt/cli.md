@@ -31,6 +31,8 @@ wing location rescan <location>
 wing location remove <location>
 ```
 
+Nas versões posteriores à 3.20.0, use `wing location accept-disk <id-do-local>` para comparar o índice com o disco novo. A comparação verifica apenas caminhos e tamanhos. Confira as diferenças antes de acrescentar `--apply`. Arquivos ausentes no disco novo saem do índice junto com as tags. Se alguma varredura não começar, o WingDrive já terá aceitado o disco. Execute `wing location rescan <id-do-local>` para cada local indicado no aviso.
+
 Use `wing library create Arquivo --password` para criar uma biblioteca com bancos de dados criptografados.
 Depois de reiniciar o daemon, execute `wing library open /caminho/Arquivo.winglibrary --password`.
 Digite a senha quando o terminal pedir. A senha fica oculta e o WingDrive não pode recuperá-la.
@@ -75,13 +77,15 @@ Use `wing search files invoice --mode semantic` para encontrar arquivos relacion
 ```bash
 wing file list ~/Downloads
 wing file info ./report.pdf
-wing file copy ./a.txt ~/Backup/
+wing file copy ./a.txt --destination ~/Backup/
 wing file rename ./old.txt new.txt
-wing file mkdir ~/Projects/new
+wing file mkdir ~/Projects new
 wing file delete ./tmp.log
 wing file undo                   # desfaz a última cópia, movimentação, renomeação, envio à lixeira ou criação
 wing file history                # o que ainda pode ser desfeito
 ```
+
+Se o daemon encontrar um conflito, `wing file copy` pergunta se você quer sobrescrever, renomear ou cancelar. Você pode usar um destino de `wing location list`, como `--destination local://studio/home/ana/Backup`. Acrescente `--dry-run` para conferir o plano antes de copiar.
 
 ## Tarefas
 
@@ -95,6 +99,8 @@ wing job cancel <job>
 
 ## Rede, dispositivos e volumes
 
+Os comandos `wing access` exigem uma versão posterior à 3.20.0 nos dois dispositivos. Veja [como conceder acesso à biblioteca](/pt/docs/devices/#o-que-um-dispositivo-pareado-pode-ver).
+
 ```bash
 wing network status
 wing network pair generate
@@ -107,10 +113,17 @@ wing network nearby send --bind 192.168.1.10 "<invite>" ./file
 wing settings set --network-transport tailscale --tailscale-peers 100.64.0.2
 wing network sync libraries "iPhone"      # bibliotecas de um dispositivo pareado
 wing network sync setup "iPhone"          # compartilha a biblioteca atual com ele
+wing access list                          # o que cada dispositivo pareado pode ver
+wing access grant "iPhone" --library Fotos --role viewer
+wing access revoke "iPhone"               # nada, só Wingdrop
 wing devices rename "Desktop do escritório"
 wing volume list
 wing cloud                       # configuração interativa da nuvem
 ```
+
+Em scripts, `wing --format json access list` retorna duas listas. `devices` mostra os dispositivos e `requests` traz os pedidos pendentes. Acrescente o nome do dispositivo depois de `list` para filtrar as duas listas.
+
+Se o dispositivo tem acesso a tudo, alterar o acesso a uma biblioteca interrompe o compartilhamento automático de bibliotecas futuras. A CLI pede confirmação antes da mudança. Use `--yes` para confirmar em um script.
 
 ## Configurações, lixeira e mais
 
@@ -119,6 +132,7 @@ wing settings show                       # as configurações do daemon
 wing settings set --theme dark
 wing trash list
 wing trash restore <trash-id>
+wing trash restore --path local://studio/home/ana/report.pdf
 wing tag files <tag>
 wing file favorite ./relatorio.pdf
 wing file chmod 755 ./run.sh
@@ -127,6 +141,8 @@ wing media thumbnail ./foto.jpg
 wing archive compress ./a ./b --name pacote
 wing sources list
 ```
+
+A restauração usa a lixeira deste dispositivo. Se dois dispositivos tiverem o nome `studio`, use `local://local/home/ana/report.pdf` para indicar o dispositivo atual.
 
 ## Múltiplas instâncias
 

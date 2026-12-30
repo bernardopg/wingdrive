@@ -174,12 +174,13 @@ impl LibraryQuery for VolumeListQuery {
 		// Fetch all devices to get slugs
 		let devices = entities::device::Entity::find().all(db).await?;
 		let device_slug_map: HashMap<Uuid, String> =
-			devices.into_iter().map(|d| (d.uuid, d.slug)).collect();
+			devices.iter().map(|d| (d.uuid, d.path_name())).collect();
 
-		// Create a map of tracked volumes by fingerprint
-		let mut tracked_map: HashMap<String, entities::volume::Model> = tracked_volumes
+		// Two computers that mount one share at the same path give it the same fingerprint, so a
+		// volume is found by its device too.
+		let tracked_map: HashMap<(Uuid, String), entities::volume::Model> = tracked_volumes
 			.into_iter()
-			.map(|v| (v.fingerprint.clone(), v))
+			.map(|v| ((v.device_id, v.fingerprint.clone()), v))
 			.collect();
 
 		tracing::debug!(
@@ -198,16 +199,17 @@ impl LibraryQuery for VolumeListQuery {
 
 		// Get live volumes from VolumeManager (current device)
 		let live_volumes = volume_manager.get_all_volumes().await;
-		let mut live_volumes_map: HashMap<String, crate::domain::volume::Volume> = live_volumes
-			.into_iter()
-			.map(|v| (v.fingerprint.0.clone(), v))
-			.collect();
+		let mut live_volumes_map: HashMap<(Uuid, String), crate::domain::volume::Volume> =
+			live_volumes
+				.into_iter()
+				.map(|v| ((v.device_id, v.fingerprint.0.clone()), v))
+				.collect();
 
 		match self.filter {
 			VolumeFilter::TrackedOnly | VolumeFilter::All => {
 				// For tracked volumes, prefer live data if available, otherwise use DB
-				for tracked_vol in tracked_map.values() {
-					if let Some(live_vol) = live_volumes_map.remove(&tracked_vol.fingerprint) {
+				for (key, tracked_vol) in &tracked_map {
+					if let Some(live_vol) = live_volumes_map.remove(key) {
 						// Use live volume data (current device, online)
 						volumes.push(
 							live_vol.in_library(library_id, &tracked_vol.to_tracked_volume()),
@@ -245,8 +247,8 @@ impl LibraryQuery for VolumeListQuery {
 				// Only return untracked volumes from volume manager
 				// Live volumes never carry the library's tracking state, so the library rows
 				// decide; otherwise tracked drives were offered for tracking again.
-				for vol in live_volumes_map.into_values() {
-					if !tracked_map.contains_key(&vol.fingerprint.0) && vol.is_user_visible {
+				for (key, vol) in live_volumes_map {
+					if !tracked_map.contains_key(&key) && vol.is_user_visible {
 						volumes.push(vol);
 					}
 				}

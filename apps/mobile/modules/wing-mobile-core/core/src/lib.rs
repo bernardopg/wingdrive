@@ -394,18 +394,10 @@ fn convert_jsonrpc_to_daemon_request(
 	};
 
 	let daemon_request = if jsonrpc.method.starts_with("query:") {
-		let payload = if jsonrpc.params.input.is_object()
-			&& jsonrpc.params.input.as_object().unwrap().is_empty()
-		{
-			serde_json::Value::Null
-		} else {
-			jsonrpc.params.input.clone()
-		};
-
 		DaemonRequest::Query {
 			method: jsonrpc.method.clone(),
 			library_id,
-			payload,
+			payload: jsonrpc.params.input.clone(),
 		}
 	} else if jsonrpc.method.starts_with("action:") {
 		DaemonRequest::Action {

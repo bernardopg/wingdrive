@@ -135,6 +135,8 @@ pub struct PairedPeer {
 	/// the pairing's secret, so it can be stored next to a permission without
 	/// revealing the secret.
 	pub pairing_id: String,
+	/// Another device vouched for it. Nobody at this device paired it.
+	pub introduced: bool,
 }
 
 impl PairedPeer {
@@ -165,6 +167,8 @@ impl PairedPeer {
 			device_name: info.device_name.clone(),
 			node_id,
 			pairing_id: digest.finalize().to_hex().to_string(),
+			// The registry knows, and says so.
+			introduced: true,
 		})
 	}
 }

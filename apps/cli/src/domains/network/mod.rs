@@ -6,6 +6,7 @@ pub mod sync;
 pub mod wait;
 
 pub use args::PairCmd;
+pub use sync::resolve_library;
 
 use anyhow::Result;
 use clap::Subcommand;
@@ -54,6 +55,11 @@ use self::args::*;
 use self::wait::{Sent, Wait};
 use crate::domains::settings::REVIEW_SENDERS_NOTE;
 use crate::util::confirm::{confirm_on_terminal, confirm_or_abort};
+
+/// The ID of a paired device, from its name or its ID.
+pub async fn find_paired_device(ctx: &Context, wanted: &str) -> Result<uuid::Uuid> {
+	device::find_id(ctx, wanted).await
+}
 
 #[derive(Subcommand, Debug)]
 pub enum NetworkCmd {

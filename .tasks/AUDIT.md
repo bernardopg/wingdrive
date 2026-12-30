@@ -1,13 +1,61 @@
-# Task audit, 2026-12-22 and 2026-12-27
+# Task audit
 
 [Roadmap](ROADMAP.md) · [Planning rules](PLANNING.md) · [Script](audit.py)
 
-This review compares the task files with `main` at `dc579357f` (3.17.0), with CI and with the published release. It precedes the
+The original review compares the task files with `main` at `dc579357f` (3.17.0), with CI and with the published release. It precedes the
 work of M10. It is a review of records. No feature was run for it, and no task was closed.
+
+## December integration, 2026-12-30
+
+The comparison starts at [3.20.0](https://github.com/bernardopg/wingdrive/releases/tag/v3.20.0).
+At `8ce902d1d`, 27 pull requests had reached main. The board in
+[the integration pull request](https://github.com/bernardopg/wingdrive/pull/889)
+records 377 tasks done, one in progress (MOB-022) and 147 to do. The 20 tasks
+below account for the change from 357 done. Their code was already on main.
+The [changelog](../CHANGELOG.md#unreleased) lists upgrade instructions and
+user-visible changes. They remain unreleased until the next version ships.
+
+### Completed since 3.20.0
+
+| Tasks | Outcome | Pull requests |
+|---|---|---|
+| DESK-110, DESK-111, DESK-113, DESK-114 | Media view keeps the right folder, order, scroll position, styles and dates. | #849, #852 |
+| CLI-013, CLI-014, CORE-034 | Pipes close quietly. Named instances use separate ports and data folders. | #854, #858 |
+| CORE-035 | Daemons respect open libraries and clean up interrupted creation and deletion. | #855 |
+| FILE-011, FILE-012, FILE-013 | Folder transfers count children, handle a file in place of a folder and keep names that differ only in case. | #856 |
+| FILE-016, FILE-017, FILE-019 | Cloud copies preserve colliding names and old versions. A move can cross disks and a pull can stop. | #870, #879 |
+| INDEX-015, SEARCH-006 | Rescans handle empty folders and missing disks. Filters apply outside the index. | #853 |
+| SEC-012 | Network readers bound message sizes before allocating memory. | #850 |
+| RED-001 | A second copy counts after verification and indexing on an independent volume. | #860 |
+| ADAPT-031, ADAPT-035 | Source relationships and counts match the list as records arrive. | #861, #874 |
+
+### What the 14 branches add in #889
+
+These changes have separate acceptance checks. The completion count above excludes them.
+
+| Area | Change under validation | Pull requests |
+|---|---|---|
+| SEC-014 | The daemon enforces library permissions. Desktop, web and mobile ask the owner to choose access after pairing or upgrading. | #857, #878, #881 |
+| JOB-004, JOB-005 and client events | Pause, cancellation, progress and recovery after missed updates work together. Review remaining retention and logging criteria separately. | #859, #885, #886 |
+| FILE-018 and cloud transfers | Keep partial copies private and outside the index. Protect a cloud item when it is its own destination. | #883, #884 |
+| VOL-007, VOL-008, VOL-012 and CORE-038 | Identify disks and shares, limit free-space updates and preview a disk replacement before accepting it. | #871, #880, #888 |
+| CORE-039, LSYNC-030, INDEX-017 | Disambiguate device names, transfer a full library and check content again after an edit. | #873, #882, #887 |
+| VSS-007, VSS-008 | Respect derivative options and test the encoder before using hardware acceleration. | #859, #886 |
+
+### What remains open
+
+- **Transfers and access.** Finish the Android directions of NET-017 on one release with MOB-022 and NET-008. Test the access upgrade on devices. SEC-016 covers recovery after the loss of all managers. LSYNC-026 needs its first fix in a published release before public sharing.
+- **Library safety.** CORE-037 needs a tagged file opened from another device. CORE-038 needs a slow copy with long pauses, a Windows close event and a backup disk that returns after restart. CORE-040 tracks lookups that still need proof with the same path on two devices.
+- **Storage.** Check VOL-010 and VOL-012 with real disks, including reused drive letters and an upgrade with existing tags. Test the cloud operations against live providers. FILE-014 and FILE-015 cover unseen replacements and remote deletion.
+- **Clients.** Verify DESK-112 on Windows, MOB-030 after pairing and UI-002 with background notifications. DEV-009 still needs a stale data warning. DEV-011 tracks the remaining D-Bus dependency exception.
+- **Imports.** Repeat ADAPT-033 with 20,000 notes on the original idle laptop. ADAPT-034 still needs a classifier decision and measured false positives and misses. The existing screening cannot establish that imported text is safe.
+
+The [open work list](TODO.md) gives the order of the next sprints. The
+[roadmap](ROADMAP.md#progress) groups every task by milestone.
 
 ## Follow-up, 2026-12-27
 
-Reviewed again at `82914fc1d` (3.20.0 before its tag, #847). There are 504 tasks: 357 Done, 1 In Progress and 146 To Do. Every open
+Reviewed again at `82914fc1d` (3.20.0 before its tag, #847). Counted on 2026-12-29 after #853: 525 tasks, 370 Done, 1 In Progress and 154 To Do. Every open
 task has a sprint and a milestone. The probes and corrections below still describe 2026-12-22.
 
 | Record | Correction |

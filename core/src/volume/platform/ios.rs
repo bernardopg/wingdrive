@@ -200,6 +200,7 @@ pub async fn detect_volumes(
 		is_mounted: true,
 		hardware_id: None,
 		backend: None,
+		former: Default::default(),
 		cloud_identifier: None,
 		cloud_config: None,
 		apfs_container: None,

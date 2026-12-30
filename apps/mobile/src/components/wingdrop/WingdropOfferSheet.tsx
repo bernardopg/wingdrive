@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTranslation } from "react-i18next";
 import type { WingdropOffer } from "@wingdrive/ts-client";
 import { PaperPlaneTilt } from "phosphor-react-native";
 import { formatBytes } from "../../utils/formatBytes";
+import { QuestionSheet } from "../QuestionSheet";
 import { filesMessage, lastSegment } from "./wingdropLogic";
 import { useColors } from "../../theme/AppTheme";
 
@@ -26,7 +26,6 @@ export function WingdropOfferSheet({
 }) {
 	const colors = useColors();
 	const { t } = useTranslation("common");
-	const insets = useSafeAreaInsets();
 	const [answering, setAnswering] = useState<"accept" | "decline" | null>(null);
 	const [error, setError] = useState<string | null>(null);
 
@@ -45,73 +44,67 @@ export function WingdropOfferSheet({
 	const files = filesMessage(offer.file_count);
 	const hidden = offer.items.length - SHOWN_ITEMS;
 	return (
-		// Only the buttons answer: a stray tap on the backdrop must not decline the files.
-		<View className="flex-1 bg-black/60 justify-end" accessibilityViewIsModal>
-			<View
-				className="bg-app-box border-t border-app-line rounded-t-2xl px-5 pt-5 max-h-[85%]"
-				style={{ paddingBottom: insets.bottom + 12 }}
-			>
-				<View className="flex-row items-center gap-3 mb-2">
-					<PaperPlaneTilt size={24} color={colors.link} weight="fill" />
-					<Text accessibilityRole="header" className="flex-1 text-ink text-lg font-semibold">
-						{t("{{name}} wants to send you files", { name: offer.from_device_name })}
-					</Text>
-				</View>
-				<Text className="text-ink-dull mb-3">
-					{`${t(files.key, { ...files.values })} · ${formatBytes(offer.total_bytes)}`}
+		<QuestionSheet>
+			<View className="flex-row items-center gap-3 mb-2">
+				<PaperPlaneTilt size={24} color={colors.link} weight="fill" />
+				<Text accessibilityRole="header" className="flex-1 text-ink text-lg font-semibold">
+					{t("{{name}} wants to send you files", { name: offer.from_device_name })}
 				</Text>
-				<ScrollView className="bg-app-dark-box border border-app-line rounded-xl px-3 py-2 mb-3">
-					{offer.items.slice(0, SHOWN_ITEMS).map((item, index) => (
-						<View key={`${index}:${item.name}`} className="flex-row justify-between gap-3 py-1">
-							<Text className="flex-1 text-ink" numberOfLines={1}>
-								{item.is_dir ? `${item.name}/` : item.name}
-							</Text>
-							<Text className="text-ink-dull">{formatBytes(item.size)}</Text>
-						</View>
-					))}
-					{hidden > 0 && (
-						<Text className="text-ink-dull py-1">
-							{hidden === 1 ? t("and 1 more item") : t("and {{count}} more items", { count: hidden })}
+			</View>
+			<Text className="text-ink-dull mb-3">
+				{`${t(files.key, { ...files.values })} · ${formatBytes(offer.total_bytes)}`}
+			</Text>
+			<ScrollView className="bg-app-dark-box border border-app-line rounded-xl px-3 py-2 mb-3">
+				{offer.items.slice(0, SHOWN_ITEMS).map((item, index) => (
+					<View key={`${index}:${item.name}`} className="flex-row justify-between gap-3 py-1">
+						<Text className="flex-1 text-ink" numberOfLines={1}>
+							{item.is_dir ? `${item.name}/` : item.name}
 						</Text>
-					)}
-				</ScrollView>
-				{destination && (
-					<Text className="text-ink-dull text-sm">{t("Saved in {{folder}}", { folder: lastSegment(destination) })}</Text>
-				)}
-				<TimeLeft until={offer.expires_at} className="mb-3" />
-				{error && (
-					<Text accessibilityRole="alert" className="text-status-error mb-3">
-						{error}
+						<Text className="text-ink-dull">{formatBytes(item.size)}</Text>
+					</View>
+				))}
+				{hidden > 0 && (
+					<Text className="text-ink-dull py-1">
+						{hidden === 1 ? t("and 1 more item") : t("and {{count}} more items", { count: hidden })}
 					</Text>
 				)}
-				<View className="flex-row gap-3">
-					<AnswerButton
-						label={t("Decline")}
-						busy={answering === "decline"}
-						disabled={!!answering}
-						className="bg-app-button border border-app-line"
-						textClassName="text-ink"
-						onPress={() => void answer(false)}
-					/>
-					<AnswerButton
-						label={t("Accept")}
-						busy={answering === "accept"}
-						disabled={!!answering}
-						className="bg-accent"
-						textClassName="text-accent-ink"
-						onPress={() => void answer(true)}
-					/>
-				</View>
-				<Pressable
-					accessibilityRole="button"
+			</ScrollView>
+			{destination && (
+				<Text className="text-ink-dull text-sm">{t("Saved in {{folder}}", { folder: lastSegment(destination) })}</Text>
+			)}
+			<TimeLeft until={offer.expires_at} className="mb-3" />
+			{error && (
+				<Text accessibilityRole="alert" className="text-status-error mb-3">
+					{error}
+				</Text>
+			)}
+			<View className="flex-row gap-3">
+				<AnswerButton
+					label={t("Decline")}
+					busy={answering === "decline"}
 					disabled={!!answering}
-					onPress={onLater}
-					className="min-h-[48px] items-center justify-center mt-1"
-				>
-					<Text className="text-ink-dull">{t("Decide later")}</Text>
-				</Pressable>
+					className="bg-app-button border border-app-line"
+					textClassName="text-ink"
+					onPress={() => void answer(false)}
+				/>
+				<AnswerButton
+					label={t("Accept")}
+					busy={answering === "accept"}
+					disabled={!!answering}
+					className="bg-accent"
+					textClassName="text-accent-ink"
+					onPress={() => void answer(true)}
+				/>
 			</View>
-		</View>
+			<Pressable
+				accessibilityRole="button"
+				disabled={!!answering}
+				onPress={onLater}
+				className="min-h-[48px] items-center justify-center mt-1"
+			>
+				<Text className="text-ink-dull">{t("Decide later")}</Text>
+			</Pressable>
+		</QuestionSheet>
 	);
 }
 

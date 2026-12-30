@@ -74,7 +74,6 @@ impl DeviceManager {
 					|| config.cpu_architecture.is_none()
 					|| config.memory_total_bytes.is_none()
 					|| config.gpu_models.is_none()
-					|| config.boot_disk_type.is_none()
 				{
 					let system_info = crate::domain::device::detect_system_info_for_config();
 					if config.cpu_model.is_none() {
@@ -118,14 +117,18 @@ impl DeviceManager {
 						config.gpu_models = system_info.gpu_models;
 						needs_save = true;
 					}
-					if config.boot_disk_type.is_none() {
-						config.boot_disk_type = system_info.boot_disk_type;
-						needs_save = true;
-					}
 					if config.boot_disk_capacity_bytes.is_none() {
 						config.boot_disk_capacity_bytes = system_info.boot_disk_capacity_bytes;
 						needs_save = true;
 					}
+				}
+
+				// A disk can be replaced, and 3.20.0 guessed the type in another way than for
+				// volumes. So the answer of an earlier start is not kept.
+				let boot_disk_type = crate::volume::platform::boot_disk_type().to_stored();
+				if config.boot_disk_type != boot_disk_type {
+					config.boot_disk_type = boot_disk_type;
+					needs_save = true;
 				}
 
 				// Save if we detected any new values
@@ -407,7 +410,7 @@ impl DeviceManager {
 
 		config.name = name.clone();
 		// Regenerate slug based on new name
-		config.slug = crate::domain::device::Device::generate_slug(&name);
+		config.set_slug(crate::domain::device::Device::generate_slug(&name));
 
 		// Save to the appropriate location based on whether we have a custom data dir
 		if let Some(data_dir) = &self.data_dir {
@@ -439,7 +442,7 @@ impl DeviceManager {
 			config.name = name;
 		}
 		if let Some(slug) = slug {
-			config.slug = slug;
+			config.set_slug(slug);
 		}
 
 		if let Some(data_dir) = &self.data_dir {
@@ -474,6 +477,9 @@ impl DeviceManager {
 		let mut config = self.config.write().map_err(|_| DeviceError::LockPoisoned)?;
 
 		config.library_slug_overrides.insert(library_id, slug);
+		if config.is_renamed_by_a_library() {
+			crate::device::address_this_device_by_id();
+		}
 
 		// Save to the appropriate location based on whether we have a custom data dir
 		if let Some(data_dir) = &self.data_dir {

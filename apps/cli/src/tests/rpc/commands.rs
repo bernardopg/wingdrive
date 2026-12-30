@@ -493,7 +493,7 @@ async fn library_lock_and_sharing_policy() {
 pub(super) fn app_config(token: Value) -> Value {
 	json!({"version":1,"data_dir":"/data","log_level":"info","telemetry_enabled":false,
 		"preferences":{"theme":"dark","language":"pt"},
-		"job_logging":{"enabled":true,"log_directory":"job_logs","max_file_size":10,"include_debug":false,"log_ephemeral_jobs":false},
+		"job_logging":{"enabled":true,"max_file_size":10,"include_debug":false,"log_ephemeral_jobs":false},
 		"services":{"networking_enabled":true,"volume_monitoring_enabled":true,"fs_watcher_enabled":true,"statistics_listener_enabled":true},
 		"logging":{"main_filter":"info","streams":[]},
 		"proxy_pairing":{"auto_accept_vouched":true,"auto_vouch_to_all":false,"vouch_signature_max_age":300,"vouch_response_timeout":30,"vouch_queue_retry_limit":3},
@@ -665,6 +665,48 @@ async fn location_rename_index_run_and_suggestions() {
 		.await;
 		assert_eq!(req[1], json!({"id":TAG,"logical_class":class}));
 	}
+	let replaced = json!({"replaced":{"mount_point":"/home","old":null,
+		"new":{"name":"home","total_capacity":2000},"new_disk":"fp2",
+		"locations":[{"id":TAG,"name":"Docs","path":"/home/docs"},
+			{"id":DEVICE,"name":"Photos","path":"/home/photos"}],"entry_count":5}});
+	let part = |next: Value| {
+		success(
+			"query:locations.compare_disk",
+			lib(),
+			json!({"entries":3,"same_files":2,"differences":[],"next":next}),
+		)
+	};
+	let find = || success("query:locations.replaced_disk", lib(), replaced.clone());
+	let ids = json!([TAG, DEVICE]);
+	// Without --apply the last request is a comparison.
+	let preview = ["wing", "location", "accept-disk", TAG];
+	let req = ok(&preview, vec![find(), part(json!(9)), part(Value::Null)]).await;
+	assert_eq!(req[1], json!({"location_id":TAG}));
+	assert_eq!(
+		req[2],
+		json!({"locations":ids,"new_disk":"fp2","after":null})
+	);
+	assert_eq!(req[3], json!({"locations":ids,"new_disk":"fp2","after":9}));
+	assert_eq!(req.len(), 4);
+	let accepted = success(
+		"action:locations.accept_disk.input",
+		lib(),
+		json!({"locations":ids,"jobs":[TAG],"unscanned":[]}),
+	);
+	let req = ok_json(
+		&[&preview[..], &["--apply"]].concat(),
+		vec![find(), part(Value::Null), accepted],
+	)
+	.await;
+	assert_eq!(req[3], json!({"locations":ids,"new_disk":"fp2"}));
+	let nothing = success(
+		"query:locations.replaced_disk",
+		lib(),
+		json!({"replaced":null}),
+	);
+	let (result, _) = run(&preview, OutputFormat::Human, vec![listing(), nothing]).await;
+	let error = result.unwrap_err().to_string();
+	assert!(error.contains("nothing to accept"), "{error}");
 	let req = ok(
 		&[
 			"wing",

@@ -114,6 +114,9 @@ fn get_default_event_subscription() -> Vec<&'static str> {
 		"WingdropHistoryCleared",
 		// Which devices are paired, and whether both sides know it
 		"PairedDevicesChanged",
+		// What paired devices may see, and what they ask
+		"AccessChanged",
+		"AccessRequested",
 	]
 }
 

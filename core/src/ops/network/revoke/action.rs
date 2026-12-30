@@ -38,6 +38,12 @@ impl CoreAction for DeviceRevokeAction {
 			.await
 			.ok_or_else(|| ActionError::Internal("Networking not initialized".to_string()))?;
 
+		let who = net
+			.device_registry()
+			.read()
+			.await
+			.paired_peer(self.device_id);
+
 		// Tell the peer while the pairing still exists here: once it is
 		// removed, this device no longer knows which node to talk to.
 		let peer_node = net
@@ -105,6 +111,7 @@ impl CoreAction for DeviceRevokeAction {
 		}
 
 		crate::service::wingdrop::forget_device(&context, self.device_id).await;
+		context.access.forget_device(self.device_id).await;
 
 		// Remove from all library databases (if requested)
 		if self.remove_from_library {
@@ -116,6 +123,13 @@ impl CoreAction for DeviceRevokeAction {
 			let mut removed_from_libraries = 0;
 
 			for library in libraries.get_open_libraries().await {
+				if let Some(who) = &who {
+					if let Err(error) = crate::ops::access::take_back(&context, &library, who).await
+					{
+						// The device keeps its access on the devices that have the library.
+						tracing::warn!(library_id = %library.id(), %error, "A removed device keeps its grant, because another computer manages the library");
+					}
+				}
 				match library.remove_device(self.device_id).await {
 					Ok(true) => {
 						tracing::info!(

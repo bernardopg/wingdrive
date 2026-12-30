@@ -31,6 +31,8 @@ wing location rescan <location>
 wing location remove <location>
 ```
 
+In builds after 3.20.0, use `wing location accept-disk <location-id>` to compare the index with a replacement disk. This checks paths and sizes only. Review the differences before adding `--apply`. Files missing from the new disk leave the index along with their tags. If a scan fails to start, WingDrive has already accepted the disk. Run `wing location rescan <location-id>` for each location in the warning.
+
 Use `wing library create Archive --password` for a new library with encrypted databases.
 After the daemon restarts, run `wing library open /path/to/Archive.winglibrary --password`.
 Enter the password at the hidden prompt. WingDrive cannot recover it.
@@ -75,13 +77,15 @@ Use `wing search files invoice --mode semantic` to find related files even when 
 ```bash
 wing file list ~/Downloads
 wing file info ./report.pdf
-wing file copy ./a.txt ~/Backup/
+wing file copy ./a.txt --destination ~/Backup/
 wing file rename ./old.txt new.txt
-wing file mkdir ~/Projects/new
+wing file mkdir ~/Projects new
 wing file delete ./tmp.log
 wing file undo                   # reverse the last copy, move, rename, trash or creation
 wing file history                # what can still be undone
 ```
+
+When the daemon finds a conflict, `wing file copy` asks whether to overwrite, rename or cancel. You can use a destination from `wing location list`, such as `--destination local://studio/home/ana/Backup`. Add `--dry-run` to preview the copy.
 
 ## Jobs
 
@@ -95,6 +99,8 @@ wing job cancel <job>
 
 ## Network, devices and volumes
 
+The `wing access` commands require a build after 3.20.0 on both devices. See [library access](/docs/devices/#what-a-paired-device-may-see).
+
 ```bash
 wing network status
 wing network pair generate
@@ -107,10 +113,17 @@ wing network nearby send --bind 192.168.1.10 "<invite>" ./file
 wing settings set --network-transport tailscale --tailscale-peers 100.64.0.2
 wing network sync libraries "iPhone"      # libraries a paired device has
 wing network sync setup "iPhone"          # share the current library with it
+wing access list                          # what each paired device may see
+wing access grant "iPhone" --library Photos --role viewer
+wing access revoke "iPhone"               # nothing, only Wingdrop
 wing devices rename "Office desktop"
 wing volume list
 wing cloud                       # interactive cloud setup
 ```
+
+For scripts, `wing --format json access list` returns the `devices` and `requests` arrays. Add a device name after `list` to filter both.
+
+If a device has access to everything, changing access to one library stops automatic sharing of future libraries. The CLI asks before making that change. Use `--yes` to confirm in a script.
 
 ## Settings, trash and more
 
@@ -119,6 +132,7 @@ wing settings show                       # the daemon's settings
 wing settings set --theme dark
 wing trash list
 wing trash restore <trash-id>
+wing trash restore --path local://studio/home/ana/report.pdf
 wing tag files <tag>
 wing file favorite ./report.pdf
 wing file chmod 755 ./run.sh
@@ -127,6 +141,8 @@ wing media thumbnail ./photo.jpg
 wing archive compress ./a ./b --name bundle
 wing sources list
 ```
+
+Restore uses this device's trash. If two devices share the name `studio`, use `local://local/home/ana/report.pdf` to select this one.
 
 ## Multiple instances
 

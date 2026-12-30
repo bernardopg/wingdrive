@@ -429,6 +429,7 @@ impl LibraryAction for VolumeAddCloudAction {
 			is_mounted: true,
 			hardware_id: None,
 			backend: Some(backend_arc),
+			former: Default::default(),
 			cloud_identifier: Some(cloud_identifier),
 			cloud_config: Some(cloud_config),
 			apfs_container: None,

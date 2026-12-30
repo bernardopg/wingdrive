@@ -1,4 +1,5 @@
 import './setup';
+import {waitFor} from '@testing-library/react';
 import {QueryClient, QueryObserver} from '@tanstack/react-query';
 import {describe, expect, it} from 'bun:test';
 import {handleResourceEvent, scheduleCoalescedRefetch} from '../useNormalizedQuery';
@@ -56,6 +57,32 @@ describe('scheduleCoalescedRefetch', () => {
 		expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(false);
 		unsubscribe();
 	});
+
+	it('leaves out a query that was dropped and built again, which has read everything', async () => {
+		const queryClient = new QueryClient();
+		const queryKey = ['query:files.directory_listing', 'library-id', {path: '/c'}];
+		let fetches = 0;
+		const open = () => new QueryObserver(queryClient, {queryKey, queryFn: async () => ++fetches}).subscribe(() => {});
+		let close = open();
+		await wait(5);
+		scheduleCoalescedRefetch(queryClient, queryKey, 20);
+		close();
+		queryClient.clear();
+		close = open();
+		await wait(60);
+		expect(fetches).toBe(2);
+
+		// Another event during that delay still counts.
+		scheduleCoalescedRefetch(queryClient, queryKey, 20);
+		close();
+		queryClient.clear();
+		close = open();
+		await wait(5);
+		scheduleCoalescedRefetch(queryClient, queryKey, 20);
+		await wait(60);
+		expect(fetches).toBe(4);
+		close();
+	});
 });
 
 describe('Refresh', () => {
@@ -69,18 +96,15 @@ describe('Refresh', () => {
 			}).subscribe(() => {});
 		const stop = [observe('listing'), observe('devices')];
 		queryClient.setQueryData(['closed'], []);
-		await wait(20);
-		expect(fetches).toEqual({listing: 1, devices: 1});
+		await waitFor(() => expect(fetches).toEqual({listing: 1, devices: 1}), {timeout: 2000});
 
 		const options = {query: 'files.directory_listing', input: {}, resourceType: 'file'};
 		for (let i = 0; i < 30; i++) handleResourceEvent('Refresh', options, ['listing'], queryClient);
 		expect(queryClient.getQueryState(['closed'])?.isInvalidated).toBe(true);
-		await wait(200);
-		expect(fetches).toEqual({listing: 2, devices: 2});
+		await waitFor(() => expect(fetches).toEqual({listing: 2, devices: 2}), {timeout: 2000});
 
 		handleResourceEvent('Refresh', options, ['listing'], queryClient);
-		await wait(200);
-		expect(fetches).toEqual({listing: 3, devices: 3});
+		await waitFor(() => expect(fetches).toEqual({listing: 3, devices: 3}), {timeout: 2000});
 		for (const unsubscribe of stop) unsubscribe();
 	});
 });

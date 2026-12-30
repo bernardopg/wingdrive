@@ -65,7 +65,8 @@ flags. Extensions and content kinds come from the name. A filter that needs more
 An empty list is no filter. `include_archived` has no effect on any search.
 
 `SortField::Type` groups files by extension, without case. Folders come first in both directions, and
-each group is in the order of the names.
+each group is in the order of the names. A folder listing sorted by type has the same order. On the
+CLI, use `wing search files invoice --sort-field type`.
 
 ## Ranking indexed filenames
 

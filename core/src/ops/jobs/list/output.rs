@@ -16,6 +16,8 @@ pub struct JobListItem {
 	pub created_at: crate::timestamp::Timestamp,
 	pub started_at: Option<crate::timestamp::Timestamp>,
 	pub completed_at: Option<crate::timestamp::Timestamp>,
+	/// Why a failed job failed
+	pub error_message: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]

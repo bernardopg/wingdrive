@@ -409,6 +409,9 @@ impl TaskRemoteController {
 			return Ok(());
 		}
 
+		// A resume that came before this pause does not end it.
+		self.worktable.take_early_resume();
+
 		let is_paused = self.worktable.is_paused.load(Ordering::Acquire);
 		let is_canceled = self.worktable.has_canceled.load(Ordering::Acquire);
 		let is_done = self.worktable.is_done.load(Ordering::Acquire);
@@ -505,7 +508,8 @@ impl TaskRemoteController {
 	}
 
 	/// Marks the task to be resumed by the task system, the worker will start processing it if there is a slot
-	/// available or will be enqueued otherwise.
+	/// available or will be enqueued otherwise. A task that was told to pause and has not returned yet is
+	/// enqueued when it does.
 	///
 	/// # Panics
 	///
@@ -636,6 +640,8 @@ pub struct TaskWorktable {
 	is_running: AtomicBool,
 	is_done: AtomicBool,
 	is_paused: AtomicBool,
+	/// The task was resumed before it returned from its pause.
+	resumes_early: AtomicBool,
 	has_canceled: AtomicBool,
 	has_aborted: AtomicBool,
 	has_shutdown: AtomicBool,
@@ -652,6 +658,7 @@ impl TaskWorktable {
 			is_running: AtomicBool::new(false),
 			is_done: AtomicBool::new(false),
 			is_paused: AtomicBool::new(false),
+			resumes_early: AtomicBool::new(false),
 			has_canceled: AtomicBool::new(false),
 			has_aborted: AtomicBool::new(false),
 			has_shutdown: AtomicBool::new(false),
@@ -688,8 +695,28 @@ impl TaskWorktable {
 		self.is_running.store(false, Ordering::Relaxed);
 	}
 
+	/// Marks a task that returned from its run and waits for a resume. Pairs with `cancel`,
+	/// which sets its flag before it reads `is_running`: either the worker sees the cancel after
+	/// this, or the cancel sees that nobody reads interruptions now and asks the worker.
+	pub fn set_paused(&self) {
+		self.is_paused.store(true, Ordering::Release);
+		self.is_running.store(false, Ordering::SeqCst);
+	}
+
 	pub fn set_unpause(&self) {
 		self.is_paused.store(false, Ordering::Relaxed);
+	}
+
+	/// Remembers a resume for when the task returns from its pause. When the task runs on,
+	/// because the pause came too late, this only makes room for the next pause.
+	pub fn resume_early(&self) {
+		self.resumes_early.store(true, Ordering::Release);
+		self.set_unpause();
+	}
+
+	/// Whether the task was resumed since its last pause was asked for.
+	pub fn take_early_resume(&self) -> bool {
+		self.resumes_early.swap(false, Ordering::AcqRel)
 	}
 
 	pub fn set_aborted(&self) {

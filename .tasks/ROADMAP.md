@@ -1,10 +1,14 @@
 # WingDrive roadmap
 
-Updated 2026-12-27. [How to pull work](PLANNING.md) · [White paper](../whitepaper/upstream-whitepaper.tex) · [To do](TODO.md) · [Task audit](AUDIT.md) · [Previous plan](https://github.com/bernardopg/wingdrive/blob/68d23d9be/.tasks/ROADMAP.md)
+Updated 2026-12-30. [How to pull work](PLANNING.md) · [White paper](../whitepaper/upstream-whitepaper.tex) · [To do](TODO.md) · [Task audit](AUDIT.md) · [Previous plan](https://github.com/bernardopg/wingdrive/blob/68d23d9be/.tasks/ROADMAP.md)
 
 A user should be able to find a file while its disk is away, see how many
 independent copies exist, reconnect the source and recover a verified copy.
 The user decides when data moves. A failed or incomplete scan must never authorize deletion.
+
+## Changes since 3.20.0
+
+The [December audit](AUDIT.md#december-integration-2026-12-30) lists the 20 completed tasks and the checks that remain. The [unreleased changes](../CHANGELOG.md#unreleased) cover library access, interrupted jobs, disk identity, indexing, source imports and verified copies. A merge does not establish a release or a physical device test. S08 still needs the Android transfer matrix. S10 tracks manager recovery and the release condition on peer catch-up. S11 tracks replacement disks, slow library copies and the Windows checks. S19 keeps the original laptop benchmark and classifier decision open.
 
 ## Decisions for the next release cycles
 
@@ -49,13 +53,13 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | M0 — Inherited foundations | Done | 78 | 0 | 0 | 100% |
 | M1 — Linux desktop file manager | Done | 22 | 0 | 0 | 100% |
 | M2 — Linux desktop integration | Done | 75 | 0 | 0 | 100% |
-| M3 — Reliable clients and distribution | Next | 60 | 0 | 47 | 56% |
+| M3 — Reliable clients and distribution | Next | 75 | 0 | 48 | 61% |
 | M4 — Verified file recovery and synchronization | Done | 17 | 0 | 0 | 100% |
 | M5 — Bounded indexing and useful search | Done | 64 | 0 | 0 | 100% |
-| M6 — Independent copies and storage policy | Next | 4 | 0 | 8 | 33% |
-| M7 — Recovery, privacy and controlled sharing | Next | 3 | 0 | 28 | 10% |
-| M8 — Storage providers and source imports | Later | 2 | 0 | 41 | 5% |
-| M9 — Derivatives, extensions and local assistance | Later | 4 | 0 | 14 | 22% |
+| M6 — Independent copies and storage policy | Next | 6 | 0 | 6 | 50% |
+| M7 — Recovery, privacy and controlled sharing | Next | 4 | 0 | 29 | 12% |
+| M8 — Storage providers and source imports | Later | 4 | 0 | 41 | 9% |
+| M9 — Derivatives, extensions and local assistance | Later | 4 | 0 | 15 | 21% |
 | M10 — Wingdrop between all paired devices | Now | 13 | 1 | 8 | 59% |
 | M11 — Brand, themes and customization | Done | 15 | 0 | 0 | 100% |
 
@@ -70,16 +74,16 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | [S07](sprints/S07.md) | 2026-12-10 to 2026-12-23 | 24/24 | 0 | 100% |
 | **[S08](sprints/S08.md)** (current) | 2026-12-24 to 2027-01-06 | 25/31 | 1 | 81% |
 | [S09](sprints/S09.md) | 2027-01-07 to 2027-01-20 | 12/18 | 0 | 67% |
-| [S10](sprints/S10.md) | 2027-01-21 to 2027-02-03 | 6/21 | 0 | 29% |
-| [S11](sprints/S11.md) | 2027-02-04 to 2027-02-17 | 32/53 | 0 | 60% |
+| [S10](sprints/S10.md) | 2027-01-21 to 2027-02-03 | 9/23 | 0 | 39% |
+| [S11](sprints/S11.md) | 2027-02-04 to 2027-02-17 | 47/69 | 0 | 68% |
 | [S12](sprints/S12.md) | 2027-02-18 to 2027-03-03 | 1/9 | 0 | 11% |
 | [S13](sprints/S13.md) | 2027-03-04 to 2027-03-17 | 6/11 | 0 | 55% |
 | [S14](sprints/S14.md) | 2027-03-18 to 2027-03-31 | 2/13 | 0 | 15% |
 | [S15](sprints/S15.md) | 2027-04-01 to 2027-04-14 | 2/22 | 0 | 9% |
 | [S16](sprints/S16.md) | 2027-04-15 to 2027-04-28 | 0/13 | 0 | 0% |
 | [S17](sprints/S17.md) | 2027-04-29 to 2027-05-12 | 0/10 | 0 | 0% |
-| [S18](sprints/S18.md) | 2027-05-13 to 2027-05-26 | 4/18 | 0 | 22% |
-| [S19](sprints/S19.md) | 2027-05-27 to 2027-06-09 | 2/20 | 0 | 10% |
+| [S18](sprints/S18.md) | 2027-05-13 to 2027-05-26 | 4/19 | 0 | 21% |
+| [S19](sprints/S19.md) | 2027-05-27 to 2027-06-09 | 4/22 | 0 | 18% |
 <!-- board:end progress -->
 
 ## Done — M0: Inherited foundations

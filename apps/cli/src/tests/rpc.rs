@@ -1,3 +1,4 @@
+mod access;
 mod commands;
 mod context;
 mod integrations;
@@ -934,6 +935,38 @@ async fn index_browse_content_dispatches() {
 		requests[2]["paths"],
 		json!([std::path::absolute("folder").unwrap()])
 	);
+}
+
+/// The library can have given the slug of `device.json` to another device, whose file at the same
+/// path would then be meant.
+#[tokio::test]
+async fn a_path_of_this_computer_is_sent_without_its_slug() {
+	let root = tempfile::tempdir().unwrap();
+	let device = json!({"id": TAG, "slug": "studio"});
+	std::fs::write(root.path().join("device.json"), device.to_string()).unwrap();
+	let path = std::path::absolute("photos").unwrap();
+	for (text, slug) in [
+		(path.to_str().unwrap(), "local"),
+		("local://studio/home/ana/photos", "studio"),
+	] {
+		let refusal = Step {
+			method: "action:files.createFolder.input",
+			library: Some(library()),
+			response: DaemonResponse::Error(DaemonError::OperationFailed("enough".into())),
+		};
+		let (address, server) = fixture(vec![listing(), refusal]).await;
+		let cli = Cli::try_parse_from(["wing", "file", "mkdir", text, "2026"]).unwrap();
+		let folder = root.path().to_path_buf();
+		let format = OutputFormat::Human;
+		let result = run_client_command(cli.command, format, folder, None, address).await;
+		assert!(result.is_err());
+		let requests = server.await.unwrap();
+		assert_eq!(
+			requests[1]["parent"]["Physical"]["device_slug"], slug,
+			"{}",
+			requests[1]
+		);
+	}
 }
 
 /// The daemon runs in another folder than the shell, where a relative path names another file.

@@ -5,16 +5,15 @@
 
 use super::{frames, messages::SyncMessage};
 use crate::{
-	library::{sharing::ShareTarget, SharingDenied},
+	library::SharingGate,
 	service::{
 		network::{
 			protocol::frame::{self, FrameError},
 			NetworkingError, Result,
 		},
-		sync::state::StateChangeMessage,
+		sync::{full_state::Direction, state::StateChangeMessage},
 	},
 };
-use async_trait::async_trait;
 use std::sync::Arc;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
@@ -27,15 +26,11 @@ pub struct SyncProtocolHandler {
 	peer_sync: Option<Arc<crate::service::sync::peer::PeerSync>>,
 	backfill_manager: Option<Arc<crate::service::sync::BackfillManager>>,
 	metrics: Option<Arc<crate::service::sync::SyncMetricsCollector>>,
-	device_registry: Arc<tokio::sync::RwLock<crate::service::network::device::DeviceRegistry>>,
 }
 
 impl SyncProtocolHandler {
 	/// Create a new sync protocol handler
-	pub fn new(
-		library_id: Uuid,
-		device_registry: Arc<tokio::sync::RwLock<crate::service::network::device::DeviceRegistry>>,
-	) -> Self {
+	pub fn new(library_id: Uuid) -> Self {
 		info!(
 			library_id = %library_id,
 			"Creating SyncProtocolHandler for leaderless hybrid sync"
@@ -45,7 +40,6 @@ impl SyncProtocolHandler {
 			peer_sync: None,
 			backfill_manager: None,
 			metrics: None,
-			device_registry,
 		}
 	}
 
@@ -72,20 +66,38 @@ impl SyncProtocolHandler {
 		self.library_id
 	}
 
-	/// Whether the library may sync with paired devices at all
-	pub async fn check_sharing(&self) -> std::result::Result<(), SharingDenied> {
-		match &self.peer_sync {
-			Some(peer_sync) => peer_sync.sharing().check(ShareTarget::PairedDevice).await,
-			None => Ok(()),
-		}
+	/// The sharing policy of the library
+	pub fn sharing(&self) -> Option<&SharingGate> {
+		self.peer_sync.as_ref().map(|peer_sync| peer_sync.sharing())
 	}
 
 	/// Handle an incoming sync message
+	///
+	/// A request for records that fails is answered with the reason. Without an answer the
+	/// peer would only see that the stream ended.
 	pub async fn handle_sync_message(
 		&self,
 		from_device: Uuid,
 		message: SyncMessage,
 	) -> Result<Option<SyncMessage>> {
+		let library_id = message.library_id();
+		let asks_for_records = matches!(
+			message,
+			SyncMessage::StateRequest { .. } | SyncMessage::SharedChangeRequest { .. }
+		);
+		match self.answer(from_device, message).await {
+			Err(error) if asks_for_records && self.peer_sync.is_some() => {
+				warn!(%from_device, %error, "Could not answer a request for records");
+				Ok(Some(SyncMessage::Error {
+					library_id,
+					message: error.to_string(),
+				}))
+			}
+			answer => answer,
+		}
+	}
+
+	async fn answer(&self, from_device: Uuid, message: SyncMessage) -> Result<Option<SyncMessage>> {
 		let peer_sync = self
 			.peer_sync
 			.as_ref()
@@ -250,12 +262,13 @@ impl SyncProtocolHandler {
 				});
 
 				// Query local state
-				let records = peer_sync
+				let state = peer_sync
 					.get_device_state(model_types.clone(), device_id, since, cursor, batch_size)
-					.await
-					.map_err(|e| {
-						NetworkingError::Protocol(format!("Failed to query device state: {}", e))
-					})?;
+					.await;
+				let state = match state {
+					Ok(state) => state,
+					Err(error) => return Err(peer_sync.refuse(from_device, error).await),
+				};
 
 				// Query tombstones if incremental sync
 				let model_type = model_types.first().cloned().unwrap_or_default();
@@ -270,13 +283,14 @@ impl SyncProtocolHandler {
 					vec![] // Full sync doesn't need tombstones
 				};
 
-				let has_more = records.len() >= batch_size;
-
-				// Create checkpoint: "timestamp|uuid" format
-				let next_checkpoint = if has_more {
-					frames::checkpoint_after(&records)
-				} else {
-					None
+				peer_sync
+					.report_left_out(from_device, Direction::Sent, &state.left_out)
+					.await;
+				let records = state.records;
+				let has_more = state.next.is_some();
+				let next_checkpoint = match state.next {
+					Some((at, uuid)) => Some(frames::checkpoint(at, uuid)),
+					None => frames::checkpoint_after(&records),
 				};
 
 				// Record metrics for backfill response
@@ -298,6 +312,7 @@ impl SyncProtocolHandler {
 					deleted_uuids,
 					checkpoint: next_checkpoint,
 					has_more,
+					left_out: state.left_out,
 				}))
 			}
 
@@ -335,10 +350,11 @@ impl SyncProtocolHandler {
 
 				let response = peer_sync
 					.answer_shared_request(from_device, since_hlc, cursor, limit)
-					.await
-					.map_err(|e| {
-						NetworkingError::Protocol(format!("Failed to query shared changes: {}", e))
-					})?;
+					.await;
+				let response = match response {
+					Ok(response) => response,
+					Err(error) => return Err(peer_sync.refuse(from_device, error).await),
+				};
 
 				// Record metrics for shared backfill response
 				if let (
@@ -428,87 +444,8 @@ impl SyncProtocolHandler {
 				}))
 			}
 
-			SyncMessage::WatermarkExchangeRequest {
-				library_id,
-				device_id,
-				my_state_watermark: peer_state_watermark,
-				my_shared_watermark: peer_shared_watermark,
-			} => {
-				debug!(
-					from_device = %from_device,
-					peer_state_watermark = ?peer_state_watermark,
-					peer_shared_watermark = ?peer_shared_watermark,
-					"Processing WatermarkExchangeRequest"
-				);
-
-				// Get our current watermarks
-				let (our_state_watermark, our_shared_watermark) = peer_sync.get_watermarks().await;
-
-				// Determine if peer needs catch-up by comparing watermarks
-				let needs_state_catchup = match (peer_state_watermark, our_state_watermark) {
-					(Some(peer_ts), Some(our_ts)) => our_ts > peer_ts,
-					(None, Some(_)) => true,
-					_ => false,
-				};
-
-				let needs_shared_catchup = match (peer_shared_watermark, our_shared_watermark) {
-					(Some(peer_hlc), Some(our_hlc)) => our_hlc > peer_hlc,
-					(None, Some(_)) => true,
-					_ => false,
-				};
-
-				info!(
-					from_device = %from_device,
-					needs_state_catchup = needs_state_catchup,
-					needs_shared_catchup = needs_shared_catchup,
-					"Responding to watermark exchange request"
-				);
-
-				Ok(Some(SyncMessage::WatermarkExchangeResponse {
-					library_id: self.library_id,
-					device_id: peer_sync.device_id(),
-					state_watermark: our_state_watermark,
-					shared_watermark: our_shared_watermark,
-					needs_state_catchup,
-					needs_shared_catchup,
-				}))
-			}
-
-			SyncMessage::WatermarkExchangeResponse {
-				library_id,
-				device_id,
-				state_watermark: peer_state_watermark,
-				shared_watermark: peer_shared_watermark,
-				needs_state_catchup,
-				needs_shared_catchup,
-			} => {
-				debug!(
-					from_device = %from_device,
-					peer_state_watermark = ?peer_state_watermark,
-					peer_shared_watermark = ?peer_shared_watermark,
-					needs_state_catchup = needs_state_catchup,
-					needs_shared_catchup = needs_shared_catchup,
-					"Processing WatermarkExchangeResponse"
-				);
-
-				peer_sync
-					.on_watermark_exchange_response(
-						from_device,
-						peer_state_watermark,
-						peer_shared_watermark,
-						needs_state_catchup,
-						needs_shared_catchup,
-					)
-					.await
-					.map_err(|e| {
-						NetworkingError::Protocol(format!(
-							"Failed to handle watermark exchange response: {}",
-							e
-						))
-					})?;
-
-				Ok(None)
-			}
+			// 3.20 and older send it and do not read an answer.
+			SyncMessage::WatermarkExchangeRequest { .. } => Ok(None),
 
 			SyncMessage::EventLogRequest {
 				library_id,
@@ -578,191 +515,5 @@ impl SyncProtocolHandler {
 				Ok(None)
 			}
 		}
-	}
-}
-
-#[async_trait]
-impl crate::service::network::protocol::ProtocolHandler for SyncProtocolHandler {
-	fn protocol_name(&self) -> &'static str {
-		"sync"
-	}
-
-	fn as_any(&self) -> &dyn std::any::Any {
-		self
-	}
-
-	async fn handle_stream(
-		&self,
-		mut send: Box<dyn tokio::io::AsyncWrite + Send + Unpin>,
-		mut recv: Box<dyn tokio::io::AsyncRead + Send + Unpin>,
-		remote_node_id: iroh::EndpointId,
-	) {
-		tracing::info!(
-			"SyncProtocolHandler: Stream accepted from node {}",
-			remote_node_id
-		);
-
-		// Map node_id to device_id using device registry
-		let from_device = {
-			let registry = self.device_registry.read().await;
-			registry.get_device_by_node(remote_node_id)
-		};
-
-		let from_device = match from_device {
-			Some(id) => {
-				tracing::info!("SyncProtocolHandler: Mapped to device_id {}", id);
-				id
-			}
-			None => {
-				tracing::warn!(
-					"SyncProtocolHandler: Received sync stream from unknown node {}, closing gracefully",
-					remote_node_id
-				);
-				return;
-			}
-		};
-
-		// Read request with length prefix
-		tracing::info!(
-			"SyncProtocolHandler: Reading request from device {}...",
-			from_device
-		);
-		let req_buf = match frame::read_frame(&mut recv, frame::MAX_MESSAGE).await {
-			Ok(Some(request)) => request,
-			// A peer opens a stream without a message to test the connection.
-			Ok(None) | Err(FrameError::Io(_)) => return,
-			Err(e) => {
-				warn!(%from_device, error = %e, "SyncProtocolHandler: Refused a sync stream");
-				return;
-			}
-		};
-
-		// Deserialize request
-		let request: SyncMessage = match frame::parse_json(&req_buf) {
-			Ok(msg) => msg,
-			Err(e) => {
-				tracing::error!("Failed to deserialize sync request: {}", e);
-				return;
-			}
-		};
-
-		tracing::debug!(
-			from_device = %from_device,
-			message_type = ?std::mem::discriminant(&request),
-			"Processing sync request via bidirectional stream"
-		);
-
-		drop(req_buf);
-		let limit = frames::answer_limit(&request);
-
-		// Handle the request and get response
-		let response_opt = match self.handle_sync_message(from_device, request).await {
-			Ok(resp) => resp,
-			Err(e) => {
-				tracing::error!("Failed to handle sync message: {}", e);
-				return;
-			}
-		};
-
-		// Send response if handler returned one
-		if let Some(response) = response_opt {
-			let resp_bytes = match frames::encode_answer(response, limit) {
-				Ok(bytes) => bytes,
-				Err(e) => {
-					tracing::error!("Failed to serialize sync response: {}", e);
-					return;
-				}
-			};
-			if let Err(e) = frame::write_frame(&mut send, &resp_bytes, limit).await {
-				tracing::error!("Failed to send response: {}", e);
-				return;
-			}
-
-			tracing::debug!(
-				from_device = %from_device,
-				response_bytes = resp_bytes.len(),
-				"Sent sync response"
-			);
-		}
-	}
-
-	async fn handle_request(&self, from_device: Uuid, request: Vec<u8>) -> Result<Vec<u8>> {
-		let message: SyncMessage =
-			serde_json::from_slice(&request).map_err(|e| NetworkingError::Serialization(e))?;
-
-		debug!(
-			from_device = %from_device,
-			"Received sync request"
-		);
-
-		match self.handle_sync_message(from_device, message).await? {
-			Some(response) => {
-				serde_json::to_vec(&response).map_err(|e| NetworkingError::Serialization(e))
-			}
-			None => Ok(Vec::new()), // No response needed
-		}
-	}
-
-	async fn handle_response(
-		&self,
-		from_device: Uuid,
-		_from_node: iroh::EndpointId,
-		response: Vec<u8>,
-	) -> Result<()> {
-		if response.is_empty() {
-			return Ok(());
-		}
-
-		let message: SyncMessage =
-			serde_json::from_slice(&response).map_err(|e| NetworkingError::Serialization(e))?;
-
-		debug!(
-			from_device = %from_device,
-			"Received sync response"
-		);
-
-		// Process response message
-		self.handle_sync_message(from_device, message).await?;
-
-		Ok(())
-	}
-
-	async fn handle_event(
-		&self,
-		_event: crate::service::network::protocol::ProtocolEvent,
-	) -> std::result::Result<(), crate::service::network::NetworkingError> {
-		// No special event handling needed
-		Ok(())
-	}
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-	use crate::service::network::protocol::ProtocolHandler;
-
-	#[test]
-	fn test_handler_creation() {
-		// Test uses mock registry
-		use crate::crypto::key_manager::KeyManager;
-		use crate::device::DeviceManager;
-		use crate::service::network::device::DeviceRegistry;
-		use tempfile::TempDir;
-
-		let temp_dir = TempDir::new().unwrap();
-		let device_key_fallback = temp_dir.path().join("device_key");
-		let key_manager = Arc::new(
-			KeyManager::new_with_fallback(temp_dir.path().to_path_buf(), Some(device_key_fallback))
-				.unwrap(),
-		);
-		let device_manager = Arc::new(
-			DeviceManager::init(&temp_dir.path().to_path_buf(), key_manager.clone(), None).unwrap(),
-		);
-		let logger = Arc::new(crate::service::network::utils::SilentLogger);
-		let registry = DeviceRegistry::new(device_manager, key_manager, logger);
-		let device_registry = Arc::new(tokio::sync::RwLock::new(registry));
-
-		let handler = SyncProtocolHandler::new(Uuid::new_v4(), device_registry);
-		assert_eq!(handler.protocol_name(), "sync");
 	}
 }

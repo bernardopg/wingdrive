@@ -95,12 +95,10 @@ export function Subtitles({
 		// Map "text" format to "txt" extension (DB stores "text", file is .txt)
 		const extension =
 			srtSidecar.format === "text" ? "txt" : srtSidecar.format;
-		const srtUrl = buildSidecarUrl(
-			file.content_identity.uuid,
-			srtSidecar.kind,
-			srtSidecar.variant,
-			extension,
-		);
+		const srtUrl = buildSidecarUrl(file.content_identity.uuid, {
+			...srtSidecar,
+			format: extension,
+		});
 
 		if (!srtUrl) {
 			console.warn("[Subtitles] Server URL or Library ID not available");

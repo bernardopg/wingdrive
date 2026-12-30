@@ -191,12 +191,13 @@ async fn a_killed_daemon_leaves_no_partial_sidecar_and_makes_each_request_once()
 	let library = libraries[0]["id"].as_str().unwrap().parse()?;
 	let library_path = PathBuf::from(libraries[0]["path"].as_str().unwrap());
 	daemon.library = Some(library);
-	daemon
+	let location = daemon
 		.rpc(
 			"action:locations.add.input",
 			json!({ "path": WingPath::local(&media), "name": "Media", "mode": "Content", "job_policies": null }),
 		)
 		.await?;
+	let indexer = location["job_id"].as_str().context("the indexing job")?;
 	let photo_file = indexed(&daemon, &photo).await?;
 	let room = indexed(&daemon, &media.join("room.png")).await?;
 	let clip = indexed(&daemon, &media.join("clip.mp4")).await?;
@@ -249,17 +250,8 @@ async fn a_killed_daemon_leaves_no_partial_sidecar_and_makes_each_request_once()
 	// Stop each generator in the middle: the programs after half of their file, and the
 	// image decoder in a pipe that has no data.
 	tools.hold(true);
-	let pixels = std::fs::read(&photo)?;
-	std::fs::remove_file(&photo)?;
-	assert!(Command::new("mkfifo").arg(&photo).status()?.success());
-	let pipe = std::fs::OpenOptions::new()
-		.read(true)
-		.write(true)
-		.open(&photo)?;
 	let (method, payload) = splat_request();
-	daemon.rpc(method, payload).await?;
-	let (method, payload) = thumbnail_request();
-	daemon.rpc(method, payload).await?;
+	let splat_job = daemon.rpc(method, payload).await?;
 	// This request answers when the proxy is ready, so the kill cuts it off.
 	let encoding = tokio::spawn({
 		let (client, (method, payload)) = (daemon.client.clone(), proxy_request());
@@ -267,11 +259,31 @@ async fn a_killed_daemon_leaves_no_partial_sidecar_and_makes_each_request_once()
 	});
 	let everywhere = [root.join("data"), root.join("tmp"), media.clone()];
 	let everywhere: Vec<&Path> = everywhere.iter().map(PathBuf::as_path).collect();
-	eventually("all three generators are busy", async || {
-		partial_files(&everywhere).len() == 2 && holds_open(&daemon, &photo)
+	eventually("the splat and proxy are half written", async || {
+		partial_files(&everywhere).len() == 2
 	})
 	.await;
 	let unfinished = partial_files(&everywhere);
+
+	// With only one worker the held splat cannot yield its slot to the decoder.
+	if std::thread::available_parallelism()?.get() < 4 {
+		daemon.kill();
+		daemon = Daemon::start(root, &tools).await?;
+		daemon.library = Some(library);
+	}
+	let pixels = std::fs::read(&photo)?;
+	std::fs::remove_file(&photo)?;
+	assert!(Command::new("mkfifo").arg(&photo).status()?.success());
+	let pipe = std::fs::OpenOptions::new()
+		.read(true)
+		.write(true)
+		.open(&photo)?;
+	let (method, payload) = thumbnail_request();
+	let thumbnail_job = daemon.rpc(method, payload).await?;
+	eventually("the decoder is reading the pipe", async || {
+		holds_open(&daemon, &photo)
+	})
+	.await;
 	for path in [&splat, &proxy, &thumbnail] {
 		assert!(!path.exists(), "{} is visible", path.display());
 	}
@@ -295,11 +307,25 @@ async fn a_killed_daemon_leaves_no_partial_sidecar_and_makes_each_request_once()
 
 	// The interrupted jobs go on at the same time as two new requests for each file.
 	let interrupted = jobs(&daemon, &["paused"]).await?;
-	assert_eq!(interrupted.len(), 2, "{interrupted:?}");
+	// Content IDs can be ready before the indexer finishes. Only that job may also be paused.
+	let mut media_jobs: Vec<_> = interrupted
+		.iter()
+		.filter(|job| job["id"] != indexer)
+		.map(|job| (job["name"].as_str().unwrap(), &job["id"]))
+		.collect();
+	media_jobs.sort_unstable_by_key(|&(name, _)| name);
+	assert_eq!(
+		media_jobs,
+		[
+			("gaussian_splat", &splat_job["job_id"]),
+			("thumbnail_generation", &thumbnail_job["id"]),
+		]
+	);
 	for job in &interrupted {
-		daemon
+		let reply = daemon
 			.rpc("action:jobs.resume.input", json!({ "job_id": job["id"] }))
 			.await?;
+		assert_eq!(reply["success"], true, "could not resume {job}");
 	}
 	let send = async |(method, payload)| daemon.rpc(method, payload).await;
 	let (a, b, c, d, e, f) = tokio::join!(

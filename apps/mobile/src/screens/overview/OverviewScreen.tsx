@@ -16,6 +16,7 @@ import { BlurView } from "expo-blur";
 import { useNormalizedQuery } from "../../client";
 import { HeroStats, DevicePanel, ActionButtons } from "./components";
 import { storageTotals } from "./components/volumeLabels";
+import { WaitingEntry } from "../../components/access/WaitingEntry";
 import { PairingPanel } from "../../components/PairingPanel";
 import { LibrarySwitcherPanel } from "../../components/LibrarySwitcherPanel";
 import { GlassButton } from "../../components/GlassButton";
@@ -549,6 +550,8 @@ export function OverviewScreen() {
 				scrollEventThrottle={16}
 			>
 				<View className="px-4 pt-4" pointerEvents="auto">
+
+				<WaitingEntry />
 
 				{/* Device Panel */}
 				<DevicePanel />

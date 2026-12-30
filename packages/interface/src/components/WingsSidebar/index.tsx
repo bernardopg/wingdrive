@@ -39,6 +39,7 @@ import {ActivityFeed} from '../SyncMonitor/components/ActivityFeed';
 import {PeerList} from '../SyncMonitor/components/PeerList';
 import {useSyncCount} from '../SyncMonitor/hooks/useSyncCount';
 import {useSyncMonitor} from '../SyncMonitor/hooks/useSyncMonitor';
+import {WaitingEntry} from '../Access/waiting';
 import {AddGroupButton} from './AddGroupButton';
 import {useWingLayout, useWings} from './hooks/useWings';
 import {SidebarToolbar, type ToolbarAction} from './SidebarToolbar';
@@ -140,7 +141,6 @@ function SortableFolderTree({id}: {id: string}) {
 const SyncButton = memo(function SyncButton() {
 const {t} = useTranslation('navigation');
 	const popover = usePopover();
-	const navigate = useSidebarNavigate();
 	const [showActivityFeed, setShowActivityFeed] = useState(false);
 	const {onlinePeerCount, isSyncing} = useSyncCount();
 	const sync = useSyncMonitor();
@@ -202,12 +202,6 @@ const {t} = useTranslation('navigation');
 								{t('sync.onlinePeers', {count: onlinePeerCount})}
 							</span>
 						)}
-
-						<CircleButton
-							icon={ArrowsOut}
-							onClick={() => navigate('/sync')}
-							title={t('sync.openFull')}
-						/>
 
 						<CircleButton
 							icon={FunnelSimple}
@@ -601,6 +595,7 @@ export const WingsSidebar = memo(function WingsSidebar({
 						)}
 					</div>
 
+					<WaitingEntry />
 					<SidebarToolbar actions={toolbar} />
 				</nav>
 			</div>

@@ -24,6 +24,26 @@ export function scannedPairingInput(data: string): { words: string; input: PairJ
 	return { words: display, input: { code: data, node_id: typeof nodeId === "string" && nodeId ? nodeId : null } };
 }
 
+/** Each session with its state, as the core listed them at one moment. */
+export type KnownSessions = ReadonlyMap<string, string>;
+
+export const knownSessions = (sessions: readonly PairingSessionSummary[]): KnownSessions =>
+	new Map(sessions.map(({ id, state }) => [id, JSON.stringify(state)]));
+
+/**
+ * The session that the panel shows: the one of its own code, or else one that is new or moved since
+ * `known`. The core keeps a session for up to ten minutes, also one that is completed, so a session
+ * that only is there belongs to an earlier pairing. Without `known` nobody can tell, and none is shown.
+ */
+export function followedSession(
+	sessions: readonly PairingSessionSummary[] = [],
+	known: KnownSessions | null,
+	ownId?: string,
+): PairingSessionSummary | undefined {
+	if (ownId) return sessions.find(({ id }) => id === ownId);
+	return known ? sessions.find(({ id, state }) => known.get(id) !== JSON.stringify(state)) : undefined;
+}
+
 export function joinSessionState(sessionState: PairingSessionSummary["state"] | undefined) {
 	// A failed session is over, so the form must become editable again.
 	const failure = sessionState && typeof sessionState === "object" && "Failed" in sessionState

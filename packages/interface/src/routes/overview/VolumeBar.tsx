@@ -1,12 +1,13 @@
 import {ArrowDown, ArrowUp, DotsThree, EyeSlash} from '@phosphor-icons/react';
-import type {Volume} from '@wingdrive/ts-client';
+import {readJobEnd, type Volume} from '@wingdrive/ts-client';
 import {CircleButton} from '@wingdrive/primitives';
 import {motion} from 'framer-motion';
-import {useEffect, useId, useState} from 'react';
+import {useId, useState} from 'react';
 import {useVolumeContextMenu} from '../../components/WingsSidebar/hooks/useVolumeContextMenu';
 import {
 	useWingDriveClient
 } from '../../contexts/WingDriveContext';
+import {useEvent} from '../../hooks/useEvent';
 import {useVolumeIndexingStore} from '../../stores/volumeIndexingStore';
 import {formatBytes, getVolumeIcon} from './DevicePanel';
 import {useTranslation} from '../../i18n';
@@ -38,95 +39,30 @@ export function VolumeBar({volume, index, isLocal}: VolumeBarProps) {
 
 	const contextMenu = useVolumeContextMenu({volume: volume as any});
 
-	// Subscribe to job events for this volume
-	useEffect(() => {
-		if (!client) return;
-
-		let unsubscribe: (() => void) | undefined;
-		let isCancelled = false;
-
-		const handleEvent = (event: any) => {
-			const eventType = Object.keys(event)[0];
-
-			// Client-side filter: only handle job events
-			if (
-				![
-					'JobProgress',
-					'JobCompleted',
-					'JobFailed',
-					'JobCancelled'
-				].includes(eventType)
-			) {
-				return; // Skip unwanted events
-			}
-
-			if ('JobProgress' in event) {
-				const progressData = event.JobProgress;
-				if (!progressData) return;
-
-				// Read the current job ID from store (avoids stale closure)
-				const currentJobId = useVolumeIndexingStore
-					.getState()
-					.getJobId(volume.fingerprint);
-
-				// Only handle progress for this volume's job
-				if (progressData.job_id !== currentJobId) return;
-
-				const generic = progressData.generic_progress;
-				if (!generic) return;
-
-				setIndexingProgress({
-					filesIndexed: generic.completion?.completed || 0,
-					bytesIndexed: generic.completion?.bytes_completed || 0,
-					percentage: generic.percentage || 0,
-					rate: generic.performance?.rate || 0
-				});
-			} else if (
-				'JobCompleted' in event ||
-				'JobFailed' in event ||
-				'JobCancelled' in event
-			) {
-				const eventJobId =
-					event.JobCompleted?.job_id ||
-					event.JobFailed?.job_id ||
-					event.JobCancelled?.job_id;
-
-				const currentJobId = useVolumeIndexingStore
-					.getState()
-					.getJobId(volume.fingerprint);
-
-				if (eventJobId === currentJobId) {
-					setIndexingProgress(null);
-				}
-			}
-		};
-
-		const filter = {
-			event_types: [
-				'JobProgress',
-				'JobCompleted',
-				'JobFailed',
-				'JobCancelled'
-			],
-			// Ensure unique subscription key to prevent multiplexing with resource subscriptions
-			resource_type: undefined,
-			path_scope: undefined,
-			library_id: undefined
-		};
-
-		client.subscribeFiltered(filter, handleEvent).then((unsub) => {
-			if (isCancelled) {
-				unsub();
-			} else {
-				unsubscribe = unsub;
-			}
-		});
-
-		return () => {
-			isCancelled = true;
-			unsubscribe?.();
-		};
-	}, [client, volume.fingerprint]);
+	// The job ID is read from the store at each event, because the job can start after this render.
+	const currentJobId = () => useVolumeIndexingStore.getState().getJobId(volume.fingerprint);
+	useEvent(['JobProgress', 'JobCompleted', 'JobFailed', 'JobCancelled', 'Refresh'], (event) => {
+		const jobId = currentJobId();
+		if (!jobId) return;
+		if (event === 'Refresh') {
+			// The end of the job can be among the lost events, and the bar would stay forever.
+			void readJobEnd(client, jobId).then((end) => {
+				if (end && currentJobId() === jobId) setIndexingProgress(null);
+			});
+		} else if ('JobProgress' in event) {
+			const {job_id, generic_progress: generic} = event.JobProgress;
+			if (job_id !== jobId || !generic) return;
+			setIndexingProgress({
+				filesIndexed: generic.completion?.completed || 0,
+				bytesIndexed: generic.completion?.bytes_completed || 0,
+				percentage: generic.percentage || 0,
+				rate: generic.performance?.rate || 0
+			});
+		} else {
+			const [{job_id}] = Object.values(event);
+			if (job_id === jobId) setIndexingProgress(null);
+		}
+	});
 
 	if (!volume.total_capacity) {
 		return null;

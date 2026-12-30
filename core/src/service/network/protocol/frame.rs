@@ -24,6 +24,11 @@ const MIB: usize = 1024 * 1024;
 /// 2000 paths, or a sync batch of 200 records.
 pub(crate) const MAX_MESSAGE: usize = 16 * MIB;
 
+/// Largest message about access to a library: 2 MiB of records, which JSON makes
+/// twice as long at most, and the digests of 80,000 other ones. That is ten keys
+/// that signed all they may. A larger set of records travels in parts.
+pub(crate) const MAX_ACCESS: usize = 12 * MIB;
+
 /// Largest list of the files in a folder, as the answer to a pull. A path takes
 /// about 100 bytes, so this holds [`MAX_FOLDER_ITEMS`] of the usual length.
 pub(crate) const MAX_FOLDER_LIST: usize = 256 * MIB;

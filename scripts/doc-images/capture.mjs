@@ -40,7 +40,7 @@ async function prepare() {
 	}
 	if (missing.length) {
 		await pause(6000);
-		await rpc("Action", "action:media.thumbnail.input", { paths: ["/home/sam/Pictures"], size: 512, quality: 85 }, library.id);
+		await rpc("Action", "action:media.thumbnail.input", { paths: [], size: 512, quality: 85 }, library.id);
 		await pause(8000);
 	}
 	const tags = JSON.stringify(await rpc("Query", "query:tags.search", { query: "", limit: 50 }, library.id));

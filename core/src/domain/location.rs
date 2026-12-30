@@ -306,7 +306,8 @@ impl Identifiable for Location {
 			// context when needed, here we use Uuid::nil as a placeholder.
 			let library_id = Uuid::nil();
 
-			let wing_path = WingPath::from_stored_location(&device_model.slug, &dir_path.path);
+			let wing_path =
+				WingPath::from_stored_location(&device_model.path_name(), &dir_path.path);
 
 			results.push(Location {
 				is_available: crate::service::stale::is_available(db, loc.uuid).await?,
@@ -384,7 +385,7 @@ impl Location {
 /// Job execution policies for a location
 ///
 /// Controls which automated jobs run on this location and their configuration.
-/// This allows per-location customization of thumbnail generation, OCR, speech-to-text, etc.
+/// This allows per-location customization of thumbnail generation, speech-to-text, etc.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct JobPolicies {
 	/// An absent override keeps the library defaults.
@@ -402,17 +403,9 @@ pub struct JobPolicies {
 	#[serde(default)]
 	pub proxy: ProxyPolicy,
 
-	/// OCR (text extraction) policy
-	#[serde(default)]
-	pub ocr: OcrPolicy,
-
 	/// Speech-to-text transcription policy
 	#[serde(default)]
 	pub speech_to_text: SpeechPolicy,
-
-	/// Object detection policy (future)
-	#[serde(default)]
-	pub object_detection: ObjectDetectionPolicy,
 }
 
 impl JobPolicies {
@@ -428,24 +421,20 @@ impl Default for JobPolicies {
 			thumbnail: ThumbnailPolicy::default(),
 			thumbstrip: ThumbstripPolicy::default(),
 			proxy: ProxyPolicy::default(),
-			ocr: OcrPolicy::default(),
 			speech_to_text: SpeechPolicy::default(),
-			object_detection: ObjectDetectionPolicy::default(),
 		}
 	}
 }
 
 /// Thumbnail generation policy
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(default)]
 pub struct ThumbnailPolicy {
 	/// Whether to generate thumbnails for this location
 	pub enabled: bool,
 
 	/// Specific thumbnail sizes to generate (empty = use defaults)
 	pub sizes: Vec<u32>,
-
-	/// JPEG quality (0-100)
-	pub quality: u8,
 
 	/// Whether to regenerate existing thumbnails
 	pub regenerate: bool,
@@ -456,7 +445,6 @@ impl Default for ThumbnailPolicy {
 		Self {
 			enabled: true,
 			sizes: vec![], // Empty = use defaults from ThumbnailVariants
-			quality: 85,
 			regenerate: false,
 		}
 	}
@@ -491,6 +479,7 @@ impl ThumbnailPolicy {
 
 /// Thumbstrip generation policy
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(default)]
 pub struct ThumbstripPolicy {
 	/// Whether to generate thumbstrips for this location
 	pub enabled: bool,
@@ -522,6 +511,7 @@ impl ThumbstripPolicy {
 
 /// Proxy/sidecar generation policy (video scrubbing)
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(default)]
 pub struct ProxyPolicy {
 	/// Whether to generate proxy files for this location
 	pub enabled: bool,
@@ -539,48 +529,19 @@ impl Default for ProxyPolicy {
 	}
 }
 
-/// OCR (text extraction) policy
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
-pub struct OcrPolicy {
-	/// Whether to run OCR on this location
-	pub enabled: bool,
-
-	/// Languages to use for OCR (e.g., ["eng", "spa"])
-	pub languages: Vec<String>,
-
-	/// Minimum confidence threshold (0.0 - 1.0)
-	pub min_confidence: f32,
-
-	/// Whether to reprocess files that already have text
-	pub reprocess: bool,
-}
-
-impl Default for OcrPolicy {
-	fn default() -> Self {
-		Self {
-			enabled: false,
-			languages: vec!["eng".to_string()],
-			min_confidence: 0.6,
-			reprocess: false,
-		}
-	}
-}
-
-impl OcrPolicy {
-	/// Convert this policy to an OcrJobConfig for job dispatch
-	pub fn to_job_config(&self, location_id: Option<Uuid>) -> crate::ops::media::ocr::OcrJobConfig {
-		crate::ops::media::ocr::OcrJobConfig {
-			location_id,
-			entry_uuid: None,
-			languages: self.languages.clone(),
-			min_confidence: self.min_confidence,
-			reprocess: self.reprocess,
+impl ProxyPolicy {
+	/// Convert this policy to a ProxyJobConfig for job dispatch
+	pub fn to_job_config(&self) -> crate::ops::media::proxy::ProxyJobConfig {
+		crate::ops::media::proxy::ProxyJobConfig {
+			regenerate: self.regenerate,
+			..Default::default()
 		}
 	}
 }
 
 /// Speech-to-text transcription policy
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(default)]
 pub struct SpeechPolicy {
 	/// Whether to run speech-to-text on this location
 	pub enabled: bool,
@@ -623,37 +584,43 @@ impl SpeechPolicy {
 	}
 }
 
-/// Object detection policy (for future AI features)
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
-pub struct ObjectDetectionPolicy {
-	/// Whether to run object detection on this location
-	pub enabled: bool,
-
-	/// Minimum confidence threshold (0.0 - 1.0)
-	pub min_confidence: f32,
-
-	/// Categories to detect (empty = all)
-	pub categories: Vec<String>,
-
-	/// Whether to reprocess files that already have object data
-	pub reprocess: bool,
-}
-
-impl Default for ObjectDetectionPolicy {
-	fn default() -> Self {
-		Self {
-			enabled: false,
-			min_confidence: 0.7,
-			categories: vec![],
-			reprocess: false,
-		}
-	}
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
 	use crate::domain::addressing::WingPath;
+
+	/// The dialog that adds a location sends only what the person chose. One field that was
+	/// missing used to throw away the whole choice.
+	#[test]
+	fn a_policy_that_names_one_field_keeps_the_defaults_of_the_others() {
+		let chosen = r#"{"proxy":{"enabled":true},"thumbnail":{"enabled":false}}"#;
+		let policies: JobPolicies = serde_json::from_str(chosen).unwrap();
+		assert!(policies.proxy.enabled && !policies.proxy.regenerate);
+		assert!(!policies.thumbnail.enabled);
+		assert!(!policies.speech_to_text.enabled);
+		assert_eq!(policies.speech_to_text.model, "base");
+
+		// Versions up to 3.20 stored a quality, and policies for jobs that do not exist.
+		let stored = r#"{
+			"thumbnail":{"enabled":true,"sizes":[512],"quality":10,"regenerate":true},
+			"ocr":{"enabled":true,"languages":["eng"],"min_confidence":0.6,"reprocess":false}
+		}"#;
+		let policies: JobPolicies = serde_json::from_str(stored).unwrap();
+		assert_eq!(policies.thumbnail.sizes, [512]);
+		assert!(policies.thumbnail.regenerate);
+		#[cfg(feature = "ffmpeg")]
+		assert!(policies.thumbnail.to_job_config().regenerate);
+	}
+
+	#[test]
+	fn the_proxy_policy_reaches_the_job() {
+		let policy = ProxyPolicy {
+			enabled: true,
+			regenerate: true,
+		};
+		assert!(policy.to_job_config().regenerate);
+		assert!(!ProxyPolicy::default().to_job_config().regenerate);
+	}
 
 	#[test]
 	fn test_location_creation() {

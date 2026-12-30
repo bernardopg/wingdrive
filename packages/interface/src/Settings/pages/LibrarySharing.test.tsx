@@ -1,5 +1,6 @@
 import {afterEach, describe, expect, mock, test} from 'bun:test';
 import {button, cleanup, click, fakeDaemon, fakePlatform, mount, waitFor, waitForText, type Answer} from '../../__tests__/harness';
+import {DEVICES, LIBRARY, managedLibrary} from '../../__tests__/accessFixtures';
 import type {Platform} from '../../contexts/PlatformContext';
 
 const {Toaster} = await import('@wingdrive/primitives');
@@ -121,6 +122,17 @@ describe('library sharing', () => {
 	test('a browser is told that it cannot unlock the library again', async () => {
 		await open({}, {}, {platform: 'web'});
 		await waitForText('The browser cannot unlock it');
+	});
+
+	test('says below the policy who may use the library, but not while it is locked', async () => {
+		await open({sharing_chosen: true}, {[LIBRARY]: managedLibrary(), [DEVICES]: []});
+		await waitForText('Who may use this library');
+		// "off" is the policy here, and it stops everything that the section gives.
+		await waitForText('Sharing is off, so no other device can use this library now.');
+		cleanup();
+		await open({unlocked: false}, {[LIBRARY]: managedLibrary(), [DEVICES]: []});
+		await waitForText('Unlocked in this session');
+		expect(document.body.textContent).not.toContain('Who may use this library');
 	});
 
 	test('the section is translated', async () => {

@@ -73,6 +73,51 @@ fn generic_images_decode_with_the_image_crate() {
 	assert!(matches!(err, Error::Image(_)), "{err}");
 }
 
+/// Thumbnails are offered for every extension of this list, so each has to be more than a name.
+#[test]
+fn every_listed_image_is_read() {
+	let dir = TempDir::new("listed");
+	for ext in all_compatible_extensions() {
+		let format = match ext.as_str() {
+			"bmp" | "dib" => ImageFormat::Bmp,
+			"ff" => ImageFormat::Farbfeld,
+			"gif" => ImageFormat::Gif,
+			"ico" => ImageFormat::Ico,
+			"jpg" | "jpeg" => ImageFormat::Jpeg,
+			"png" => ImageFormat::Png,
+			"pnm" => ImageFormat::Pnm,
+			"qoi" => ImageFormat::Qoi,
+			"tga" | "icb" | "vda" | "vst" => ImageFormat::Tga,
+			"tiff" | "tif" => ImageFormat::Tiff,
+			"webp" => ImageFormat::WebP,
+			"svg" | "svgz" => {
+				let path = dir.file(&format!("image.{ext}"), WIDE_SVG);
+				assert!(format_image(path).is_ok(), "{ext}");
+				continue;
+			}
+			// PDFium and libheif read these, and nothing here writes them.
+			"pdf" | "hif" | "heif" | "heifs" | "heic" | "heics" | "avif" | "avci" | "avcs" => {
+				continue
+			}
+			_ => panic!("no sample for {ext}"),
+		};
+		let image = match format {
+			ImageFormat::Farbfeld => DynamicImage::new_rgba16(40, 20),
+			ImageFormat::Ico => DynamicImage::new_rgba8(40, 20),
+			_ => DynamicImage::new_rgb8(40, 20),
+		};
+		let mut bytes = std::io::Cursor::new(Vec::new());
+		image
+			.write_to(&mut bytes, format)
+			.unwrap_or_else(|e| panic!("cannot make a sample for {ext}: {e}"));
+		for name in [&ext, &ext.to_uppercase()] {
+			let path = dir.file(&format!("image.{name}"), bytes.get_ref());
+			let read = format_image(path).unwrap_or_else(|e| panic!("{name}: {e}"));
+			assert_eq!((read.width(), read.height()), (40, 20), "{name}");
+		}
+	}
+}
+
 #[test]
 fn unsupported_or_missing_files_fail() {
 	let dir = TempDir::new("unsupported");

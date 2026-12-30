@@ -3,14 +3,16 @@
 //! Uses the `sysinfo` crate for volume enumeration instead of spawning
 //! PowerShell processes, which is significantly faster and more reliable.
 
+use super::windows_disk::{self, DiskRecord};
 use crate::volume::{
 	classification::{get_classifier, VolumeDetectionInfo},
 	error::{VolumeError, VolumeResult},
 	medium::ClassSignal,
+	physical_disk,
 	types::{FileSystem, MountType, Volume, VolumeDetectionConfig, VolumeFingerprint},
 	utils,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tokio::task;
 use tracing::{debug, warn};
 use uuid::Uuid;
@@ -89,6 +91,7 @@ pub async fn detect_volumes(
 			volume.total_capacity = total_space;
 			volume.available_space = available_space;
 			volume.is_read_only = disk.is_read_only();
+			volume.physical_disk = physical_disk_of(&volume.mount_point);
 
 			if should_include_volume(&volume, &config) {
 				debug!(
@@ -105,6 +108,32 @@ pub async fn detect_volumes(
 	})
 	.await
 	.map_err(|e| VolumeError::platform(format!("Task join error: {}", e)))?
+}
+
+/// Name of every disk that the volume lies on, or `None` when one of them cannot be named.
+fn physical_disk_of(mount_point: &Path) -> Option<String> {
+	let disks = windows_disk::disks_of(mount_point)?;
+	let answers: Vec<_> = disks.iter().map(DiskRecord::answers).collect();
+	physical_disk::identity(&answers)
+}
+
+/// What Windows says about the disk that it started from: the same signals that its volume gets.
+pub fn boot_disk_signals() -> Vec<ClassSignal> {
+	let system = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_string());
+	let root = PathBuf::from(format!("{system}\\"));
+	let disks = sysinfo::Disks::new_with_refreshed_list();
+	let boot = disks
+		.as_ref()
+		.ok()
+		.and_then(|disks| disks.iter().find(|disk| disk.mount_point() == root));
+	match boot {
+		Some(disk) => class_signals(
+			&disk.file_system().to_string_lossy(),
+			disk.is_removable(),
+			disk.kind(),
+		),
+		None => vec![ClassSignal::NoMetadata],
+	}
 }
 
 /// What Windows says about the disk behind a volume.

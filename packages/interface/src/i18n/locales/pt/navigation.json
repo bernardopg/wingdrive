@@ -99,7 +99,6 @@
 	},
 	"sync": {
 		"title": "Monitor de sincronização",
-		"openFull": "Abrir monitor de sincronização completo",
 		"onlinePeers_one": "{{count}} dispositivo conectado",
 		"onlinePeers_other": "{{count}} dispositivos conectados",
 		"showPeers": "Mostrar dispositivos",
@@ -149,6 +148,7 @@
 		"acceptAutomatically": "Aceitar os arquivos dele automaticamente…",
 		"askBeforeAccepting": "Perguntar antes de aceitar os arquivos dele",
 		"browse": "Ver arquivos",
+		"access": "O que este dispositivo pode ver?",
 		"settings": "Configurações do Wingdrop…",
 		"settingsFailed": "Não foi possível abrir as configurações: {{error}}",
 		"unpairTitle": "Desparear {{name}}?",
@@ -258,7 +258,8 @@
 				"SilentDisk": "O disco não informa a velocidade de rotação",
 				"SpansDisks": "O volume usa vários discos",
 				"NoMetadata": "O sistema não informa nada sobre o disco",
-				"Probe": "Medido: {{read_us}} µs por leitura aleatória, {{write_us}} µs por gravação confirmada"
+				"Probe": "Medido: {{read_us}} µs por leitura aleatória em um arquivo novo, {{write_us}} µs por gravação confirmada",
+				"ProbeSpread": "Medido: {{read_us}} µs por leitura aleatória em todo o disco, {{write_us}} µs por gravação confirmada"
 			},
 			"measure": "Medir o disco",
 			"measuring": "Medindo...",

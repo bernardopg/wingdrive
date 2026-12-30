@@ -121,7 +121,8 @@ impl<'de> Deserialize<'de> for WingPath {
 
 		match helper {
 			WingPathHelper::Physical { Physical: physical } => Ok(WingPath::Physical {
-				device_slug: physical.device_slug,
+				device_slug: crate::library::device_names::decoded_slug(physical.device_slug)
+					.map_err(serde::de::Error::custom)?,
 				path: PathBuf::from(physical.path),
 			}),
 			WingPathHelper::Cloud { Cloud: cloud } => {
@@ -241,7 +242,8 @@ impl WingPath {
 	}
 
 	/// Check if the given device_slug refers to this device.
-	/// Accepts the slug, the UUID string, or the "local" placeholder.
+	/// Accepts the slug, the UUID string, or the "local" placeholder. The slug does not count when
+	/// a library has another device with it.
 	fn is_current_device(device_slug: &str) -> bool {
 		device_slug == "local"
 			// Older builds wrote this fallback for local entries; restored tabs still carry it.
@@ -275,9 +277,9 @@ impl WingPath {
 
 	/// The name that paths of this library use for a device, whose record has `slug`.
 	///
-	/// Two devices can come to a library with the same slug. The slug of the other one then
-	/// means this device here, and an operation on its files would run on this disk, so it goes
-	/// by its UUID.
+	/// Two devices can come to a library with the same slug. It could then mean either here, and an
+	/// operation on the files of the other one would run on this disk, so both go by their UUIDs.
+	/// See `library::device_names` for what comes in with such a slug.
 	pub(crate) fn device_name(id: Uuid, slug: &str) -> String {
 		if id == get_current_device_id() {
 			let current = get_current_device_slug();
@@ -286,7 +288,7 @@ impl WingPath {
 			} else {
 				current
 			}
-		} else if Self::is_current_device(slug) {
+		} else if Self::is_current_device(slug) || slug == crate::device::own_slug() {
 			id.to_string()
 		} else {
 			slug.to_string()

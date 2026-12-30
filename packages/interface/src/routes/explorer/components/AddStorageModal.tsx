@@ -30,6 +30,7 @@ import type {
 	RiskLevel,
 	ValidationWarning as PathValidationWarning,
 	VolumeIndexingSuggestion,
+	SidecarKind,
 } from "@wingdrive/ts-client";
 import { useLibraryMutation, useLibraryQuery, useWingDriveClient } from "../../../contexts/WingDriveContext";
 import { usePlatform } from "../../../contexts/PlatformContext";
@@ -48,6 +49,7 @@ import DriveBackBlaze from "@wingdrive/assets/icons/Drive-BackBlaze.webp";
 import DrivePCloud from "@wingdrive/assets/icons/Drive-PCloud.webp";
 import DriveBox from "@wingdrive/assets/icons/Drive-Box.webp";
 import { ThemedIcon } from "../../../components/ThemedIcon";
+import { useDerivatives } from "../../../hooks/useDerivatives";
 import { useIntegrationConnect } from "../../../hooks/useIntegrationConnect";
 
 type StorageCategory = "local" | "cloud" | "external";
@@ -70,6 +72,8 @@ interface CloudProvider {
 
 interface JobOption {
 	id: string;
+	/** Offered only when the daemon can make this. */
+	makes: SidecarKind;
 	label: string;
 	description: string;
 	presets: IndexMode[];
@@ -288,6 +292,7 @@ function StorageDialog({
 const jobOptions: JobOption[] = [
 	{
 		id: "thumbnail",
+		makes: "thumb",
 		label: "addLocation.generateThumbnails",
 		description: "addLocation.generateThumbnailsDescription",
 		presets: ["Content", "Deep"],
@@ -295,6 +300,7 @@ const jobOptions: JobOption[] = [
 	},
 	{
 		id: "thumbstrip",
+		makes: "thumbstrip",
 		label: "addLocation.generateThumbstrips",
 		description: "addLocation.generateThumbstripsDescription",
 		presets: ["Deep"],
@@ -302,24 +308,19 @@ const jobOptions: JobOption[] = [
 	},
 	{
 		id: "proxy",
+		makes: "proxy",
 		label: "addLocation.generateProxies",
 		description: "addLocation.generateProxiesDescription",
 		presets: [],
 		order: 3,
 	},
 	{
-		id: "ocr",
-		label: "addLocation.extractText",
-		description: "addLocation.extractTextDescription",
-		presets: [],
-		order: 4,
-	},
-	{
 		id: "speech_to_text",
+		makes: "transcript",
 		label: "addLocation.speechToText",
 		description: "addLocation.speechToTextDescription",
 		presets: [],
-		order: 5,
+		order: 4,
 	},
 ];
 
@@ -404,6 +405,8 @@ function AddStorageDialog(props: {
 			display_name: "",
 		},
 	});
+
+	const { makes } = useDerivatives();
 
 	// Dummy form for non-form dialogs (to satisfy Dialog component)
 	const dummyForm = useForm();
@@ -1119,7 +1122,7 @@ function AddStorageDialog(props: {
 								{t("addLocation.jobsDescription")}
 								</p>
 								<div className="grid grid-cols-2 gap-2">
-									{jobOptions.map((job) => {
+									{jobOptions.filter((job) => makes(job.makes)).map((job) => {
 										const isSelected = selectedJobs.has(
 											job.id,
 										);

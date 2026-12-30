@@ -143,7 +143,7 @@ describeBridge('Search - Persistent Location', () => {
 				Path: {
 					path: {
 						Physical: {
-							device_slug: await getDeviceSlug(),
+							device_slug: 'local',
 							path: documentsPath,
 						},
 					},
@@ -187,7 +187,7 @@ describeBridge('Search - Ephemeral Directory', () => {
 				Path: {
 					path: {
 						Physical: {
-							device_slug: await getDeviceSlug(),
+							device_slug: 'local',
 							path: bridgeConfig.ephemeral_dir_path,
 						},
 					},
@@ -238,7 +238,7 @@ describeBridge('Search - Ephemeral Directory', () => {
 				Path: {
 					path: {
 						Physical: {
-							device_slug: await getDeviceSlug(),
+							device_slug: 'local',
 							path: bridgeConfig.ephemeral_dir_path,
 						},
 					},
@@ -282,7 +282,7 @@ describeBridge('Search - Ephemeral Directory', () => {
 				Path: {
 					path: {
 						Physical: {
-							device_slug: await getDeviceSlug(),
+							device_slug: 'local',
 							path: bridgeConfig.ephemeral_dir_path,
 						},
 					},
@@ -340,7 +340,7 @@ describeBridge('Search - Index Type Routing', () => {
 				Path: {
 					path: {
 						Physical: {
-							device_slug: await getDeviceSlug(),
+							device_slug: 'local',
 							path: bridgeConfig.ephemeral_dir_path,
 						},
 					},
@@ -357,16 +357,9 @@ describeBridge('Search - Index Type Routing', () => {
 	});
 });
 
-// Helper function to get device slug from the daemon
-async function getDeviceSlug(): Promise<string> {
-	// For now, use a hardcoded approach
-	// TODO: This should come from the daemon API
-	return 'james-s-macbook-pro'; // Matches the test environment
-}
-
 describeBridge('Background search', () => {
     test('returns the direct page on both indexes', async () => {
-        const device_slug = await getDeviceSlug();
+        const device_slug = 'local';
         const scopes: FileSearchInput['scope'][] = [
             {Location: {location_id: bridgeConfig.persistent_location_uuid}},
             {Path: {path: {Physical: {device_slug, path: bridgeConfig.ephemeral_dir_path}}}}

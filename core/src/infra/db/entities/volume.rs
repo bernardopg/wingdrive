@@ -2,7 +2,10 @@
 
 use crate::infra::sync::Syncable;
 use crate::volume::{medium::ClassEvidence, types::DiskType};
-use sea_orm::entity::prelude::*;
+use sea_orm::{
+	entity::prelude::*,
+	sea_query::{Query, SelectStatement},
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
@@ -52,7 +55,8 @@ pub struct Model {
 	pub class_evidence: Option<String>,
 	/// Medium that the user chose, which wins over `disk_type`; NULL without a choice
 	pub user_class: Option<String>,
-	/// Digest of the hardware identity of the disk that holds the volume; NULL when it is unknown
+	/// Digest of the hardware identity of the disks that hold the volume, see
+	/// `volume::physical_disk`; NULL when it is unknown
 	pub physical_disk: Option<String>,
 }
 
@@ -73,6 +77,17 @@ impl Related<super::device::Entity> for Entity {
 }
 
 impl ActiveModelBehavior for ActiveModel {}
+
+impl Entity {
+	/// The IDs of the volumes that a device has, for a filter on `entries.volume_id`.
+	pub(crate) fn ids_of(device: Uuid) -> SelectStatement {
+		Query::select()
+			.column(Column::Id)
+			.from(Self)
+			.and_where(Column::DeviceId.eq(device))
+			.to_owned()
+	}
+}
 
 impl Model {
 	/// Convert database model to tracked volume
@@ -201,7 +216,7 @@ impl Syncable for Model {
 		cursor: Option<(crate::timestamp::Timestamp, Uuid)>,
 		batch_size: usize,
 		db: &DatabaseConnection,
-	) -> Result<Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)>, sea_orm::DbErr> {
+	) -> Result<crate::infra::sync::SyncPage, sea_orm::DbErr> {
 		use crate::infra::sync::Syncable;
 		use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 
@@ -236,21 +251,11 @@ impl Syncable for Model {
 
 		let results = query.all(db).await?;
 
-		let mut sync_results = Vec::new();
-
-		for volume in results {
-			let json = match volume.to_sync_json() {
-				Ok(j) => j,
-				Err(e) => {
-					tracing::warn!(error = %e, uuid = %volume.uuid, "Failed to serialize volume for sync");
-					continue;
-				}
-			};
-
-			sync_results.push((volume.uuid, json, volume.last_seen_at));
-		}
-
-		Ok(sync_results)
+		let found = results
+			.into_iter()
+			.map(|volume| (volume.uuid, volume.last_seen_at, volume.to_sync_json()))
+			.collect();
+		crate::infra::sync::pages::page_of::<Self>(found, batch_size, db).await
 	}
 
 	async fn apply_state_change(
@@ -357,6 +362,7 @@ impl Syncable for Model {
 			physical_disk: Set(data
 				.get("physical_disk")
 				.and_then(|v| v.as_str())
+				.and_then(crate::volume::physical_disk::received)
 				.map(String::from)),
 		};
 

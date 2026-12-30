@@ -45,15 +45,24 @@
 
 WingDrive brings folders, external drives and cloud volumes into one library. The index records file information while your originals stay in place. You can search and organize local files without a WingDrive account.
 
-## What’s new in 3.19.0
+## Latest release, 3.20.0
 
-- **Sharing policy.** Decide for each library what can leave it. A library with a password shares nothing until you choose, so choose after you update.
-- **Backups.** Export a whole library with one command and restore it without a network.
-- **Sources.** Go from a comment to its issue, or from a note to the ones that link to it. Search finds words while you type.
-- **Disks.** Unplugging a disk keeps its locations, index and tags. WingDrive says how sure it is about the type of a disk.
-- **Older processors.** WingDrive runs on 64-bit processors without SSE4.1.
+You can copy entire folders between devices, including empty files and folders. The receiving
+device asks before replacing a file. Pair with the twelve words even when discovery is blocked.
+On iPhone, open received files in WingDrive, share them or save photos to your photo library.
+Update both ends of a transfer. Older receivers cannot answer a conflict prompt or receive a folder.
 
-[Release story](https://wingdrive.org/blog/wingdrive-3-19-0/) · [Technical guide](docs/releases/3.19.0.md) · [Changelog](CHANGELOG.md)
+[Release notes](https://github.com/bernardopg/wingdrive/releases/tag/v3.20.0) · [Changelog](CHANGELOG.md)
+
+## Changes since 3.20.0
+
+These changes are in development. They are absent from the 3.20.0 downloads.
+
+- **Library access.** Pairing alone no longer opens a library. Choose a manager and confirm the same code on the other devices. Keep the manager available. If you lose it, you cannot change access yet. Read the [upgrade steps](docs/core/library-access.mdx) before updating.
+- **File protection.** Preview a second copy on an independent disk. WingDrive verifies it and updates the index before it counts. An unfinished copy does not count. See [redundancy](docs/core/redundancy.mdx).
+- **Disks and search.** Review a replacement disk before moving the index to it. Editing a file invalidates its old content hash. Folder listings and live events distinguish devices with matching paths.
+- **Interrupted work.** You can pause cloud copies and resume them. Cancelling a replacement restores the old item where the storage service supports it. See [copy operations](docs/core/file-copy-operations.mdx) and [jobs](docs/core/jobs.mdx).
+- **Shared data folders.** Stop all instances that use the same library folder, update them together and then restart them. Use the same version of the daemon, CLI, server and desktop app.
 
 > **Alpha.** Linux, Windows and Android are supported. macOS and iPhone are previews. See the installation and signing notes below.
 
@@ -193,8 +202,8 @@ and no network unless it declares hosts, and it never sees WingDrive's own token
 | **M3** · now | Installation, upgrades, signing and native tests per platform |
 | **M4** · done | Verified file recovery, folder mirrors and synchronization |
 | **M5** · done | Resource limits for indexing, incremental and semantic search |
-| **M6** · next | Count independent copies and protect the last copy before moving data |
-| **M7** · next | Restore protected libraries and enforce guest scope and revocation |
+| **M6** · in progress | Verify an independent second copy and test recovery on physical disks |
+| **M7** · in progress | Control paired device access, recover management and limit guest access |
 | **M8** · later | Verify storage providers and the freshness of imported sources |
 | **M9** · later | Previews, permission-limited extensions and optional local assistance |
 

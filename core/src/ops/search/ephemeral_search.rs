@@ -13,7 +13,7 @@ use crate::ops::indexing::state::EntryKind;
 use crate::ops::search::input::{DateField, PaginationOptions, SearchFilters};
 use crate::ops::search::output::{FileSearchResult, ScoreBreakdown, SearchFacets, SearchPage};
 use std::cmp::Ordering;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 /// Most results one ephemeral page serves, whatever limit the caller asks for.
@@ -35,12 +35,9 @@ pub async fn search_ephemeral_index(
 	library_id: Uuid,
 	lookup: &dyn crate::ops::indexing::ephemeral::PersistentUuidLookup,
 ) -> Result<SearchPage, QueryError> {
-	// Get local path from WingPath
-	let local_path = match path_scope {
-		WingPath::Physical { path, .. } => path.clone(),
-		_ => {
-			return Ok(SearchPage::default()); // Only physical paths supported for ephemeral
-		}
+	// The index has the files of this device only.
+	let Some(local_path) = path_scope.as_local_path().map(Path::to_path_buf) else {
+		return Ok(SearchPage::default());
 	};
 
 	// Get ephemeral index (use get_for_search to check parent paths)

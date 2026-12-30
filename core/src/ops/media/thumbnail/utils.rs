@@ -1,29 +1,16 @@
 //! Thumbnail utility functions
 
 use super::error::{ThumbnailError, ThumbnailResult};
+use crate::ops::{media::formats, sidecar::SidecarKind};
 use std::path::Path;
 
 /// Utility functions for thumbnail operations
 pub struct ThumbnailUtils;
 
 impl ThumbnailUtils {
-	/// Check if a file type supports thumbnail generation
-	pub fn is_thumbnail_supported(mime_type: &str) -> bool {
-		match mime_type {
-			mime if mime.starts_with("image/") => true,
-			mime if mime.starts_with("video/") => {
-				#[cfg(feature = "ffmpeg")]
-				{
-					true
-				}
-				#[cfg(not(feature = "ffmpeg"))]
-				{
-					false
-				}
-			}
-			"application/pdf" => true,
-			_ => false,
-		}
+	/// Whether a file with this MIME type or extension gets thumbnails, see `media::formats`
+	pub fn is_thumbnail_supported(file_type: &str) -> bool {
+		formats::cover_type(&SidecarKind::Thumb, Some(file_type), 0)
 	}
 
 	/// Get the thumbnail file extension for a given format

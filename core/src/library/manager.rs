@@ -641,6 +641,11 @@ impl LibraryManager {
 			}
 		}
 
+		// Before another device can ask for the library.
+		if let Err(error) = context.access.open(&library).await {
+			error!(library_id = %config.id, %error, "Could not read who has access to a library; no other device gets an answer from it");
+		}
+
 		// Register library
 		{
 			let mut libraries = self.libraries.write().await;
@@ -719,6 +724,8 @@ impl LibraryManager {
 			);
 		}
 
+		self.volume_manager.adopt_tracked_volumes(&library).await;
+
 		// The library setting decides; tracking anyway made the Settings toggle a no-op.
 		if config.settings.auto_track_system_volumes {
 			info!(
@@ -775,6 +782,9 @@ impl LibraryManager {
 			name: config.name,
 			path: path.to_path_buf(),
 		});
+
+		// Devices that connected before the library was open asked for it in vain.
+		crate::service::network::protocol::access::changed(&context, &library);
 
 		crate::ops::sync::mirror::start(&library).await;
 		let _ = library.recovery.library.set(Arc::downgrade(&library));
@@ -1343,6 +1353,12 @@ impl LibraryManager {
 					library.id(),
 					existing_device.slug
 				);
+				// The next start then knows from the beginning that the slug is ambiguous.
+				self.device_manager
+					.set_library_slug(library.id(), existing_device.slug.clone())
+					.map_err(|e| {
+						LibraryError::Other(format!("Failed to set library-specific slug: {}", e))
+					})?;
 				None
 			} else {
 				info!(
@@ -1839,7 +1855,7 @@ impl LibraryManager {
 			}
 		};
 
-		let device_slug = device.slug.clone();
+		let device_slug = device.path_name();
 		let device_id = device.id;
 
 		// Create location manager

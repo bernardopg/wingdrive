@@ -202,7 +202,9 @@ async fn create_in_cloud(
 			field: "parent".to_string(),
 			message,
 		})?;
-	if backend.exists(&remote).await.unwrap_or(false) {
+	// The upload replaces a file, so without an answer there is none.
+	let taken = backend.exists(&remote).await;
+	if taken.map_err(|e| ActionError::Internal(format!("Failed to create {name}: {e}")))? {
 		return Err(ActionError::Validation {
 			field: "name".to_string(),
 			message: format!("{name} already exists"),

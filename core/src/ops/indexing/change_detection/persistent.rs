@@ -11,7 +11,7 @@ use crate::context::CoreContext;
 use crate::infra::db::entities;
 use crate::infra::job::prelude::{JobContext, JobError, JobResult};
 use crate::location::nesting;
-use crate::ops::indexing::persistence::IndexPersistence;
+use crate::ops::indexing::persistence::{ExistingEntry, IndexPersistence};
 use crate::ops::indexing::state::{DirEntry, EntryKind};
 use anyhow::Result;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, TransactionTrait};
@@ -507,13 +507,21 @@ impl ChangeHandler for DatabaseAdapter {
 		})
 	}
 
-	async fn update(&mut self, entry: &EntryRef, metadata: &DirEntry) -> Result<()> {
+	async fn update(&mut self, entry: &EntryRef, metadata: &DirEntry) -> Result<bool> {
 		use crate::ops::indexing::database_storage::DatabaseStorage;
 
 		let before = entities::entry::Entity::find_by_id(entry.id)
 			.one(&self.db)
 			.await?;
-		DatabaseStorage::update_entry(&self.db, entry.id, metadata)
+		// Other permissions, or an event for a change that is in the index already.
+		if before.as_ref().is_some_and(|before| {
+			before.size == metadata.size as i64
+				&& Some(before.modified_at) == metadata.modified.map(Into::into)
+				&& before.inode == metadata.inode.map(|inode| inode as i64)
+		}) {
+			return Ok(false);
+		}
+		let changed = DatabaseStorage::update_entry(&self.db, entry.id, metadata)
 			.await
 			.map_err(|e| anyhow::anyhow!("Failed to update entry: {}", e))?;
 
@@ -538,7 +546,7 @@ impl ChangeHandler for DatabaseAdapter {
 			self.sync_updated_entry(after).await;
 		}
 
-		Ok(())
+		Ok(changed)
 	}
 
 	async fn move_entry(
@@ -689,9 +697,9 @@ impl ChangeHandler for DatabaseAdapter {
 		use crate::ops::indexing::processor::{
 			load_location_processor_config, ContentHashProcessor, ProcessorEntry,
 		};
+		use crate::ops::media::proxy::ProxyProcessor;
 		#[cfg(feature = "speech-to-text")]
 		use crate::ops::media::speech::SpeechToTextProcessor;
-		use crate::ops::media::{ocr::OcrProcessor, proxy::ProxyProcessor};
 		#[cfg(feature = "ffmpeg")]
 		use crate::ops::media::{thumbnail::ThumbnailProcessor, thumbstrip::ThumbstripProcessor};
 
@@ -849,21 +857,6 @@ impl ChangeHandler for DatabaseAdapter {
 			if proxy_proc.should_process(&proc_entry) {
 				if let Err(e) = proxy_proc.process(&self.db, &proc_entry).await {
 					tracing::warn!("Proxy processing failed: {}", e);
-				}
-			}
-		}
-
-		// OCR
-		if proc_config
-			.watcher_processors
-			.iter()
-			.any(|c| c.processor_type == "ocr" && c.enabled)
-		{
-			let proc_entry = build_proc_entry(&self.db, entry).await?;
-			let ocr_proc = OcrProcessor::new(library.clone());
-			if ocr_proc.should_process(&proc_entry) {
-				if let Err(e) = ocr_proc.process(&self.db, &proc_entry).await {
-					tracing::warn!("OCR processing failed: {}", e);
 				}
 			}
 		}
@@ -1114,9 +1107,7 @@ impl<'a> IndexPersistence for DatabaseAdapterForJob<'a> {
 	async fn get_existing_entries(
 		&self,
 		indexing_path: &Path,
-	) -> JobResult<
-		HashMap<std::path::PathBuf, (i32, Option<u64>, Option<std::time::SystemTime>, u64)>,
-	> {
+	) -> JobResult<HashMap<PathBuf, ExistingEntry>> {
 		use crate::infra::db::entities::{directory_paths, entry_closure};
 		use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
@@ -1220,17 +1211,20 @@ impl<'a> IndexPersistence for DatabaseAdapterForJob<'a> {
 				continue;
 			};
 
-			let modified_time = Some(std::time::SystemTime::from(entry.modified_at));
-
-			result.insert(
-				full_path,
-				(
-					entry.id,
-					entry.inode.map(|i| i as u64),
-					modified_time,
-					entry.size as u64,
-				),
-			);
+			let existing = ExistingEntry {
+				id: entry.id,
+				kind: match entry.kind {
+					0 => EntryKind::File,
+					1 => EntryKind::Directory,
+					_ => EntryKind::Symlink,
+				},
+				inode: entry.inode.map(|i| i as u64),
+				modified: Some(entry.modified_at.into()),
+				size: entry.size as u64,
+				created: entry.created_at,
+				indexed: entry.indexed_at,
+			};
+			result.insert(full_path, existing);
 		}
 
 		Ok(result)
@@ -1239,7 +1233,9 @@ impl<'a> IndexPersistence for DatabaseAdapterForJob<'a> {
 	async fn update_entry(&self, entry_id: i32, entry: &DirEntry) -> JobResult<()> {
 		use crate::ops::indexing::database_storage::DatabaseStorage;
 
-		DatabaseStorage::update_entry(self.ctx.library_db(), entry_id, entry).await
+		DatabaseStorage::update_entry(self.ctx.library_db(), entry_id, entry)
+			.await
+			.map(|_| ())
 	}
 
 	fn is_persistent(&self) -> bool {

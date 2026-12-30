@@ -59,6 +59,8 @@ describe("job labels", () => {
 			generic_progress: { ...progress, completion: { ...progress.completion, completed: 0, total: 0 } },
 		}, "items")).toBe("queued");
 		expect(getJobSubtext({ status: "paused" }, "items")).toBe("paused");
+		expect(getJobSubtext({ status: "failed", error_message: "The disk is full" }, "items")).toBe("The disk is full");
+		expect(getJobSubtext({ status: "failed" }, "items")).toBe("failed");
 	});
 
 	test("formats elapsed time across minute, hour, and day boundaries", async () => {

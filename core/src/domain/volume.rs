@@ -58,6 +58,19 @@ impl VolumeFingerprint {
 		Self(hasher.finalize().to_hex().to_string())
 	}
 
+	/// Create fingerprint for an internal volume from the filesystem on it.
+	///
+	/// `filesystem` comes from [`MountTable::filesystem_id`](crate::volume::mounts::MountTable).
+	/// It goes with the disk to another mount point, and another disk at the same mount point has
+	/// another one.
+	pub fn from_filesystem(filesystem: &str, device_id: Uuid) -> Self {
+		let mut hasher = blake3::Hasher::new();
+		hasher.update(b"stable_filesystem_v1:");
+		hasher.update(filesystem.as_bytes());
+		hasher.update(device_id.as_bytes());
+		Self(hasher.finalize().to_hex().to_string())
+	}
+
 	/// Create fingerprint for network/cloud volume using backend identifier
 	/// This is used for network shares, cloud storage, etc.
 	pub fn from_network_volume(backend_id: &str, mount_uri: &str) -> Self {
@@ -130,7 +143,11 @@ impl fmt::Display for VolumeFingerprint {
 pub struct ApfsContainer {
 	pub container_id: String,
 	pub uuid: String,
+	/// The first partition that holds the container
 	pub physical_store: String,
+	/// Every partition that holds the container. A Fusion drive has two, on two disks
+	#[serde(default)]
+	pub physical_stores: Vec<String>,
 	pub total_capacity: u64,
 	pub capacity_in_use: u64,
 	pub capacity_free: u64,
@@ -274,7 +291,6 @@ pub enum VolumeEvent {
 pub struct VolumeDetectionConfig {
 	pub include_system: bool,
 	pub include_virtual: bool,
-	pub run_speed_test: bool,
 	pub refresh_interval_secs: u64,
 }
 
@@ -283,7 +299,6 @@ impl Default for VolumeDetectionConfig {
 		Self {
 			include_system: true,
 			include_virtual: false,
-			run_speed_test: false,
 			refresh_interval_secs: 30,
 		}
 	}
@@ -348,10 +363,11 @@ pub struct Volume {
 	#[serde(default)]
 	pub user_class: Option<DiskType>,
 
-	/// Digest that names the physical disk holding this volume.
+	/// Digest that names the physical disks holding this volume, the same in every computer.
 	///
-	/// Two volumes with the same value are on one disk, in whichever computer it is plugged.
-	/// None means unknown, which is not evidence that the volume has a disk of its own.
+	/// Compare two of them with [`share_a_disk`](crate::volume::physical_disk::share_a_disk): a
+	/// volume can be on several disks, and a system may not know every name of a disk. None means
+	/// unknown, which is not evidence that the volume has a disk of its own.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub physical_disk: Option<String>,
 
@@ -380,6 +396,11 @@ pub struct Volume {
 	#[serde(skip)]
 	#[specta(skip)]
 	pub backend: Option<Arc<dyn crate::volume::VolumeBackend>>,
+
+	/// Names of this volume in older libraries (not serialized)
+	#[serde(skip)]
+	#[specta(skip)]
+	pub former: FormerIdentity,
 
 	/// Cloud identifier (bucket/drive/container name) for cloud volumes
 	/// This is separate from mount_point to allow display names with suffixes
@@ -431,6 +452,19 @@ pub struct Volume {
 	/// Set by filesystem-specific enhance_volume() (e.g. ReFS IOCTL version check)
 	#[serde(default)]
 	pub supports_block_cloning: bool,
+}
+
+/// What an earlier version called a volume.
+///
+/// Detection fills it when the rules for a name changed, so that the volume manager can give the row
+/// of an older library the new name instead of starting another one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FormerIdentity {
+	/// Fingerprints that the volume can have in an older library, the likeliest first.
+	pub fingerprints: Vec<VolumeFingerprint>,
+	/// Digest of the physical disk in the form of 3.20.0. It can be turned back into a serial
+	/// number, so it stays in memory.
+	pub disk: Option<String>,
 }
 
 /// Volume type classification
@@ -724,6 +758,7 @@ impl Volume {
 			is_tracked: false,
 			hardware_id: None,
 			backend: None,
+			former: FormerIdentity::default(),
 			cloud_identifier: None,
 			cloud_config: None,
 			apfs_container: None,
@@ -757,6 +792,10 @@ impl Volume {
 		self.is_tracked = true;
 		self.library_id = Some(library_id);
 		self.user_class = row.user_class.clone();
+		// The name is the one that somebody gave the volume in this library.
+		if let Some(name) = &row.display_name {
+			self.display_name = Some(name.clone());
+		}
 		self
 	}
 
@@ -1036,6 +1075,7 @@ impl TrackedVolume {
 			is_mounted: false,
 			hardware_id: self.device_model.clone(),
 			backend: None,
+			former: FormerIdentity::default(),
 			cloud_identifier: None,
 			cloud_config: None,
 			apfs_container: None,
@@ -1490,6 +1530,7 @@ mod tests {
 		volume.set_probe(ClassSignal::Probe {
 			read_us: 9_000,
 			write_us: 12_000,
+			spread: false,
 		});
 		assert_eq!(volume.disk_type, DiskType::HDD);
 		assert_eq!(volume.class(), &DiskType::SSD, "the user wins");
@@ -1500,6 +1541,7 @@ mod tests {
 		volume.set_probe(ClassSignal::Probe {
 			read_us: 1_500,
 			write_us: 1_500,
+			spread: false,
 		});
 		assert_eq!(volume.class(), &DiskType::Unknown);
 		assert_eq!(volume.class_evidence.signals.len(), 3);

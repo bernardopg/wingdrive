@@ -2,9 +2,10 @@
 
 use super::{
 	error::{ProxyError, ProxyResult},
-	hardware::{detect_hardware_accel, HardwareAccel},
+	hardware::HardwareAccel,
 	ProxyVariantConfig,
 };
+use crate::common::process::ChildGroup;
 use serde::{Deserialize, Serialize};
 use std::{
 	ffi::OsString,
@@ -36,33 +37,25 @@ pub struct ProxyProgress {
 	pub percent: f32,
 }
 
+/// The encoder of every device that has no hardware for it.
+pub(crate) const SOFTWARE_ENCODER: &str = "libx264";
+
+/// How hard libx264 tries. A proxy is small anyway, and people wait for it.
+///
+/// This is a part of the recipe of a proxy: see `SidecarRecipe::for_kind` before you change it.
+pub(crate) const SOFTWARE_PRESET: &str = "ultrafast";
+
 /// Proxy generator using FFmpeg
 pub struct ProxyGenerator {
 	config: ProxyVariantConfig,
-	preset: String,
-	use_hardware_accel: bool,
 	hardware_accel: Option<HardwareAccel>,
 }
 
 impl ProxyGenerator {
-	/// Create a new proxy generator
-	pub fn new(config: ProxyVariantConfig, preset: String, use_hardware_accel: bool) -> Self {
-		let hardware_accel = if use_hardware_accel {
-			detect_hardware_accel()
-		} else {
-			None
-		};
-
-		if let Some(ref hw) = hardware_accel {
-			info!("Using hardware acceleration: {:?}", hw);
-		} else {
-			info!("Using software encoding (libx264)");
-		}
-
+	/// Encodes with `hardware_accel`, which the caller knows to work, or in software without it.
+	pub fn new(config: ProxyVariantConfig, hardware_accel: Option<HardwareAccel>) -> Self {
 		Self {
 			config,
-			preset,
-			use_hardware_accel,
 			hardware_accel,
 		}
 	}
@@ -95,17 +88,15 @@ impl ProxyGenerator {
 
 		// Spawn FFmpeg process
 		let mut cmd = Command::new("ffmpeg");
-		crate::common::process::hide_console_window_async(&mut cmd);
 		cmd.args(args)
 			.stdin(Stdio::null())
 			.stdout(Stdio::null())
-			.stderr(Stdio::piped())
-			// Otherwise a cancelled proxy keeps encoding, with the source file open.
-			.kill_on_drop(true);
+			.stderr(Stdio::piped());
 
 		debug!("Executing FFmpeg command: {:?}", cmd);
 
-		let mut child = cmd.spawn().map_err(|e| ProxyError::FFmpegNotFound)?;
+		// Otherwise a cancelled proxy keeps encoding, with the source file open.
+		let mut child = ChildGroup::spawn(&mut cmd).map_err(|e| ProxyError::FFmpegNotFound)?;
 
 		let start_time = Instant::now();
 		let mut last_speed = 0.0f32;
@@ -182,32 +173,14 @@ impl ProxyGenerator {
 
 		// Video codec settings
 		if let Some(hw) = &self.hardware_accel {
-			// Hardware acceleration
-			args.push(OsString::from("-c:v"));
-			args.push(OsString::from(hw.encoder_name()));
-
-			// Add hardware-specific preset if supported
-			if let Some(preset) = hw.preset() {
-				args.push(OsString::from("-preset"));
-				args.push(OsString::from(preset));
-			}
-
-			// Add extra hardware-specific args
-			for arg in hw.extra_args() {
-				args.push(OsString::from(arg));
-			}
-
-			// Use bitrate mode for hardware encoders (not CRF)
-			let target_bitrate = self.calculate_target_bitrate();
-			args.push(OsString::from("-b:v"));
-			args.push(OsString::from(format!("{}k", target_bitrate)));
+			args.extend(hw.encoder_args(self.calculate_target_bitrate()));
 		} else {
 			// Software encoding (libx264)
 			args.push(OsString::from("-c:v"));
-			args.push(OsString::from("libx264"));
+			args.push(OsString::from(SOFTWARE_ENCODER));
 
 			args.push(OsString::from("-preset"));
-			args.push(OsString::from(&self.preset));
+			args.push(OsString::from(SOFTWARE_PRESET));
 
 			// CRF mode for software
 			args.push(OsString::from("-crf"));
@@ -273,8 +246,7 @@ mod tests {
 	fn test_speed_parsing() {
 		let gen = ProxyGenerator::new(
 			ProxyVariantConfig::new(super::super::ProxyResolution::Quick),
-			"veryfast".to_string(),
-			false,
+			None,
 		);
 
 		let line = "frame= 1234 fps=42 q=28.0 size= 1024kB time=00:00:10.00 bitrate= 839.7kbits/s speed=51.2x";
@@ -288,8 +260,7 @@ mod tests {
 	fn test_bitrate_calculation() {
 		let gen = ProxyGenerator::new(
 			ProxyVariantConfig::new(super::super::ProxyResolution::Quick),
-			"veryfast".to_string(),
-			false,
+			None,
 		);
 
 		assert_eq!(gen.calculate_target_bitrate(), 1000); // 480p
@@ -305,11 +276,7 @@ mod tests {
 
 	#[test]
 	fn software_encoding_uses_crf_and_reduces_the_scrubbing_framerate() {
-		let gen = ProxyGenerator::new(
-			ProxyVariantConfig::new(ProxyResolution::Scrubbing),
-			"ultrafast".to_string(),
-			false,
-		);
+		let gen = ProxyGenerator::new(ProxyVariantConfig::new(ProxyResolution::Scrubbing), None);
 		assert_eq!(
 			args_of(&gen),
 			[
@@ -387,9 +354,7 @@ mod tests {
 				vec!["-c:v", "h264_amf", "-preset", "fast", "-b:v", "2000k"],
 			),
 		] {
-			let mut gen =
-				ProxyGenerator::new(ProxyVariantConfig::new(resolution), "medium".into(), false);
-			gen.hardware_accel = Some(hardware);
+			let gen = ProxyGenerator::new(ProxyVariantConfig::new(resolution), Some(hardware));
 			let args = args_of(&gen);
 			let start = args.iter().position(|arg| arg == "-c:v").unwrap();
 			assert_eq!(
@@ -405,11 +370,7 @@ mod tests {
 	async fn a_missing_input_fails_without_writing_a_proxy() {
 		let dir = tempfile::tempdir().unwrap();
 		let output = dir.path().join("nested/proxy.mp4");
-		let gen = ProxyGenerator::new(
-			ProxyVariantConfig::new(ProxyResolution::Scrubbing),
-			"ultrafast".into(),
-			false,
-		);
+		let gen = ProxyGenerator::new(ProxyVariantConfig::new(ProxyResolution::Scrubbing), None);
 		let error = gen
 			.generate(dir.path().join("missing.mov"), &output)
 			.await
@@ -450,11 +411,7 @@ mod tests {
 			return;
 		}
 		let output = dir.path().join("proxy.mp4");
-		let gen = ProxyGenerator::new(
-			ProxyVariantConfig::new(ProxyResolution::Scrubbing),
-			"ultrafast".into(),
-			false,
-		);
+		let gen = ProxyGenerator::new(ProxyVariantConfig::new(ProxyResolution::Scrubbing), None);
 		let info = gen.generate(&input, &output).await.unwrap();
 		assert_eq!(info.size_bytes, std::fs::metadata(&output).unwrap().len());
 		assert!(info.size_bytes > 0);
@@ -503,13 +460,9 @@ mod tests {
 
 		let (task_source, task_output) = (source.clone(), output.clone());
 		let encode = tokio::spawn(async move {
-			ProxyGenerator::new(
-				ProxyVariantConfig::new(ProxyResolution::Scrubbing),
-				"ultrafast".into(),
-				false,
-			)
-			.generate(task_source, task_output)
-			.await
+			ProxyGenerator::new(ProxyVariantConfig::new(ProxyResolution::Scrubbing), None)
+				.generate(task_source, task_output)
+				.await
 		});
 		let pipe_path = source.clone();
 		let pipe = tokio::task::spawn_blocking(move || {

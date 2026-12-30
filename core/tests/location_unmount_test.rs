@@ -11,10 +11,13 @@
 #![cfg(target_os = "linux")]
 
 mod helpers;
+#[path = "location_unmount/replaced_disk.rs"]
+mod replaced_disk;
 
 use std::{
 	collections::BTreeSet,
 	future::Future,
+	os::unix::fs::MetadataExt,
 	path::{Path, PathBuf},
 	process::Command,
 	time::Duration,
@@ -28,7 +31,7 @@ use uuid::Uuid;
 use wing_core::{
 	infra::{
 		action::LibraryAction,
-		db::entities::{entry, location},
+		db::entities::{entry, location, volume},
 	},
 	library::Library,
 	location::IndexMode,
@@ -91,8 +94,12 @@ impl Disk {
 	}
 
 	fn at(dir: tempfile::TempDir, mount_point: PathBuf) -> Result<Self> {
+		Self::sized(dir, mount_point, 16)
+	}
+
+	fn sized(dir: tempfile::TempDir, mount_point: PathBuf, mebibytes: u64) -> Result<Self> {
 		let image = dir.path().join("disk.img");
-		std::fs::File::create(&image)?.set_len(16 << 20)?;
+		std::fs::File::create(&image)?.set_len(mebibytes << 20)?;
 		// SAFETY: neither call has preconditions.
 		let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
 		let owner = format!("root_owner={uid}:{gid}");
@@ -248,6 +255,10 @@ async fn assert_kept(
 }
 
 async fn tag(harness: &IndexingHarness, entry_id: i32) -> Result<()> {
+	tag_all(harness, vec![entry_id]).await
+}
+
+async fn tag_all(harness: &IndexingHarness, entry_ids: Vec<i32>) -> Result<()> {
 	let actions = harness
 		.core
 		.context
@@ -258,7 +269,7 @@ async fn tag(harness: &IndexingHarness, entry_id: i32) -> Result<()> {
 		.map_err(anyhow::Error::msg)?;
 	let id = harness.library.id();
 	let tag = actions.dispatch_library(Some(id), tag).await?.tag_id;
-	let apply = ApplyTagsInput::user_tags_entry(vec![entry_id], vec![tag]);
+	let apply = ApplyTagsInput::user_tags_entry(entry_ids, vec![tag]);
 	let apply = ApplyTagsAction::from_input(apply).map_err(anyhow::Error::msg)?;
 	actions.dispatch_library(Some(id), apply).await?;
 	Ok(())
@@ -390,6 +401,62 @@ async fn is_available(db: &DatabaseConnection, id: Uuid) -> Result<bool> {
 	use wing_core::domain::{resource::Identifiable, Location};
 	let found = Location::from_ids(db, &[id]).await?;
 	Ok(found.first().context("no such location")?.is_available)
+}
+
+/// Linux gives the mount ID and the device number of a disk that left to the next one, so the two
+/// had equal lines in the mount table. A scan that saw the first one start and the second one end
+/// then deleted what only the first one has.
+#[tokio::test]
+async fn a_disk_that_takes_the_place_of_another_during_a_scan_is_noticed() -> Result<()> {
+	use wing_core::ops::indexing::presence::Presence;
+
+	if !can_mount() {
+		return Ok(());
+	}
+	let first = Disk::new()?;
+	let place = first.mount_point.clone();
+	write(&place, &FILES)?;
+	let second = Disk::new()?;
+	second.unmount()?;
+	let harness = IndexingHarnessBuilder::new("disk_swap")
+		.disable_watcher()
+		.build()
+		.await?;
+	let on_disk = harness
+		.add_and_index_location(&place, "Disk", IndexMode::Shallow)
+		.await?;
+	let outer = place.parent().context("no parent")?.to_path_buf();
+	let around = harness
+		.add_and_index_location(&outer, "Outer", IndexMode::Shallow)
+		.await?;
+	let line = || -> Result<String> {
+		let table = std::fs::read_to_string("/proc/self/mountinfo")?;
+		let found = table.lines().find(|line| line.contains(arg(&place)));
+		Ok(found.context("not mounted")?.to_string())
+	};
+
+	// The IDs are free for anyone, so another program can take them now and then.
+	let mut equal = 0;
+	for _ in 0..5 {
+		let mut root = Presence::check(&harness.library, on_disk.uuid, &place).await?;
+		let mut inside = Presence::check(&harness.library, around.uuid, &outer).await?;
+		root.recheck().await?;
+		inside.recheck().await?;
+		assert!(!inside.is_away(&place));
+
+		let before = line()?;
+		first.unmount()?;
+		second.mount_at(&place)?;
+		equal += usize::from(line()? == before);
+		assert!(root.recheck().await.is_err(), "took it for the first disk");
+		inside.recheck().await?;
+		assert!(inside.is_away(&place.join("top.txt")), "its files are gone");
+
+		first.unmount()?;
+		first.mount()?;
+	}
+	eprintln!("{equal} of 5 swaps left an equal line in the mount table");
+	harness.shutdown().await
 }
 
 /// A program still uses the disk, so a lazy unmount hides it and sends the watcher nothing. The
@@ -534,6 +601,183 @@ async fn a_disk_inside_a_location_keeps_its_entries_while_it_is_away() -> Result
 	.await?;
 	write(&mount_point, &["album/live.txt"])?;
 	eventually("the disk to be watched again", || has_entry(db, "live")).await?;
+	harness.shutdown().await
+}
+
+/// Forgets which disks the locations were indexed from, as a library from before WATCH-009 never
+/// knew. The volume row can point at the system disk, when it was resolved without the disk.
+async fn forget_disks(db: &DatabaseConnection) -> Result<()> {
+	db.execute_unprepared(
+		"UPDATE location_watcher_state SET mounts = NULL;
+		 UPDATE volumes SET mount_point = '/' WHERE id IN (SELECT volume_id FROM locations);",
+	)
+	.await?;
+	Ok(())
+}
+
+/// INDEX-017: a disk inside a location left before any scan put it on record, so its files looked
+/// deleted. The folder left behind still tells: it is not the one that was indexed. The case of an
+/// ordinary folder number is a bind mount here, and every top folder of XFS and Btrfs elsewhere.
+#[tokio::test]
+async fn a_disk_that_was_never_on_record_keeps_its_entries_while_it_is_away() -> Result<()> {
+	if !can_mount() {
+		return Ok(());
+	}
+	for top_folder in [true, false] {
+		let disk = Disk::new()?;
+		write(&disk.mount_point, &FILES)?;
+		let outer = tempfile::tempdir()?;
+		let root = outer.path().canonicalize()?.join("location");
+		write(&root, &["here.txt", "gone/a.txt"])?;
+		let point = root.join("disk");
+		std::fs::create_dir(&point)?;
+		let shown = match top_folder {
+			true => disk.mount_point.clone(),
+			false => disk.mount_point.join("album"),
+		};
+		let mount = || root_command(&["mount", "--bind", arg(&shown), arg(&point)]);
+		mount()?;
+		let harness = IndexingHarnessBuilder::new("never_on_record")
+			.disable_watcher()
+			.build()
+			.await?;
+		let handle = harness
+			.add_and_index_location(&root, "Disk", IndexMode::Shallow)
+			.await?;
+		let db = harness.library.db().conn();
+		let before = entries(db).await?;
+		assert!(has_entry(db, "three").await?);
+		root_command(&["umount", arg(&point)])?;
+
+		// Every disk counts its inodes from the start, so a new file on this one can have the
+		// number of a file on the other. It is not that file, and tells nothing about the disk.
+		tokio::time::sleep(Duration::from_millis(1100)).await;
+		write(&root, &["twin.txt"])?;
+		db.execute_raw(Statement::from_sql_and_values(
+			DbBackend::Sqlite,
+			"UPDATE entries SET inode = ? WHERE name = 'three'",
+			[(root.join("twin.txt").metadata()?.ino() as i64).into()],
+		))
+		.await?;
+
+		let left_behind: &[&str] = match top_folder {
+			true => &["empty", "a stray file", "removed"],
+			// Nothing but its emptiness tells such a folder from one that was created again.
+			false => &["empty"],
+		};
+		for &left_behind in left_behind {
+			match left_behind {
+				"a stray file" => write(&point, &["stray.txt"])?,
+				"removed" => std::fs::remove_dir_all(&point)?,
+				_ => {}
+			}
+			forget_disks(db).await?;
+			// Twice, because the first scan must not take the folder for the indexed one.
+			for scan in 1..=2 {
+				reindex(&harness.library, handle.uuid, &root).await?;
+				assert_kept(db, handle.uuid, &before)
+					.await
+					.with_context(|| format!("top: {top_folder}, {left_behind}, scan {scan}"))?;
+			}
+		}
+
+		assert!(has_entry(db, "twin").await?);
+
+		// The rest of the location goes on, and so does the disk when it is back.
+		std::fs::remove_dir_all(root.join("gone"))?;
+		write(&root, &["new.txt"])?;
+		reindex(&harness.library, handle.uuid, &root).await?;
+		assert!(has_entry(db, "new").await? && !has_entry(db, "gone").await?);
+		assert!(has_entry(db, "three").await?);
+		std::fs::create_dir_all(&point)?;
+		mount()?;
+		std::fs::remove_file(shown.join(match top_folder {
+			true => "album/two.txt",
+			false => "two.txt",
+		}))?;
+		reindex(&harness.library, handle.uuid, &root).await?;
+		let now = entries(db).await?;
+		let lost: BTreeSet<_> = before.difference(&now).map(|(_, name)| name).collect();
+		let expected = ["a", "gone", "two"].map(String::from);
+		assert_eq!(lost, expected.iter().collect(), "top: {top_folder}");
+		root_command(&["umount", arg(&point)])?;
+		harness.shutdown().await?;
+	}
+	Ok(())
+}
+
+/// INDEX-017: a watch that starts while the disk is away saw the system disk, and put it on record
+/// for a location that had none. The disk of the location was "another disk" from then on.
+#[tokio::test]
+async fn a_watch_that_starts_without_the_disk_puts_no_other_on_record() -> Result<()> {
+	if !can_mount() {
+		return Ok(());
+	}
+	let disk = Disk::new()?;
+	let root = disk.mount_point.clone();
+	write(&root, &FILES)?;
+	let harness = harness("first_record").await?;
+	let id = index(&harness, &root).await?.uuid;
+	let db = harness.library.db().conn();
+	let before = entries(db).await?;
+	forget_disks(db).await?;
+	let manager = &harness.core.libraries;
+	manager.close_library(harness.library.id()).await?;
+
+	disk.unmount()?;
+	disk.edit_elsewhere(|path| write(path, &["added.txt"]))?;
+	let library = manager
+		.open_library(harness.library.path(), harness.core.context.clone())
+		.await?;
+	let db = library.db().conn();
+	tokio::time::sleep(REACT).await;
+	assert_kept(db, id, &before).await?;
+
+	disk.mount()?;
+	eventually("the location to catch up", || has_entry(db, "added")).await?;
+	watched(&harness, &root, true).await?;
+	assert!(is_available(db, id).await?);
+	assert_kept(db, id, &before).await?;
+	drop(library);
+	harness.shutdown().await
+}
+
+/// A location without a record gets one as soon as its watch starts, when the folder is the one
+/// that was indexed.
+#[tokio::test]
+async fn a_watch_that_starts_with_the_disk_puts_it_on_record() -> Result<()> {
+	if !can_mount() {
+		return Ok(());
+	}
+	let disk = Disk::new()?;
+	let root = disk.mount_point.clone();
+	write(&root, &FILES)?;
+	// Nothing else scans the location meanwhile.
+	let harness = IndexingHarnessBuilder::new("record_on_watch")
+		.build()
+		.await?;
+	let handle = index(&harness, &root).await?;
+	let db = harness.library.db().conn();
+	forget_disks(db).await?;
+	let context = &harness.core.context;
+	let watcher = context.get_fs_watcher().await.context("no watcher")?;
+	let mut watches = watcher.watched_locations().await;
+	watches.retain(|location| location.id == handle.uuid);
+	watcher.unwatch_location(handle.uuid).await?;
+	watched(&harness, &root, false).await?;
+	watcher
+		.watch_location(watches.pop().context("not watched")?)
+		.await?;
+	let recorded = "SELECT COUNT(*) FROM location_watcher_state WHERE mounts IS NOT NULL";
+	eventually("the disk to be on record", || async {
+		Ok(count(db, recorded).await? == 1)
+	})
+	.await?;
+	disk.unmount()?;
+	let error = reindex(&harness.library, handle.uuid, &root)
+		.await
+		.unwrap_err();
+	assert!(error.to_string().contains("is not mounted"), "{error}");
 	harness.shutdown().await
 }
 
@@ -886,6 +1130,182 @@ async fn another_disk_at_the_same_mount_point_is_not_the_location() -> Result<()
 	first.unmount()?;
 	root_command(&["rmdir", arg(&mount_point)])?;
 	closed
+}
+
+/// The defect of VOL-007: an internal disk has no identity file, so another one mounted at the same
+/// place counted as the first. Its index left within seconds, and the tags with it.
+#[tokio::test]
+async fn another_internal_disk_at_the_same_mount_point_never_takes_over() -> Result<()> {
+	use wing_core::volume::types::VolumeType;
+
+	if !can_mount() {
+		return Ok(());
+	}
+	let first = Disk::new()?;
+	let mount_point = first.mount_point.clone();
+	write(&mount_point, &FILES)?;
+	let harness = harness("swapped_internal_disk").await?;
+	let volumes = &harness.core.volumes;
+	let volume = volumes
+		.volume_holding(&mount_point)
+		.await
+		.context("no volume")?;
+	assert_eq!(volume.volume_type, VolumeType::Secondary);
+	let handle = index(&harness, &mount_point).await?;
+	let db = harness.library.db().conn();
+	let one = entry::Entity::find()
+		.filter(entry::Column::Name.eq("one"))
+		.one(db)
+		.await?
+		.context("one.txt is not indexed")?;
+	tag(&harness, one.id).await?;
+	let tags = "SELECT COUNT(*) FROM user_metadata_tag t
+		JOIN user_metadata m ON m.id=t.user_metadata_id
+		JOIN entries e ON e.uuid=m.entry_uuid WHERE e.name='one'";
+	assert_eq!(count(db, tags).await?, 1);
+	let before = entries(db).await?;
+	let row = volume_of(db, handle.uuid).await?;
+	assert_eq!(row.fingerprint, volume.fingerprint.0);
+
+	first.unmount()?;
+	let second = Disk::at(tempfile::tempdir()?, mount_point.clone())?;
+	write(&mount_point, &["other.txt"])?;
+	volumes.refresh_volumes().await?;
+	tokio::time::sleep(REACT).await;
+	let rescan = reindex(&harness.library, handle.uuid, &mount_point).await;
+	assert_kept(db, handle.uuid, &before).await?;
+	assert_eq!(count(db, tags).await?, 1);
+	let error = rescan.expect_err("it is another disk").to_string();
+	assert!(error.contains("another disk"), "{error}");
+	assert!(!has_entry(db, "other").await?);
+	let there = volumes.volume_holding(&mount_point).await;
+	let there = there.context("the other disk has no volume")?;
+	assert_ne!(there.fingerprint, volume.fingerprint);
+	assert_eq!(volume_of(db, handle.uuid).await?.uuid, row.uuid);
+
+	// The first disk is still the same volume, and it brings its location to another folder.
+	let elsewhere = tempfile::tempdir()?;
+	let elsewhere = elsewhere.path().canonicalize()?;
+	first.mount_at(&elsewhere)?;
+	eventually("the location to follow its disk", || async {
+		volumes.refresh_volumes().await?;
+		Ok(volume_of(db, handle.uuid).await?.mount_point.as_deref() == elsewhere.to_str())
+	})
+	.await?;
+	watched(&harness, &elsewhere, true).await?;
+	write(&elsewhere, &["live.txt"])?;
+	eventually("the first disk to be watched again", || {
+		has_entry(db, "live")
+	})
+	.await?;
+	assert_kept(db, handle.uuid, &before).await?;
+	assert_eq!(count(db, tags).await?, 1);
+	assert_eq!(volume_of(db, handle.uuid).await?.uuid, row.uuid);
+	let closed = harness.shutdown().await;
+	root_command(&["umount", "-l", arg(&elsewhere)])?;
+	drop(second);
+	closed
+}
+
+/// Gives a closed library the form in which 3.20.0 left it: internal disks named by their mount
+/// point, and a record of the disks of a location that names only places.
+async fn age(db: &DatabaseConnection, volume: &volume::Model) -> Result<()> {
+	use wing_core::volume::VolumeFingerprint;
+
+	let place = volume.mount_point.as_deref().context("no mount point")?;
+	let by_place = VolumeFingerprint::from_primary_volume(place.as_ref(), volume.device_id);
+	for statement in [
+		"DELETE FROM seaql_migrations WHERE version='m20261229_000006_volume_identity'".to_string(),
+		format!(
+			"UPDATE volumes SET fingerprint='{by_place}' WHERE id={}",
+			volume.id
+		),
+		format!(
+			"UPDATE location_watcher_state
+			 SET mounts='{{\"root\":{{\"point\":\"{place}\",\"id\":null}},\"nested\":[]}}'"
+		),
+	] {
+		db.execute_unprepared(&statement).await?;
+	}
+	Ok(())
+}
+
+/// An update to this version finds the internal disks of the library again, with their locations
+/// and tags. When another disk took the place while the update was installed, it gets nothing.
+#[tokio::test]
+async fn a_library_of_3_20_0_keeps_its_internal_disk_and_gives_it_to_no_other() -> Result<()> {
+	if !can_mount() {
+		return Ok(());
+	}
+	for is_swapped in [false, true] {
+		let disk = Disk::new()?;
+		let root = disk.mount_point.clone();
+		write(&root, &FILES)?;
+		let harness = harness(&format!("upgrade_{is_swapped}")).await?;
+		let handle = index(&harness, &root).await?;
+		let db = harness.library.db().conn();
+		let one = entry::Entity::find()
+			.filter(entry::Column::Name.eq("one"))
+			.one(db)
+			.await?
+			.context("one.txt is not indexed")?;
+		tag(&harness, one.id).await?;
+		let before = entries(db).await?;
+		let row = volume_of(db, handle.uuid).await?;
+		let volumes = count(db, "SELECT COUNT(*) FROM volumes").await?;
+		age(db, &row).await?;
+		let id = handle.uuid;
+		let manager = &harness.core.libraries;
+		manager.close_library(harness.library.id()).await?;
+
+		let mut other = None;
+		if is_swapped {
+			disk.unmount()?;
+			// Another size, which is all that a row without a known disk can tell.
+			other = Some(Disk::sized(tempfile::tempdir()?, root.clone(), 48)?);
+			write(&root, &["other.txt"])?;
+			harness.core.volumes.refresh_volumes().await?;
+		}
+		let library = manager
+			.open_library(harness.library.path(), harness.core.context.clone())
+			.await?;
+		let db = library.db().conn();
+		let there = harness.core.volumes.volume_holding(&root).await;
+		let there = there.context("no volume")?;
+		let updated = volume_of(db, id).await?;
+		assert_eq!(updated.uuid, row.uuid);
+		assert_eq!(updated.fingerprint == there.fingerprint.0, !is_swapped);
+		tokio::time::sleep(REACT).await;
+		let rescan = reindex(&library, id, &root).await;
+		assert_kept(db, id, &before).await?;
+		let tags = "SELECT COUNT(*) FROM user_metadata_tag";
+		assert_eq!(count(db, tags).await?, 1);
+		if is_swapped {
+			let error = rescan.expect_err("it is another disk").to_string();
+			assert!(error.contains("another disk"), "{error}");
+			assert!(!has_entry(db, "other").await?);
+		} else {
+			rescan?;
+			let rows = count(db, "SELECT COUNT(*) FROM volumes").await?;
+			assert_eq!(rows, volumes, "the disk got a second row");
+			watched(&harness, &root, true).await?;
+			write(&root, &["live.txt"])?;
+			eventually("a new file to be indexed", || has_entry(db, "live")).await?;
+		}
+		drop(library);
+		harness.shutdown().await?;
+		drop(other);
+	}
+	Ok(())
+}
+
+/// The volume that a location belongs to.
+async fn volume_of(db: &DatabaseConnection, id: Uuid) -> Result<volume::Model> {
+	let location = find_location(db, id).await?.context("no location")?;
+	volume::Entity::find_by_id(location.volume_id.context("no volume")?)
+		.one(db)
+		.await?
+		.context("no volume row")
 }
 
 /// Only the user removes a location. Its folder can be renamed, and come back, or be deleted.

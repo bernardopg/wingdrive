@@ -29,6 +29,7 @@ use tempfile::TempDir;
 use uuid::Uuid;
 use wing_core::{
 	infra::sync::NetworkTransport,
+	library::access::{record::Subject, Role},
 	service::network::{
 		core::{FILE_TRANSFER_ALPN, JOB_ACTIVITY_ALPN, MESSAGING_ALPN, PAIRING_ALPN, SYNC_ALPN},
 		device::{DeviceInfo, DeviceType, PairingType, SessionKeys},
@@ -350,7 +351,22 @@ async fn adopted(paired: &Paired, alpn: &[u8]) -> Result<()> {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sync_answer_is_limited_and_the_largest_page_arrives() -> Result<()> {
 	let paired = Paired::start().await?;
-	let library_id = Uuid::new_v4();
+	let connection = paired.connect(SYNC_ALPN).await?;
+	adopted(&paired, SYNC_ALPN).await?;
+	// The core asks only a device that may change the library. It gets the access now,
+	// after both connected, so that the core does not start to sync with it by itself.
+	let context = paired.core.context.clone();
+	let library = paired
+		.core
+		.libraries
+		.create_library("Shared", None, context)
+		.await?;
+	let access = &paired.core.context.access;
+	access.manage(&library, true).await?;
+	access
+		.set_role(&library, Subject::EveryPaired, "", Some(Role::Editor))
+		.await?;
+	let library_id = library.id();
 
 	// The largest page a preset asks for, with entries as the index writes them.
 	let page = SyncMessage::StateResponse {
@@ -375,14 +391,13 @@ async fn a_sync_answer_is_limited_and_the_largest_page_arrives() -> Result<()> {
 		deleted_uuids: vec![],
 		checkpoint: None,
 		has_more: false,
+		left_out: vec![],
 	};
 	let page = framed(&serde_json::to_vec(&page)?);
 	assert!(page.len() > 16 * MIB, "larger than an unasked message");
 
 	// 2 GiB is as much as a first catch-up may take, and none of it comes.
 	let promised = [&(2048 * MIB as u32).to_be_bytes()[..], b"{"].concat();
-	let connection = paired.connect(SYNC_ALPN).await?;
-	adopted(&paired, SYNC_ALPN).await?;
 	answer_with(
 		connection.clone(),
 		vec![

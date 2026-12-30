@@ -45,6 +45,10 @@ pub enum JobError {
 	#[error("I/O error: {0}")]
 	Io(String),
 
+	/// Nobody can tell which files the saved job means, so it cannot continue
+	#[error(transparent)]
+	AmbiguousDevice(#[from] crate::library::device_names::AmbiguousDevice),
+
 	/// Other errors
 	#[error("{0}")]
 	Other(String),

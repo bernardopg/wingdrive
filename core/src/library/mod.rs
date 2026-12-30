@@ -4,8 +4,10 @@
 //! Each library is a self-contained directory with its own database,
 //! thumbnails, and other data.
 
+pub mod access;
 pub mod backup;
 pub(crate) mod config;
+pub mod device_names;
 pub mod device_removal;
 mod error;
 mod folder;
@@ -18,6 +20,7 @@ pub mod sharing;
 mod sync_helpers;
 
 pub use config::{LibraryConfig, LibrarySettings, LibraryStatistics};
+pub use device_names::DeviceNames;
 pub use error::{LibraryError, Result};
 pub use lock::LibraryLock;
 pub(crate) use manager::remove_plain_copies;
@@ -406,6 +409,7 @@ impl Library {
 			.await
 			.map_err(|e| LibraryError::Other(format!("Failed to load devices: {}", e)))?;
 
+		device_names::look_for_own_slug(devices.iter().map(|d| (d.uuid, d.slug.as_str())));
 		let cache: HashMap<String, Uuid> = devices.into_iter().map(|d| (d.slug, d.uuid)).collect();
 		for (slug, id) in &cache {
 			crate::device::remember_device_slug(slug, *id);
@@ -432,11 +436,23 @@ impl Library {
 			return Some(device_id);
 		}
 
+		// The slug that two members have. A path with it was made before this device knew that,
+		// for its own files, and must not become one of the other device.
+		if crate::device::is_addressed_by_id() && slug == crate::device::own_slug() {
+			return None;
+		}
+
 		// Priority 2: Check library's device cache
 		if let Ok(cache) = self.device_cache.read() {
 			if let Some(device_id) = cache.get(slug).copied() {
 				return Some(device_id);
 			}
+		}
+
+		// The registry below cannot be read while a device connects, and a copy that
+		// starts in that moment must find its device.
+		if let Some(device_id) = self.core_context.device_manager.resolve_by_slug(slug) {
+			return Some(device_id);
 		}
 
 		// Priority 3: Fall back to paired devices from networking layer
@@ -471,7 +487,8 @@ impl Library {
 			}
 		}
 
-		None
+		// A paired device outside the library that shares a slug has a name of its own here.
+		self.core_context.device_manager.resolve_by_slug(slug)
 	}
 
 	/// Reload device cache from database
@@ -509,6 +526,13 @@ impl Library {
 			device_id
 		);
 		Ok(())
+	}
+
+	/// Adds the devices that the library has now to the cache.
+	pub(crate) fn cache_devices(&self, devices: impl Iterator<Item = (String, Uuid)>) {
+		if let Ok(mut cache) = self.device_cache.write() {
+			cache.extend(devices);
+		}
 	}
 
 	/// Ensure slug is unique within existing slugs
@@ -751,6 +775,15 @@ impl Library {
 		Ok(None)
 	}
 
+	/// These thumbnails in the quality that this library is set to.
+	pub(crate) async fn thumbnail_variants(
+		&self,
+		variants: Vec<crate::ops::media::thumbnail::ThumbnailVariantConfig>,
+	) -> Vec<crate::ops::media::thumbnail::ThumbnailVariantConfig> {
+		let quality = self.config().await.settings.thumbnail_quality;
+		crate::ops::media::thumbnail::ThumbnailVariants::for_quality(variants, quality)
+	}
+
 	/// Start thumbnail generation job
 	#[cfg(feature = "ffmpeg")]
 	pub async fn generate_thumbnails(
@@ -759,8 +792,9 @@ impl Library {
 	) -> Result<crate::infra::job::handle::JobHandle> {
 		use crate::ops::media::thumbnail::{ThumbnailJob, ThumbnailJobConfig};
 
-		let config =
+		let mut config =
 			ThumbnailJobConfig::from_sizes(self.config().await.settings.thumbnail_sizes.clone());
+		config.variants = self.thumbnail_variants(config.variants).await;
 
 		let job = if let Some(ids) = entry_ids {
 			ThumbnailJob::for_entries(ids, config)

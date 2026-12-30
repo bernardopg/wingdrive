@@ -360,7 +360,14 @@ export function scheduleCoalescedRefetch(
 	const key = hashKey(queryKey);
 	if (timers.has(key)) return;
 
+	const current = () => queryClient.getQueryCache().find({ queryKey, exact: true });
+	const query = current();
 	const run = () => {
+		// Dropped and built again since the event, so it has read everything, unless another event came.
+		if (current() !== query && !current()?.state.isInvalidated) {
+			timers.delete(key);
+			return;
+		}
 		// A fetch that started before the last event may have missed it: wait for
 		// it to finish, then fetch once more.
 		if (queryClient.getQueryState(queryKey)?.fetchStatus === "fetching") {
@@ -376,26 +383,19 @@ export function scheduleCoalescedRefetch(
 	timers.set(key, setTimeout(run, delay));
 }
 
-const pendingRefreshes = new WeakSet<QueryClient>();
+/** A burst of events can lose several times in a row; each loss reads everything again. */
+const LOST_EVENTS_COALESCE_MS = 400;
 
 /**
- * Marks every query stale at once and refetches the active ones one time.
- *
- * The daemon sends `Refresh` to each subscription, since it stands for events
- * that were lost. A window with thirty live queries would otherwise fetch all
- * thirty of them thirty times.
+ * Marks every query stale and reads the ones on the screen again, for `"Refresh"`: events were
+ * lost, and nobody knows which ones. Coalesced like a change event, so that repeated losses while
+ * a large folder is indexed do not keep its listing from ever finishing.
  */
-function scheduleRefresh(queryClient: QueryClient) {
+export function refetchAfterLostEvents(queryClient: QueryClient) {
 	void queryClient.invalidateQueries({ refetchType: "none" });
-	if (pendingRefreshes.has(queryClient)) return;
-	pendingRefreshes.add(queryClient);
-	setTimeout(() => {
-		pendingRefreshes.delete(queryClient);
-		void queryClient.refetchQueries({
-			type: "active",
-			predicate: (query) => query.state.isInvalidated,
-		});
-	}, REFETCH_COALESCE_MS);
+	for (const { queryKey } of queryClient.getQueryCache().findAll({ type: "active" })) {
+		scheduleCoalescedRefetch(queryClient, queryKey, LOST_EVENTS_COALESCE_MS);
+	}
 }
 
 /**
@@ -416,7 +416,7 @@ export function handleResourceEvent(
 		if (debug) {
 			console.log(`[useNormalizedQuery] ${wireMethod} processing Refresh`);
 		}
-		scheduleRefresh(queryClient);
+		refetchAfterLostEvents(queryClient);
 		return;
 	}
 	// Skip string events (like "CoreStarted", "CoreShutdown")

@@ -78,6 +78,7 @@ packages/interface/src/routes/explorer/terminal/dockedTerminals.test.ts
 packages/interface/src/routes/explorer/terminal/TerminalPanel.test.tsx
 packages/interface/src/hooks/normalizedQuerySubscription.test.tsx
 packages/interface/src/components/JobManager/jobNotification.test.ts
+packages/interface/src/components/JobManager/failedJob.test.tsx
 packages/interface/src/components/JobManager/hooks/useJobsDesktop.test.tsx
 packages/interface/src/routes/explorer/MirrorPanel.test.tsx
 packages/interface/src/routes/explorer/SearchLibrary.test.tsx
@@ -87,6 +88,7 @@ packages/interface/src/routes/explorer/context.test.tsx
 packages/interface/src/util/keybinds/platform.test.ts
 packages/interface/src/util/keybinds/listener.test.ts
 packages/interface/src/hooks/useClipboard.test.tsx
+packages/interface/src/hooks/useDerivatives.test.ts
 packages/interface/src/hooks/useTheme.test.tsx
 packages/interface/src/routes/explorer/explorerUtils.test.ts
 packages/interface/src/hooks/useWaitForJob.test.tsx
@@ -111,6 +113,7 @@ packages/interface/src/routes/explorer/hooks/externalDragPaths.test.ts
 packages/interface/src/routes/explorer/hooks/folderFilter.test.ts
 packages/interface/src/routes/explorer/hooks/useCreateEntry.test.ts
 packages/interface/src/routes/explorer/hooks/useGooglePhotosUpload.test.ts
+packages/interface/src/routes/explorer/hooks/googlePhotosEnd.test.tsx
 packages/interface/src/routes/explorer/hooks/useStickyError.test.tsx
 packages/interface/src/routes/explorer/views/ColumnView/columnPaths.test.ts
 packages/interface/src/routes/explorer/wingPathParam.test.ts
@@ -118,6 +121,7 @@ packages/interface/src/routes/sources/Adapters.test.tsx
 packages/interface/src/Wingbot/legacyPath.test.ts
 packages/interface/src/Wingbot/WingbotContext.test.tsx
 packages/interface/src/components/Inspector/variants/FileInspector.test.tsx
+packages/interface/src/components/Inspector/variants/ReplacedDisk.test.tsx
 packages/interface/src/components/Inspector/variants/ScanHistory.test.tsx
 packages/interface/src/components/JobManager/types.test.ts
 packages/interface/src/components/JobManager/hooks/useWingdropJob.test.tsx
@@ -129,6 +133,8 @@ packages/interface/src/components/modals/FileOperationModal.test.tsx
 packages/interface/src/routes/explorer/explorerViews.test.tsx
 packages/interface/src/routes/explorer/ViewSettings.test.tsx
 packages/interface/src/app.test.tsx
+packages/interface/src/router.test.ts
+packages/interface/src/components/SyncMonitor/useSyncMonitor.test.tsx
 packages/interface/src/routes/explorer/components/AddStorageModal.test.tsx
 packages/interface/src/routes/explorer/File/thumbnailVariant.test.ts
 packages/interface/src/components/QuickPreview/quickPreview.test.tsx
@@ -197,3 +203,9 @@ packages/ts-client/src/pairingProblem.test.ts
 packages/interface/src/components/modals/PairingModal.test.tsx
 packages/interface/src/routes/redundancy/protect.test.tsx
 packages/interface/src/hooks/useLibraries.test.tsx
+packages/ts-client/src/libraryAccess.test.ts
+packages/interface/src/components/Access/DeviceAccessDialog.test.tsx
+packages/interface/src/components/Access/ManageLibraryDialog.test.tsx
+packages/interface/src/components/Access/AccessRequestDialog.test.tsx
+packages/interface/src/components/Access/waiting.test.tsx
+packages/interface/src/Settings/pages/LibraryAccessSection.test.tsx

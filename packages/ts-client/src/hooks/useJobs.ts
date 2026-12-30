@@ -1,4 +1,5 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import type {EventOf, EventVariant} from '../event-filter';
 import type {JobListItem, GenericProgress, JobOutput} from '../generated/types';
 import {useLibraryMutation} from './useMutation';
 import {useLibraryQuery} from './useQuery';
@@ -47,6 +48,18 @@ export const JOB_RESUBSCRIBE_BASE_MS = 1000;
 export const JOB_RESUBSCRIBE_MAX_MS = 30_000;
 /** How often the job list is read while there is no event subscription. */
 export const JOB_POLL_FALLBACK_MS = 2000;
+
+/** Lost events need no handling here: the provider reads the list again. */
+const JOB_EVENTS = [
+	'JobQueued',
+	'JobStarted',
+	'JobProgress',
+	'JobCompleted',
+	'JobFailed',
+	'JobPaused',
+	'JobResumed',
+	'JobCancelled'
+] as const satisfies readonly EventVariant[];
 
 type JobControl = "pause" | "resume" | "cancel";
 
@@ -143,7 +156,7 @@ export function useJobs(options: UseJobsOptions = {}): UseJobsReturn {
 		let unsubscribe: (() => void) | undefined;
 		let isCancelled = false;
 
-		const handleEvent = (event: any) => {
+		const handleEvent = (event: EventOf<(typeof JOB_EVENTS)[number]>) => {
 			if ('JobStarted' in event) {
 				refetchRef.current();
 			} else if (
@@ -160,9 +173,11 @@ export function useJobs(options: UseJobsOptions = {}): UseJobsReturn {
 					'JobCancelled' in event
 				) {
 					const jobId =
-						event.JobCompleted?.job_id ||
-						event.JobFailed?.job_id ||
-						event.JobCancelled?.job_id;
+						'JobCompleted' in event
+							? event.JobCompleted.job_id
+							: 'JobFailed' in event
+								? event.JobFailed.job_id
+								: event.JobCancelled.job_id;
 
 					if (jobId) {
 						// Set progress to 100% on completion so the UI
@@ -255,18 +270,7 @@ export function useJobs(options: UseJobsOptions = {}): UseJobsReturn {
 			}
 		};
 
-		const filter = {
-			event_types: [
-				'JobQueued',
-				'JobStarted',
-				'JobProgress',
-				'JobCompleted',
-				'JobFailed',
-				'JobPaused',
-				'JobResumed',
-				'JobCancelled'
-			]
-		};
+		const filter = {event_types: JOB_EVENTS};
 
 		// A subscription that the daemon or the bridge refuses would leave the list
 		// frozen at its first load. Until one is accepted the list is polled, and the

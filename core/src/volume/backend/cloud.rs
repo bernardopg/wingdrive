@@ -393,11 +393,12 @@ impl VolumeBackend for CloudBackend {
 	}
 
 	async fn exists(&self, path: &Path) -> Result<bool, VolumeError> {
-		let cloud_path = self.to_cloud_path(path);
-		// OpenDAL doesn't have a direct exists() method, use stat() instead
-		match self.operator.stat(&cloud_path).await {
-			Ok(_) => Ok(true),
-			Err(_) => Ok(false),
+		// Only a clear no is a no. Callers write to a free name, or forget what is gone.
+		match self.stat(path).await {
+			Err(VolumeError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+				Ok(false)
+			}
+			found => found.map(|_| true),
 		}
 	}
 
@@ -658,6 +659,8 @@ mod tests {
 			backend.metadata(docs).await.unwrap().kind,
 			EntryKind::Directory
 		);
+		assert!(backend.exists(docs).await.unwrap());
+		assert!(!backend.exists(Path::new("doc")).await.unwrap());
 		backend.delete(docs).await.unwrap();
 		assert!(is_not_found(&backend.metadata(docs).await.unwrap_err()));
 		assert!(backend.exists(Path::new("docs-old/b.txt")).await.unwrap());

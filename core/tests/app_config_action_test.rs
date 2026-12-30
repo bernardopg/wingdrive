@@ -154,7 +154,7 @@ async fn concurrent_settings_pages_keep_independent_changes_after_shutdown() {
 		json!({"language":"pt","theme":"nord"}),
 		json!({"adapter_updates_check":false,"adapter_updates_notify":false,"adapter_updates_auto_install":true}),
 		json!({"wingdrop_enabled":true,"wingdrop_review_senders":true,"wingdrop_destination":dir}),
-		json!({"job_logging_include_debug":true,"wingbot_enabled":true}),
+		json!({"job_logging_enabled":false,"job_logging_include_debug":true,"wingbot_enabled":true}),
 		json!({"fs_watcher_enabled":false,"networking_enabled":false,"volume_monitoring_enabled":false,
 			"statistics_listener_enabled":false,"recovery_enabled":false,"auto_mount_removable":true,
 			"proxy_pairing_auto_accept_vouched":true,"proxy_pairing_auto_vouch_to_all":true,
@@ -175,6 +175,9 @@ async fn concurrent_settings_pages_keep_independent_changes_after_shutdown() {
 	while let Some(result) = tasks.join_next().await {
 		result.unwrap();
 	}
+	// The next job already obeys, without a restart.
+	let logging = harness.core.context.job_logging();
+	assert!(!logging.enabled && logging.include_debug);
 	harness.core.shutdown().await.unwrap();
 	let config = AppConfig::load_from(&dir).unwrap();
 	assert_eq!(config.preferences.theme, "nord");
@@ -187,6 +190,7 @@ async fn concurrent_settings_pages_keep_independent_changes_after_shutdown() {
 	assert!(config.wingdrop.enabled && config.wingdrop.review_senders);
 	assert_eq!(config.wingdrop.destination, Some(dir));
 	assert!(config.job_logging.include_debug && config.wingbot.enabled);
+	assert!(!config.job_logging.enabled);
 	assert!(!config.services.fs_watcher_enabled && !config.services.networking_enabled);
 	assert!(
 		!config.services.volume_monitoring_enabled && !config.services.statistics_listener_enabled

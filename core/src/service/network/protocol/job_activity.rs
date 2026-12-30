@@ -5,14 +5,19 @@ use super::{
 	ProtocolEvent, ProtocolHandler,
 };
 use crate::{
+	context::CoreContext,
 	infra::{
-		event::{Event, EventBus},
+		event::{Event, EventBus, EventSubscriber},
 		job::{
 			generic_progress::GenericProgress, output::JobOutput, owners::JobOwners,
 			types::JobStatus,
 		},
 	},
-	library::sharing::ShareTarget,
+	library::{
+		access::{authorize, Action, Resource},
+		sharing::ShareTarget,
+		SharingGate,
+	},
 	service::network::{
 		device::DeviceRegistry,
 		utils::{self, get_or_create_connection},
@@ -28,7 +33,7 @@ use std::{
 	sync::Arc,
 	time::{Duration, Instant},
 };
-use tokio::sync::{broadcast, Mutex, RwLock};
+use tokio::sync::{broadcast::error::RecvError, Mutex, RwLock};
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
@@ -122,10 +127,14 @@ struct Subscription {
 	last_activity: crate::timestamp::Timestamp,
 }
 
-/// Progress throttle to limit network traffic
+/// Limits how often a job tells other devices about its progress.
+///
+/// A report that comes too early is held back and not lost: it goes when its time has come or
+/// right before the job ends or pauses, unless a newer one took its place.
 struct ProgressThrottle {
 	last_sent: HashMap<String, Instant>,
 	min_interval: Duration,
+	held: HashMap<String, Event>,
 }
 
 impl ProgressThrottle {
@@ -133,7 +142,39 @@ impl ProgressThrottle {
 		Self {
 			last_sent: HashMap::new(),
 			min_interval,
+			held: HashMap::new(),
 		}
+	}
+
+	/// When the first report that was held back may go.
+	fn due(&self) -> Option<Instant> {
+		let sent = self.held.keys().filter_map(|job| self.last_sent.get(job));
+		sent.min().map(|sent| *sent + self.min_interval)
+	}
+
+	/// A report that was held back and may go now.
+	fn take_due(&mut self) -> Option<Event> {
+		let now = Instant::now();
+		let is_due = |job: &&String| {
+			let sent = self.last_sent.get(*job);
+			sent.is_none_or(|sent| now.duration_since(*sent) >= self.min_interval)
+		};
+		let job = self.held.keys().find(is_due)?.clone();
+		self.held.remove(&job)
+	}
+
+	/// The report that has to go before `event`, because its job reports nothing more for now.
+	fn take_before(&mut self, event: &Event) -> Option<Event> {
+		let (Event::JobCompleted { job_id, .. }
+		| Event::JobFailed { job_id, .. }
+		| Event::JobCancelled { job_id, .. }
+		| Event::JobPaused { job_id, .. }) = event
+		else {
+			return None;
+		};
+		let report = self.held.remove(job_id)?;
+		self.last_sent.remove(job_id);
+		Some(report)
 	}
 
 	fn should_send(&mut self, job_id: &str) -> bool {
@@ -146,11 +187,13 @@ impl ProgressThrottle {
 		}
 
 		self.last_sent.insert(job_id.to_string(), now);
+		self.held.remove(job_id);
 		true
 	}
 
 	fn cleanup(&mut self, job_id: &str) {
 		self.last_sent.remove(job_id);
+		self.held.remove(job_id);
 	}
 }
 
@@ -183,6 +226,10 @@ pub struct JobActivityProtocolHandler {
 	/// Says which library a job works for, as events name files and paths.
 	/// `None` forwards every event.
 	job_owners: Option<Arc<JobOwners>>,
+
+	/// Says which device may use the library of a job. `None` asks only the
+	/// library.
+	context: Option<Arc<CoreContext>>,
 }
 
 impl JobActivityProtocolHandler {
@@ -195,6 +242,7 @@ impl JobActivityProtocolHandler {
 		device_id: Uuid,
 		library_id: Option<Uuid>,
 		job_owners: Option<Arc<JobOwners>>,
+		context: Option<Arc<CoreContext>>,
 	) -> Self {
 		let handler = Self {
 			event_bus,
@@ -208,6 +256,7 @@ impl JobActivityProtocolHandler {
 				500,
 			)))),
 			job_owners,
+			context,
 		};
 
 		// Start listening to event bus for job events
@@ -224,21 +273,33 @@ impl JobActivityProtocolHandler {
 		let library_id = self.library_id;
 		let throttle = self.throttle.clone();
 		let job_owners = self.job_owners.clone();
+		let context = self.context.clone();
+		let device_registry = self.device_registry.clone();
 
 		tokio::spawn(async move {
 			let mut subscriber = event_bus.subscribe();
+			let mut next = None;
 
 			loop {
-				match subscriber.recv().await {
-					Ok(event) => {
+				let received = match next.take() {
+					Some(event) => Ok(event),
+					None => Self::next_event(&mut subscriber, &throttle).await,
+				};
+				match received {
+					Ok(mut event) => {
 						// Only broadcast job events
 						if !Self::is_job_event(&event) {
 							continue;
 						}
 
-						if !Self::may_leave(job_owners.as_deref(), &event).await {
-							continue;
+						let last_report = throttle.lock().await.take_before(&event);
+						if let Some(report) = last_report {
+							next = Some(std::mem::replace(&mut event, report));
 						}
+
+						let Ok(gate) = Self::may_leave(job_owners.as_deref(), &event).await else {
+							continue;
+						};
 
 						// Convert to remote job event
 						let remote_event =
@@ -247,14 +308,44 @@ impl JobActivityProtocolHandler {
 								None => continue,
 							};
 
-						// Broadcast to all subscribed devices
+						// The daemon shares one handler across libraries. Filter the event by
+						// the same library whose access policy we check below.
+						let owner = match &gate {
+							Some(gate) => gate.library_id().await,
+							None => library_id.unwrap_or_default(),
+						};
 						let message = JobActivityMessage::JobEvent {
-							library_id: library_id.unwrap_or_default(),
+							library_id: owner,
 							device_id,
 							event: remote_event.clone(),
 						};
 
-						Self::broadcast_to_subscribers(subscriptions.clone(), library_id, message)
+						// Which of them may know about this library.
+						let mut allowed = Vec::new();
+						let nodes: Vec<_> = subscriptions
+							.read()
+							.await
+							.iter()
+							.map(|(device, subscription)| (*device, subscription.node_id))
+							.collect();
+						for (device, node) in nodes {
+							let who = device_registry.read().await.paired_peer_by_node(node);
+							let may = match (&context, &gate, who) {
+								(None, ..) => true,
+								(Some(context), Some(gate), Some(who)) => {
+									let resource = Resource::Library(owner, gate);
+									authorize(context, &who, Action::Read, resource)
+										.await
+										.is_ok()
+								}
+								_ => false,
+							};
+							if may {
+								allowed.push(device);
+							}
+						}
+
+						Self::broadcast_to_subscribers(subscriptions.clone(), &allowed, message)
 							.await;
 
 						// Cleanup throttle for completed/failed/cancelled jobs
@@ -272,22 +363,51 @@ impl JobActivityProtocolHandler {
 							}
 						}
 					}
-					Err(e) => {
-						error!("Job activity event listener error: {}", e);
-						break;
+					// The events of one busy moment are gone. The next ones still count.
+					Err(RecvError::Lagged(missed)) => {
+						warn!("Other devices miss {missed} events: they came too fast");
 					}
+					Err(RecvError::Closed) => break,
 				}
 			}
 		});
 	}
 
-	/// Whether the library a job works for shares with paired devices.
+	/// The next event of the bus, or a report that was held back and may go now.
+	async fn next_event(
+		subscriber: &mut EventSubscriber,
+		throttle: &Mutex<ProgressThrottle>,
+	) -> std::result::Result<Event, RecvError> {
+		loop {
+			let due = throttle.lock().await.due();
+			let its_turn = async {
+				match due {
+					Some(due) => tokio::time::sleep_until(due.into()).await,
+					None => std::future::pending().await,
+				}
+			};
+			tokio::select! {
+				biased;
+				event = subscriber.recv() => return event,
+				() = its_turn => {
+					if let Some(report) = throttle.lock().await.take_due() {
+						return Ok(report);
+					}
+				}
+			}
+		}
+	}
+
+	/// The library a job works for, when it shares with paired devices.
 	///
 	/// A job nobody claims is not forwarded: its event may name files of a
 	/// library that shares nothing.
-	async fn may_leave(owners: Option<&JobOwners>, event: &Event) -> bool {
+	async fn may_leave(
+		owners: Option<&JobOwners>,
+		event: &Event,
+	) -> std::result::Result<Option<SharingGate>, ()> {
 		let Some(owners) = owners else {
-			return true;
+			return Ok(None);
 		};
 		let (Event::JobQueued { job_id, .. }
 		| Event::JobStarted { job_id, .. }
@@ -298,12 +418,13 @@ impl JobActivityProtocolHandler {
 		| Event::JobPaused { job_id, .. }
 		| Event::JobResumed { job_id, .. }) = event
 		else {
-			return false;
+			return Err(());
 		};
-		match owners.gate_of(job_id) {
-			Some(gate) => gate.check(ShareTarget::PairedDevice).await.is_ok(),
-			None => false,
-		}
+		let gate = owners.gate_of(job_id).ok_or(())?;
+		gate.check(ShareTarget::PairedDevice)
+			.await
+			.map(|()| Some(gate.clone()))
+			.map_err(|_| ())
 	}
 
 	/// Check if an event is a job event
@@ -348,6 +469,7 @@ impl JobActivityProtocolHandler {
 			} => {
 				// Apply throttling for progress events
 				if !throttle.should_send(job_id) {
+					throttle.held.insert(job_id.clone(), event.clone());
 					return None;
 				}
 
@@ -404,12 +526,15 @@ impl JobActivityProtocolHandler {
 	/// Broadcast a message to all subscribed devices
 	async fn broadcast_to_subscribers(
 		subscriptions: Arc<RwLock<HashMap<Uuid, Subscription>>>,
-		library_filter: Option<Uuid>,
+		allowed: &[Uuid],
 		message: JobActivityMessage,
 	) {
 		let subs = subscriptions.read().await;
 
 		for (device_id, subscription) in subs.iter() {
+			if !allowed.contains(device_id) {
+				continue;
+			}
 			// Apply library filter if subscription has one
 			if let (Some(sub_lib), JobActivityMessage::JobEvent { library_id, .. }) =
 				(subscription.library_filter, &message)
@@ -502,8 +627,8 @@ impl ProtocolHandler for JobActivityProtocolHandler {
 				// Get device_id from node_id
 				let device_id = {
 					let registry = self.device_registry.read().await;
-					match registry.get_device_by_node(remote_node_id) {
-						Some(id) => id,
+					match registry.paired_peer_by_node(remote_node_id) {
+						Some(peer) => peer.device_id,
 						None => {
 							warn!("Unknown device for node {}", remote_node_id);
 							return;
@@ -685,6 +810,7 @@ mod tests {
 			Uuid::new_v4(),
 			Some(library_id),
 			None,
+			None,
 		));
 		Fixture {
 			handler,
@@ -808,6 +934,99 @@ mod tests {
 		}
 	}
 
+	fn progress(job_id: &str, progress: f64) -> Event {
+		Event::JobProgress {
+			job_id: job_id.to_string(),
+			job_type: "indexer".to_string(),
+			device_id: Uuid::new_v4(),
+			progress,
+			message: None,
+			generic_progress: None,
+		}
+	}
+
+	/// The next event on the wire, as a word and the progress it reports.
+	async fn heard(stream: &mut DuplexStream) -> (&'static str, Option<f64>) {
+		let next = async {
+			loop {
+				if let Some(message) = next_event(stream).await {
+					return message;
+				}
+			}
+		};
+		let message = tokio::time::timeout(Duration::from_secs(10), next).await;
+		match message.expect("an event arrives") {
+			JobActivityMessage::JobEvent { event, .. } => match event {
+				RemoteJobEvent::JobProgress { progress, .. } => ("progress", Some(progress)),
+				RemoteJobEvent::JobFailed { .. } => ("failed", None),
+				RemoteJobEvent::JobPaused { .. } => ("paused", None),
+				RemoteJobEvent::JobQueued { .. } => ("queued", None),
+				other => panic!("unexpected {other:?}"),
+			},
+			other => panic!("unexpected {other:?}"),
+		}
+	}
+
+	/// Another device used to keep the first of three quick reports, for as long as it showed a
+	/// job that had failed or was paused.
+	#[tokio::test]
+	async fn the_last_report_of_a_job_arrives_before_its_end() {
+		let f = fixture().await;
+		let (mut stream, _task) = subscribe(&f, None).await;
+		let device_id = Uuid::new_v4();
+		for (job, end, word) in [
+			(
+				"fails",
+				Event::JobFailed {
+					job_id: "fails".into(),
+					job_type: "indexer".into(),
+					device_id,
+					error: "disk full".into(),
+				},
+				"failed",
+			),
+			(
+				"pauses",
+				Event::JobPaused {
+					job_id: "pauses".into(),
+					device_id,
+				},
+				"paused",
+			),
+		] {
+			for fraction in [0.1, 0.5, 0.9] {
+				f.bus.emit(progress(job, fraction));
+			}
+			f.bus.emit(end);
+			assert_eq!(heard(&mut stream).await, ("progress", Some(0.1)));
+			assert_eq!(heard(&mut stream).await, ("progress", Some(0.9)));
+			assert_eq!(heard(&mut stream).await, (word, None));
+		}
+
+		// A job that goes on and says nothing more for a while is up to date too.
+		for fraction in [0.1, 0.2, 0.3] {
+			f.bus.emit(progress("works", fraction));
+		}
+		assert_eq!(heard(&mut stream).await, ("progress", Some(0.1)));
+		assert_eq!(heard(&mut stream).await, ("progress", Some(0.3)));
+	}
+
+	#[tokio::test]
+	async fn a_moment_with_too_many_events_does_not_end_the_reports() {
+		let f = fixture().await;
+		let (mut stream, _task) = subscribe(&f, None).await;
+		// The listener gets no turn between these, so it falls behind.
+		for _ in 0..50_000 {
+			f.bus.emit(Event::IndexingStarted {
+				location_id: Uuid::nil(),
+			});
+		}
+		f.bus.emit(queued("afterwards"));
+		tokio::time::sleep(Duration::from_millis(50)).await;
+		f.bus.emit(queued("later"));
+		assert_eq!(heard(&mut stream).await, ("queued", None));
+	}
+
 	#[tokio::test]
 	async fn subscriptions_only_get_events_for_their_library() {
 		let f = fixture().await;
@@ -860,7 +1079,9 @@ mod tests {
 		] {
 			let event = queued(job);
 			assert_eq!(
-				JobActivityProtocolHandler::may_leave(Some(&owners), &event).await,
+				JobActivityProtocolHandler::may_leave(Some(&owners), &event)
+					.await
+					.is_ok(),
 				leaves,
 				"{job}"
 			);
@@ -876,6 +1097,7 @@ mod tests {
 			Uuid::new_v4(),
 			Some(f.library_id),
 			Some(Arc::new(owners)),
+			None,
 		));
 		let (mut stream, _task) = subscribe(&f, None).await;
 		f.bus.emit(queued("protected"));

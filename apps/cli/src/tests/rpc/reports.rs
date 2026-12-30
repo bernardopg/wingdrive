@@ -1402,6 +1402,93 @@ async fn file_copy_asks_what_to_do_with_an_existing_destination() {
 }
 
 #[tokio::test]
+async fn file_copy_uses_the_daemons_conflict_total_for_a_device_address() {
+	let root = tempfile::tempdir().unwrap();
+	std::fs::write(
+		root.path().join("device.json"),
+		json!({"id":TAG,"slug":"studio"}).to_string(),
+	)
+	.unwrap();
+	let source = root.path().join("report.txt");
+	std::fs::write(&source, "fixture").unwrap();
+	let address = WingPath::physical("studio".into(), root.path().join("out")).to_uri();
+	let mut args = vec![
+		"wing",
+		"file",
+		"copy",
+		source.to_str().unwrap(),
+		"--destination",
+		&address,
+	];
+	// A conflict can be outside the rows returned in the preview.
+	let mut plan = conflict_plan(root.path());
+	plan["items"] = json!([]);
+	let daemon = Script::with_library()
+		.ok("query:files.preflight", plan.clone())
+		.ok("action:files.copy.input", receipt())
+		.start()
+		.await;
+	capture_in(
+		&daemon,
+		&args,
+		OutputFormat::Human,
+		Some("2\n"),
+		root.path(),
+	)
+	.await
+	.ok()
+	.has("Destination file(s) already exist");
+	let input = daemon.payload("action:files.copy.input");
+	assert_eq!(input["on_conflict"], "AutoModifyName");
+	assert_eq!(input["destination"]["Physical"]["device_slug"], "studio");
+
+	args.push("--overwrite");
+	let daemon = Script::with_library()
+		.ok("query:files.preflight", plan)
+		.ok("action:files.copy.input", receipt())
+		.start()
+		.await;
+	capture_in(&daemon, &args, OutputFormat::Human, None, root.path())
+		.await
+		.ok()
+		.lacks("Destination file(s) already exist");
+	assert_eq!(daemon.payload("action:files.copy.input")["overwrite"], true);
+}
+
+#[tokio::test]
+async fn file_copy_skips_the_prompt_when_the_daemon_reports_no_conflicts() {
+	let root = tempfile::tempdir().unwrap();
+	let source = root.path().join("report.txt");
+	let destination = root.path().join("out");
+	std::fs::write(&source, "fixture").unwrap();
+	std::fs::create_dir(&destination).unwrap();
+	std::fs::write(destination.join("report.txt"), "local").unwrap();
+	let mut plan = conflict_plan(&destination);
+	plan["conflicts"] = json!(0);
+	plan["items"][0]["decision"] = json!({"kind":"Write"});
+	let daemon = Script::with_library()
+		.ok("query:files.preflight", plan)
+		.ok("action:files.copy.input", receipt())
+		.start()
+		.await;
+	human(
+		&daemon,
+		&[
+			"wing",
+			"file",
+			"copy",
+			source.to_str().unwrap(),
+			"--destination",
+			destination.to_str().unwrap(),
+		],
+	)
+	.await
+	.ok()
+	.lacks("Destination file(s) already exist");
+	assert!(daemon.payload("action:files.copy.input")["on_conflict"].is_null());
+}
+
+#[tokio::test]
 async fn file_copy_dry_run_prints_each_planned_decision() {
 	let decisions = [
 		json!({"kind":"Overwrite"}),

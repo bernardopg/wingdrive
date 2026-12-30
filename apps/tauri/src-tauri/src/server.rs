@@ -138,6 +138,16 @@ async fn keep_out_of_caches(state: &ServerState) -> bool {
 #[derive(Deserialize)]
 pub struct SidecarQuery {
 	token: String,
+	/// Changes each time the file is made again. Clients take it from the sidecar's record.
+	v: Option<String>,
+}
+
+/// Names the bytes of a sidecar. A sidecar is replaced in one step by a new file, so its time and
+/// size change with them.
+fn entity_tag(file: &std::fs::Metadata) -> Option<HeaderValue> {
+	let written = file.modified().ok()?;
+	let since = written.duration_since(std::time::UNIX_EPOCH).ok()?;
+	HeaderValue::from_str(&format!("\"{:x}-{:x}\"", since.as_nanos(), file.len())).ok()
 }
 
 /// Path of a sidecar inside its library folder, or `None` for an invalid address.
@@ -197,6 +207,7 @@ async fn serve_sidecar(
 	State(state): State<ServerState>,
 	Path((library_id, content_uuid, kind, variant_and_ext)): Path<(String, String, String, String)>,
 	Query(query): Query<SidecarQuery>,
+	headers: HeaderMap,
 ) -> Result<Response<Body>, StatusCode> {
 	if query.token != *state.token {
 		return Err(StatusCode::FORBIDDEN);
@@ -259,22 +270,35 @@ async fn serve_sidecar(
 		})
 		.unwrap_or("application/octet-stream");
 
-	// Build response with proper headers
-	let content_length = metadata.len();
-	let body = Body::from_stream(tokio_util::io::ReaderStream::new(file));
+	// The path stays the same when a sidecar is made again. Only an address with a version
+	// changes with the file, so only that one may be kept without asking.
+	let mut response = Response::builder().header(
+		header::CACHE_CONTROL,
+		HeaderValue::from_static(if protected {
+			"no-store"
+		} else if query.v.is_some() {
+			"public, max-age=31536000, immutable"
+		} else {
+			"no-cache"
+		}),
+	);
+	let mut is_known = false;
+	if let Some(etag) = entity_tag(&metadata).filter(|_| !protected) {
+		is_known = headers.get(header::IF_NONE_MATCH) == Some(&etag);
+		response = response.header(header::ETAG, etag);
+	}
+	let body = if is_known {
+		response = response.status(StatusCode::NOT_MODIFIED);
+		Body::empty()
+	} else {
+		response = response
+			.status(StatusCode::OK)
+			.header(header::CONTENT_TYPE, HeaderValue::from_static(content_type))
+			.header(header::CONTENT_LENGTH, metadata.len());
+		Body::from_stream(tokio_util::io::ReaderStream::new(file))
+	};
 
-	Response::builder()
-		.status(StatusCode::OK)
-		.header(header::CONTENT_TYPE, HeaderValue::from_static(content_type))
-		.header(header::CONTENT_LENGTH, content_length)
-		.header(
-			header::CACHE_CONTROL,
-			HeaderValue::from_static(if protected {
-				"no-store"
-			} else {
-				"public, max-age=31536000, immutable"
-			}),
-		)
+	response
 		.header(
 			header::ACCESS_CONTROL_ALLOW_ORIGIN,
 			HeaderValue::from_static("*"),

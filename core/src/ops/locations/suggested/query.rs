@@ -90,7 +90,7 @@ impl LibraryQuery for SuggestedLocationsQuery {
 			}
 
 			let wing_path = WingPath::Physical {
-				device_slug: device.slug.clone(),
+				device_slug: device.path_name(),
 				path: path.clone(),
 			};
 

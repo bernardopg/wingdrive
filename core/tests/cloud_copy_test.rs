@@ -18,7 +18,7 @@ use fake_google::{FakeGoogle, FakeUser, Faults, FOLDER};
 use tempfile::TempDir;
 use wing_core::{
 	domain::addressing::{WingPath, WingPathBatch},
-	infra::job::{output::JobOutput, types::JobId},
+	infra::job::{output::JobOutput, progress::Progress, types::JobId},
 	library::Library,
 	ops::files::copy::{
 		action::FileConflictResolution,
@@ -45,7 +45,7 @@ struct World {
 	fake: FakeGoogle,
 	library: Arc<Library>,
 	dir: TempDir,
-	_core: Core,
+	core: Core,
 	_env: tokio::sync::MutexGuard<'static, ()>,
 }
 
@@ -88,7 +88,7 @@ async fn world() -> Result<World> {
 		fake,
 		library,
 		dir,
-		_core: core,
+		core,
 		_env: env,
 	})
 }
@@ -247,6 +247,22 @@ impl World {
 		}
 		found.sort();
 		found
+	}
+
+	/// Takes the volume of an account away, as when it is removed from the library.
+	async fn disconnect(&self, place: Place) {
+		let WingPath::Cloud {
+			service,
+			identifier,
+			..
+		} = self.path(place, "")
+		else {
+			unreachable!("a cloud path");
+		};
+		let volumes = &self.core.context.volume_manager;
+		if let Some(volume) = volumes.find_cloud_volume(service, &identifier).await {
+			volumes.unregister_cloud_volume(&volume.fingerprint).await;
+		}
 	}
 
 	fn faults(&self, faults: Faults) {
@@ -753,6 +769,61 @@ async fn a_resumed_move_of_several_items_counts_each_once() -> Result<()> {
 	Ok(())
 }
 
+/// A selected item is on a volume that is not connected, or was moved before its volume went
+/// away. A job that is paused and goes on counts it once, and names it once.
+#[tokio::test]
+async fn a_volume_that_is_not_connected_counts_once() -> Result<()> {
+	let world = world().await?;
+	for (number, was_connected) in [false, true].into_iter().enumerate() {
+		let (source, destination) = (format!("from{number}"), format!("to{number}"));
+		world.put(Here, &format!("{source}/big.bin"), &long(b'n'));
+		world.put(Bruno, &format!("{source}/a.txt"), b"a");
+		world.faults(Faults {
+			uploads_stall_at: Some(TRANSFER_CHUNK_SIZE),
+			..Default::default()
+		});
+		let mut job = world.job(Way::Upload, &[], &destination, true);
+		let away = match was_connected {
+			true => world.path(Bruno, &format!("{source}/a.txt")),
+			false => WingPath::Cloud {
+				service: CloudServiceType::GoogleDrive,
+				identifier: "nobody@example.com".into(),
+				path: format!("{source}/a.txt"),
+			},
+		};
+		let big = world.path(Here, &format!("{source}/big.bin"));
+		job.sources = WingPathBatch::new(vec![away, big]);
+		let (id, ended) = world.start(job).await?;
+		for _ in 0..2 {
+			// Paused twice in the same file
+			world.until_stalled().await?;
+			world.pause(id).await?;
+			if was_connected {
+				world.disconnect(Bruno).await;
+			}
+			world.faults(Faults {
+				uploads_stall_at: Some(TRANSFER_CHUNK_SIZE),
+				..Default::default()
+			});
+			world.library.jobs().resume_job(id).await?;
+		}
+		world.until_stalled().await?;
+		world.pause(id).await?;
+		world.library.jobs().resume_job(id).await?;
+
+		let ended = ended.await?;
+		let (moved, failed, ..) = counts(&ended);
+		let expected = if was_connected { (2, 0) } else { (1, 1) };
+		assert_eq!((moved, failed), expected, "{was_connected}: {ended:?}");
+		let Ok(JobOutput::FileMove { errors, .. }) = &ended else {
+			unreachable!("a move");
+		};
+		assert_eq!(errors.len(), failed, "{errors:?}");
+		assert_eq!(world.files(Ana, &destination).len(), moved);
+	}
+	Ok(())
+}
+
 /// The disk of the source is unplugged while a job is paused in the middle of an upload. The old
 /// file is still at the place of the new one, and does not show that the new one arrived.
 #[tokio::test]
@@ -861,6 +932,153 @@ async fn every_file_of_one_name_is_moved() -> Result<()> {
 		there.retain(|(name, _)| name != "other.txt");
 		assert_eq!(there, expected, "by folder: {by_folder}");
 		assert!(world.files(Ana, &source).is_empty());
+	}
+	Ok(())
+}
+
+/// Drive moves an item in one step. Its bytes count as done then, or the job would show 0 % until
+/// it ends.
+#[tokio::test]
+async fn a_move_inside_a_drive_shows_how_far_it_is() -> Result<()> {
+	let world = world().await?;
+	for (path, size) in [("box/1.bin", 3000), ("box/2.bin", 4000), ("z.bin", 1000)] {
+		world.put(Ana, &format!("from0/{path}"), &vec![b'x'; size]);
+	}
+	// This folder is there, so the two files move one by one.
+	world.put(Ana, "to0/box/other.txt", b"other");
+	let job = world.job(Way::Inside, &["from0/box", "from0/z.bin"], "to0", true);
+	let handle = world.library.jobs().dispatch(job).await?;
+	let mut reports = handle.subscribe_progress();
+	tokio::time::timeout(LIMIT, handle.wait()).await??;
+	let mut seen = Vec::new();
+	while let Ok(report) = reports.try_recv() {
+		if let Progress::Generic(report) = report {
+			let done = report.completion;
+			seen.push((done.bytes_completed, done.total_bytes));
+		}
+	}
+	assert_eq!(seen.last(), Some(&(Some(8000), Some(8000))), "{seen:?}");
+	assert!(seen.is_sorted(), "{seen:?}");
+	Ok(())
+}
+
+/// A folder that is in the Drives of two accounts has a path in each of them. The file is one, so
+/// a move that deletes its source would lose it.
+#[tokio::test]
+async fn an_item_that_two_accounts_share_stays_where_it_is() -> Result<()> {
+	let world = world().await?;
+	// The fake gives both accounts the same files.
+	for (number, (selected, into)) in [
+		("a.txt", ""),
+		("box", ""),
+		("box", "/box"),
+		("box", "/box/deep"),
+	]
+	.into_iter()
+	.enumerate()
+	{
+		let folder = format!("from{number}");
+		for path in ["a.txt", "box/b.txt", "box/deep/c.txt"] {
+			world.put(Ana, &format!("{folder}/{path}"), path.as_bytes());
+		}
+		let before = world.files(Ana, &folder);
+		for is_move in [true, false] {
+			let job = world.job(
+				Way::Between,
+				&[&format!("{folder}/{selected}")],
+				&format!("{folder}{into}"),
+				is_move,
+			);
+			let ended = world.run(job).await;
+			let case = format!("{selected} to {folder}{into}, move: {is_move}: {ended:?}");
+			assert_eq!(world.files(Ana, &folder), before, "{case}");
+			assert!(ended.is_err(), "{case}");
+		}
+	}
+	Ok(())
+}
+
+/// A selection can hold items of this device and of a cloud volume. Those of this device take the
+/// same way then, and one of them can be where it is to go.
+#[tokio::test]
+async fn an_item_of_this_device_that_is_its_own_destination_stays() -> Result<()> {
+	let world = world().await?;
+	let mut number = 0;
+	for is_move in [true, false] {
+		for (selected, into) in [("x/a.txt", "x"), ("x/box/box", "x"), ("x/link/a.txt", "x")] {
+			if selected.contains("link") && !cfg!(unix) {
+				continue;
+			}
+			number += 1;
+			let folder = format!("from{number}");
+			for path in ["x/a.txt", "x/box/box/box/last.txt", "x/box/box/one.txt"] {
+				world.put(Here, &format!("{folder}/{path}"), path.as_bytes());
+			}
+			world.put(Ana, &format!("{folder}/cloud.txt"), b"cloud");
+			#[cfg(unix)]
+			{
+				let WingPath::Physical { path, .. } = world.path(Here, &format!("{folder}/x"))
+				else {
+					unreachable!("a local path");
+				};
+				std::os::unix::fs::symlink(&path, path.join("link"))?;
+			}
+			let mut job = world.job(Way::Download, &[], &format!("{folder}/{into}"), is_move);
+			job.sources = WingPathBatch::new(vec![
+				world.path(Here, &format!("{folder}/{selected}")),
+				world.path(Ana, &format!("{folder}/cloud.txt")),
+			]);
+			let ended = world.run(job).await;
+			#[cfg(unix)]
+			{
+				let WingPath::Physical { path, .. } = world.path(Here, &format!("{folder}/x/link"))
+				else {
+					unreachable!("a local path");
+				};
+				std::fs::remove_file(path)?;
+			}
+			let there = world.files(Here, &format!("{folder}/x"));
+			let case = format!("{selected}, move: {is_move}: {ended:?}, {there:?}");
+			for path in [
+				"x/a.txt",
+				"x/box/box/box/last.txt",
+				"x/box/box/one.txt",
+				"cloud",
+			] {
+				let is_there = there.iter().any(|(_, content)| content == path.as_bytes());
+				assert!(is_there, "{path} is lost: {case}");
+			}
+			assert_eq!(counts(&ended).1, 1, "{case}");
+		}
+	}
+	Ok(())
+}
+
+/// Drive and Linux allow a `\` in a name. Windows does not, and shows a "_" there.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_backslash_in_a_name_is_no_folder() -> Result<()> {
+	let world = world().await?;
+	for (number, way) in WAYS.into_iter().enumerate() {
+		let (from, to) = way.places();
+		for is_move in [false, true] {
+			let number = 2 * number + usize::from(is_move);
+			let (source, destination) = (format!("from{number}"), format!("to{number}"));
+			for path in [r"a\b.txt", r"c\d/e\f.txt"] {
+				world.put(from, &format!("{source}/{path}"), path.as_bytes());
+			}
+			world.put(to, &format!(r"{destination}/a\b.txt"), b"old");
+			let selected = [format!(r"{source}/a\b.txt"), format!(r"{source}/c\d")];
+			let selected = selected.each_ref().map(String::as_str);
+			let ended = world
+				.run(world.job(way, &selected, &destination, is_move))
+				.await;
+			let case = format!("{way:?}, move: {is_move}: {ended:?}");
+			let expected = [r"a\b.txt", r"c\d/e\f.txt"]
+				.map(|path| (path.to_string(), path.as_bytes().to_vec()));
+			assert_eq!(world.files(to, &destination), expected, "{case}");
+			assert_eq!(world.files(from, &source).is_empty(), is_move, "{case}");
+		}
 	}
 	Ok(())
 }

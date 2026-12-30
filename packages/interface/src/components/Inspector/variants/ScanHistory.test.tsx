@@ -10,12 +10,14 @@ let readable = true;
 mock.module('../../../contexts/WingDriveContext', () => ({
 	useLibraryMutation: () => ({mutateAsync}),
 	useLibraryQuery: ({
+		type,
 		input
 	}: {
+		type: string;
 		input: {before?: number; patterns?: string[]};
 	}) => ({
 		refetch: async () => {},
-		data: {
+		data: type === 'devices.list' ? [{slug: 'id-of-studio', name: 'Studio'}] : {
 			local: true,
 			readable,
 			next: input.before ? null : 5,
@@ -39,7 +41,7 @@ mock.module('@wingdrive/primitives', () => ({
 const {act} = await import('react');
 const {createRoot} = await import('react-dom/client');
 const {i18n} = await import('../../../i18n');
-const {ScanHistory, Exclusions} = await import('./ScanHistory');
+const {DeviceName, ScanHistory, Exclusions} = await import('./ScanHistory');
 let root: Root;
 let node: HTMLDivElement;
 beforeEach(async () => {
@@ -101,4 +103,11 @@ test('unverified access disables the editor', async () => {
 	readable = false;
 	await act(async () => root.render(<Exclusions id="local" current="" />));
 	expect(node.querySelector('fieldset')?.disabled).toBeTrue();
+});
+
+test('a device shows by its name, and by what the path has when it is not in the list', async () => {
+	await act(async () => root.render(<DeviceName slug="id-of-studio" />));
+	expect(node.textContent).toBe('Studio');
+	await act(async () => root.render(<DeviceName slug="gone" />));
+	expect(node.textContent).toBe('gone');
 });

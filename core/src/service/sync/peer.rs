@@ -41,13 +41,13 @@
 //! ### 5. Backfill Support
 //! - `get_device_state()`: Queries device-owned data for initial sync (domain-agnostic via registry)
 //! - `answer_shared_request()`: Reads the log for a peer from where the peer stopped
-//! - `get_full_shared_state()`: Gets complete snapshot of shared resources for new devices
+//! - `full_state`: Reads the rows of the shared resources in pages for new devices
 //!
 //! ### 6. Background Tasks
 //! - **Retry processor**: Retries failed message sends every 10 seconds
 //! - **Log pruner**: Prunes acknowledged log entries every 5 minutes
 //! - **Event listener**: Listens for TransactionManager events and broadcasts changes
-//! - **Network listener**: Tracks peer connections and triggers watermark exchange
+//! - **Network listener**: Tracks peer connections
 //!
 //! ### 7. State Machine
 //! The service manages sync lifecycle states:
@@ -61,14 +61,13 @@
 //! ## Example Flow: Peer Reconnection
 //!
 //! 1. Network detects peer connection → `handle_peer_connected()`
-//! 2. Watermark exchange initiated → `trigger_watermark_exchange()`
-//! 3. Peer responds with its watermarks → `on_watermark_exchange_response()`
-//! 4. Watermarks compared to determine who needs catch-up
-//! 5. If behind, catch up (`SharedChangeRequest` with the position in the peer's log)
-//! 6. Peer responds with the changes after that position
-//! 7. Changes applied with conflict resolution (HLC comparison)
-//! 8. The next request confirms them with the new position
-//! 9. The peer prunes the log entries that all its readers confirmed
+//! 2. The sync loop sees that this device is not caught up with the peer
+//! 3. It catches up (`SharedChangeRequest` with the position in the peer's log)
+//! 4. Peer responds with the changes after that position
+//! 5. Changes applied with conflict resolution (HLC comparison)
+//! 6. The next request confirms them with the new position
+//! 7. The peer prunes the log entries that all its readers confirmed
+//! 8. The same for each kind of device-owned records (`StateRequest`), by their time
 //!
 //! ## Conflict Resolution
 //!
@@ -81,26 +80,33 @@ use crate::{
 	infra::{
 		event::{Event, EventBus},
 		sync::{
-			registry, transport::GatedTransport, ApplyError, ChangeType, HLCGenerator, LogCursor,
-			LogPosition, NetworkTransport, PeerLog, PeerLogError, ResourceWatermarkStore,
-			SharedChangeEntry, SystemTimeSource, HLC,
+			registry, transport::GatedTransport, ApplyError, ChangeType, HLCGenerator, LeftOut,
+			LogCursor, LogPosition, NetworkTransport, PeerLog, PeerLogError,
+			ResourceWatermarkStore, SharedChangeEntry, StatePlace, SystemTimeSource, HLC,
 		},
 	},
 	library::{public_share, Library, SharingGate},
-	service::network::protocol::sync::{frames, messages::SyncMessage},
+	service::network::protocol::sync::{
+		frames,
+		messages::{StateRecord, SyncMessage},
+	},
 };
 use anyhow::Result;
 
 use sea_orm::DatabaseConnection;
-use std::sync::{
-	atomic::{AtomicBool, Ordering},
-	Arc,
+use std::{
+	collections::HashSet,
+	sync::{
+		atomic::{AtomicBool, Ordering},
+		Arc, Mutex,
+	},
 };
 use tokio::sync::{broadcast, mpsc, RwLock};
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
 use super::{
+	full_state::{Direction, Unreadable},
 	retry_queue::{RetryItem, RetryQueue},
 	state::{BufferQueue, DeviceSyncState, StateChangeMessage},
 };
@@ -179,15 +185,39 @@ pub struct PeerSync {
 
 	/// When the changes that wait in the log were last tried
 	last_retry: tokio::sync::Mutex<Option<std::time::Instant>>,
+
+	/// Records that wait in `sync.db`, so that the usual record costs no query
+	pub(super) waiting: Mutex<HashSet<Uuid>>,
+
+	/// Peers of which this device has every device-owned record
+	caught_up: Arc<Mutex<HashSet<Uuid>>>,
+
+	/// Records that a peer has and cannot send, or the other way round, that are in the sync
+	/// status already
+	pub(super) reported: Mutex<HashSet<(Uuid, Uuid)>>,
 }
 
 /// Shortest time between two rounds over the changes that wait in the log.
 const RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(600);
 
+/// A page of device-owned records
+#[derive(Debug, Default)]
+pub struct DeviceState {
+	pub records: Vec<StateRecord>,
+	/// Records that cannot be sent
+	pub left_out: Vec<LeftOut>,
+	/// Every record that was read, also those that cannot be sent
+	pub read: Vec<(Uuid, crate::timestamp::Timestamp)>,
+	/// The last record that was read, if there can be more after it
+	pub next: Option<(crate::timestamp::Timestamp, Uuid)>,
+}
+
 /// What became of a row of the full state of a peer
 pub(super) enum StateRow {
-	/// This device has the same or a newer version, or the row waits for another record
+	/// This device has the same or a newer version
 	Known,
+	/// It cannot be stored yet and waits
+	Waits,
 	/// The row is in the library now. With `remember`, its clock is not in the log.
 	Applied { remember: bool },
 }
@@ -252,6 +282,9 @@ impl PeerSync {
 			network_events: Arc::new(tokio::sync::Mutex::new(None)),
 			metrics,
 			last_retry: tokio::sync::Mutex::new(None),
+			waiting: Mutex::default(),
+			caught_up: Arc::default(),
+			reported: Mutex::default(),
 		})
 	}
 
@@ -381,6 +414,48 @@ impl PeerSync {
 		Ok(())
 	}
 
+	/// The time up to which this device has everything of a resource type from a peer
+	pub(super) async fn fetched_until(
+		&self,
+		peer: Uuid,
+		resource_type: &str,
+	) -> Result<Option<crate::timestamp::Timestamp>> {
+		let until = self
+			.watermark_store
+			.fetched_until(self.peer_log.conn(), peer, resource_type);
+		Ok(until.await?)
+	}
+
+	/// Notes that everything of a resource type from a peer up to `until` is stored or waits.
+	pub(super) async fn set_fetched_until(
+		&self,
+		peer: Uuid,
+		resource_type: &str,
+		until: crate::timestamp::Timestamp,
+	) -> Result<()> {
+		let set = self.watermark_store.set_fetched_until(
+			self.peer_log.conn(),
+			peer,
+			resource_type,
+			until,
+		);
+		Ok(set.await?)
+	}
+
+	/// Whether a catch-up with `peer` finished and nothing it sends was missed since.
+	pub(super) fn is_caught_up(&self, peer: Uuid) -> bool {
+		self.caught_up.lock().unwrap().contains(&peer)
+	}
+
+	pub(super) fn set_caught_up(&self, peer: Uuid, caught_up: bool) {
+		let mut peers = self.caught_up.lock().unwrap();
+		if caught_up {
+			peers.insert(peer);
+		} else {
+			peers.remove(&peer);
+		}
+	}
+
 	/// Get all watermarks for a peer (for diagnostics)
 	pub async fn get_all_watermarks_for_peer(
 		&self,
@@ -488,197 +563,6 @@ impl PeerSync {
 		debug!(
 			peer = %peer,
 			"Backfill complete, per-resource watermarks tracked in sync.db"
-		);
-
-		Ok(())
-	}
-
-	/// Exchange watermarks with a peer and trigger catch-up if needed
-	///
-	/// Sends a WatermarkExchangeRequest to the peer with our watermarks.
-	/// The peer will respond via the protocol handler, which will call
-	/// `on_watermark_exchange_response()` to complete the exchange.
-	pub async fn exchange_watermarks_and_catchup(&self, peer_id: Uuid) -> Result<()> {
-		info!(
-			peer = %peer_id,
-			"Initiating watermark exchange for reconnection sync"
-		);
-
-		// Get our watermarks
-		let (my_state_watermark, my_shared_watermark) = self.get_watermarks().await;
-
-		debug!(
-			peer = %peer_id,
-			my_state_watermark = ?my_state_watermark,
-			my_shared_watermark = ?my_shared_watermark,
-			"Sending watermark exchange request"
-		);
-
-		// Send request to peer
-		let request = SyncMessage::WatermarkExchangeRequest {
-			library_id: self.library_id,
-			device_id: self.device_id,
-			my_state_watermark,
-			my_shared_watermark,
-		};
-
-		self.network
-			.send_sync_message(peer_id, request)
-			.await
-			.map_err(|e| anyhow::anyhow!("Failed to send watermark exchange request: {}", e))?;
-
-		info!(
-			peer = %peer_id,
-			"Watermark exchange request sent, waiting for response"
-		);
-
-		Ok(())
-	}
-
-	/// Handle watermark exchange response from peer
-	///
-	/// Called by the protocol handler when a WatermarkExchangeResponse is received.
-	/// Triggers incremental catch-up if watermarks diverge.
-	pub async fn on_watermark_exchange_response(
-		&self,
-		peer_id: Uuid,
-		peer_state_watermark: Option<crate::timestamp::Timestamp>,
-		peer_shared_watermark: Option<HLC>,
-		needs_state_catchup: bool,
-		needs_shared_catchup: bool,
-	) -> Result<()> {
-		info!(
-			peer = %peer_id,
-			peer_state_watermark = ?peer_state_watermark,
-			peer_shared_watermark = ?peer_shared_watermark,
-			needs_state_catchup = needs_state_catchup,
-			needs_shared_catchup = needs_shared_catchup,
-			"Received watermark exchange response"
-		);
-
-		// Get our watermarks to compare
-		let (my_state_watermark, my_shared_watermark) = self.get_watermarks().await;
-
-		// Determine if WE need to catch up based on watermark comparison
-		let mut we_need_state_catchup = false;
-		let mut we_need_shared_catchup = false;
-
-		// Compare state watermarks (timestamps)
-		match (my_state_watermark, peer_state_watermark) {
-			(Some(my_ts), Some(peer_ts)) if peer_ts > my_ts => {
-				info!(
-					peer = %peer_id,
-					my_timestamp = %my_ts,
-					peer_timestamp = %peer_ts,
-					"Peer has newer state, need to catch up"
-				);
-				we_need_state_catchup = true;
-			}
-			(None, Some(_)) => {
-				info!(peer = %peer_id, "We have no state watermark, need full state catch-up");
-				we_need_state_catchup = true;
-			}
-			_ => {
-				debug!(peer = %peer_id, "State watermarks in sync");
-			}
-		}
-
-		// Compare shared watermarks (HLC)
-		match (my_shared_watermark, peer_shared_watermark) {
-			(Some(my_hlc), Some(peer_hlc)) if peer_hlc > my_hlc => {
-				info!(
-					peer = %peer_id,
-					my_hlc = %my_hlc,
-					peer_hlc = %peer_hlc,
-					"Peer has newer shared changes, need to catch up"
-				);
-				we_need_shared_catchup = true;
-			}
-			(None, Some(_)) => {
-				info!(peer = %peer_id, "We have no shared watermark, need full shared catch-up");
-				we_need_shared_catchup = true;
-			}
-			_ => {
-				debug!(peer = %peer_id, "Shared watermarks in sync");
-			}
-		}
-
-		// Trigger catch-up if needed. One catch-up fetches both kinds.
-		if we_need_state_catchup || we_need_shared_catchup {
-			info!(peer = %peer_id, "Triggering incremental catch-up");
-
-			// Get backfill manager if available
-			let backfill_mgr = self.backfill_manager.read().await;
-			if let Some(weak_ref) = backfill_mgr.as_ref() {
-				if let Some(manager) = weak_ref.upgrade() {
-					// Trigger incremental catch-up from this peer
-					if let Err(e) = manager
-						.catch_up_from_peer(peer_id, my_state_watermark)
-						.await
-					{
-						warn!(
-							peer = %peer_id,
-							error = %e,
-							"Failed to trigger catch-up, will retry on next watermark exchange"
-						);
-					}
-				} else {
-					warn!("BackfillManager weak reference expired");
-				}
-			} else {
-				warn!("BackfillManager not set on PeerSync, cannot trigger catch-up");
-			}
-		}
-
-		// If peer needs our data, send it
-		if needs_state_catchup {
-			info!(peer = %peer_id, "Peer needs state catch-up, sending our state");
-			// Peer will request our state via StateRequest, we'll respond via protocol handler
-		}
-
-		if needs_shared_catchup {
-			info!(
-				peer = %peer_id,
-				"Peer needs shared catch-up, they will request via SharedChangeRequest"
-			);
-			// Peer will request our shared changes, we'll respond via protocol handler
-		}
-
-		// Update devices table with peer's watermarks for future comparisons
-		self.update_peer_watermarks(peer_id, peer_state_watermark, peer_shared_watermark)
-			.await?;
-
-		info!(peer = %peer_id, "Watermark exchange complete");
-
-		Ok(())
-	}
-
-	/// Update peer's last seen timestamp after watermark exchange
-	///
-	/// Note: Peer watermarks are now tracked per-resource in sync.db.
-	/// This method only updates the peer's updated_at timestamp for diagnostics.
-	async fn update_peer_watermarks(
-		&self,
-		peer_id: Uuid,
-		_state_watermark: Option<crate::timestamp::Timestamp>,
-		_shared_watermark: Option<HLC>,
-	) -> Result<()> {
-		use crate::infra::db::entities;
-		use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
-
-		// Just update the updated_at timestamp to track when we last heard from peer
-		entities::device::Entity::update_many()
-			.col_expr(
-				entities::device::Column::UpdatedAt,
-				sea_orm::sea_query::Expr::value(crate::timestamp::Timestamp::now()),
-			)
-			.filter(entities::device::Column::Uuid.eq(peer_id))
-			.exec(self.db.as_ref())
-			.await?;
-
-		debug!(
-			peer = %peer_id,
-			"Updated peer timestamp after watermark exchange"
 		);
 
 		Ok(())
@@ -1059,10 +943,7 @@ impl PeerSync {
 
 		let db = self.db.clone();
 		let is_running = self.is_running.clone();
-		let library_id = self.library_id;
-		let device_id = self.device_id;
-		let network = self.network.clone();
-		let peer_log = self.peer_log.clone();
+		let caught_up = self.caught_up.clone();
 
 		tokio::spawn(async move {
 			info!("PeerSync network event listener started");
@@ -1081,7 +962,7 @@ impl PeerSync {
 								info!(
 									peer_id = %peer_id,
 									node_id = %node_id,
-									"Device connected - updating devices table and triggering watermark exchange"
+									"Device connected - updating devices table"
 								);
 
 								// Update devices table
@@ -1090,25 +971,6 @@ impl PeerSync {
 										peer_id = %peer_id,
 										error = %e,
 										"Failed to handle peer connected event"
-									);
-								}
-
-								// CRITICAL FIX: Actually trigger watermark exchange on reconnection
-								// This fixes the 20-minute idle bug where events die but no recovery happens
-								if let Err(e) = Self::trigger_watermark_exchange(
-									library_id, device_id, peer_id, &peer_log, &network,
-								)
-								.await
-								{
-									warn!(
-										peer_id = %peer_id,
-										error = %e,
-										"Failed to trigger watermark exchange on reconnection"
-									);
-								} else {
-									info!(
-										peer_id = %peer_id,
-										"Watermark exchange triggered on reconnection"
 									);
 								}
 							}
@@ -1121,6 +983,9 @@ impl PeerSync {
 									node_id = %node_id,
 									"Device disconnected - updating devices table"
 								);
+								// What it changes from now on does not come live. The loop can
+								// miss a short break, so it has to see that here.
+								caught_up.lock().unwrap().remove(&peer_id);
 
 								if let Err(e) = Self::handle_peer_disconnected(peer_id, &db).await {
 									warn!(
@@ -1180,8 +1045,6 @@ impl PeerSync {
 
 		info!(device_id = %device_id, "Device marked as online in devices table");
 
-		// TODO: Trigger watermark exchange for reconnection sync (Priority 3)
-
 		Ok(())
 	}
 
@@ -1211,52 +1074,6 @@ impl PeerSync {
 			.await?;
 
 		info!(device_id = %device_id, "Device marked as offline in devices table");
-
-		Ok(())
-	}
-
-	/// Trigger watermark exchange with peer (static for spawned task)
-	async fn trigger_watermark_exchange(
-		library_id: Uuid,
-		device_id: Uuid,
-		peer_id: Uuid,
-		peer_log: &Arc<crate::infra::sync::PeerLog>,
-		network: &Arc<dyn NetworkTransport>,
-	) -> Result<()> {
-		info!(
-			peer = %peer_id,
-			device = %device_id,
-			"Triggering watermark exchange with peer"
-		);
-
-		// Query our watermarks from sync.db
-		let (my_state_watermark, my_shared_watermark) =
-			Self::query_device_watermarks(device_id, peer_log).await;
-
-		debug!(
-			peer = %peer_id,
-			my_state_watermark = ?my_state_watermark,
-			my_shared_watermark = ?my_shared_watermark,
-			"Sending watermark exchange request"
-		);
-
-		// Send request to peer
-		let request = SyncMessage::WatermarkExchangeRequest {
-			library_id,
-			device_id,
-			my_state_watermark,
-			my_shared_watermark,
-		};
-
-		network
-			.send_sync_message(peer_id, request)
-			.await
-			.map_err(|e| anyhow::anyhow!("Failed to send watermark exchange request: {}", e))?;
-
-		info!(
-			peer = %peer_id,
-			"Watermark exchange request sent, waiting for response"
-		);
 
 		Ok(())
 	}
@@ -2238,44 +2055,33 @@ impl PeerSync {
 		Ok(self.peer_log.advance_cursor(peer, position).await?)
 	}
 
-	/// Apply state change to database (internal version without retry trigger to prevent recursion)
-	async fn apply_state_change_without_retry(&self, change: StateChangeMessage) -> Result<()> {
-		// Use the registry to route to the appropriate apply function
-		crate::infra::sync::apply_state(
-			&change.model_type,
-			change.record_uuid,
-			change.data.clone(),
-			self.db.clone(),
-		)
-		.await?;
-
-		// Record metrics
-		self.metrics.record_changes_applied(1);
-		self.metrics
-			.record_entries_synced(&change.model_type, 1)
-			.await;
-
-		// Update PER-RESOURCE watermark (only for changes from other devices)
-		if change.device_id != self.device_id {
-			self.update_resource_watermark(change.device_id, &change.model_type, change.timestamp)
-				.await?;
-		}
-
-		info!(
-			model_type = %change.model_type,
-			record_uuid = %change.record_uuid,
-			"State change applied successfully"
-		);
-
-		Ok(())
-	}
-
 	/// Apply state change to database
 	///
 	/// This is the core method for applying device-owned state changes.
 	/// It handles FK resolution, watermark updates, and dependency resolution.
 	/// Made public for backfill dependency resolution.
 	pub async fn apply_state_change(&self, change: StateChangeMessage) -> Result<()> {
+		let (owner, model_type) = (change.device_id, change.model_type.clone());
+		let timestamp = change.timestamp;
+		let stored = async {
+			self.supersede(change.record_uuid, Some(timestamp)).await?;
+			self.store_state_change(change).await
+		};
+		if let Err(error) = stored.await {
+			// The next catch-up fetches it again.
+			self.set_caught_up(owner, false);
+			return Err(error);
+		}
+		// With something missing before it, the next catch-up has to start before this one.
+		if owner != self.device_id && self.is_caught_up(owner) {
+			self.set_fetched_until(owner, &model_type, timestamp)
+				.await?;
+		}
+		Ok(())
+	}
+
+	/// Stores a record of another device, or lets it wait. True if it is stored.
+	pub(super) async fn store_state_change(&self, change: StateChangeMessage) -> Result<bool> {
 		// Record start time for latency tracking
 		let start_time = std::time::Instant::now();
 
@@ -2299,41 +2105,9 @@ impl PeerSync {
 
 			// Check if this is a sync dependency error (FK reference missing)
 			if error_str.contains("Sync dependency missing") {
-				// Extract the missing UUID from the error message
-				if let Some(missing_uuid) =
-					super::dependency::extract_missing_dependency_uuid(&error_str)
-				{
-					debug!(
-						model_type = %change.model_type,
-						record_uuid = %change.record_uuid,
-						missing_uuid = %missing_uuid,
-						"Sync dependency missing, tracking for event-driven retry"
-					);
-
-					// Track this dependency for event-driven retry
-					self.dependency_tracker
-						.add_dependency(
-							missing_uuid,
-							super::state::BufferedUpdate::StateChange(change),
-						)
-						.await;
-
-					return Ok(()); // Tracked, will retry when dependency arrives
-				} else {
-					// Couldn't extract UUID - fall back to buffer
-					warn!(
-						model_type = %change.model_type,
-						record_uuid = %change.record_uuid,
-						"Sync dependency missing but couldn't extract UUID, buffering: {}",
-						error_str
-					);
-
-					self.buffer
-						.push(super::state::BufferedUpdate::StateChange(change))
-						.await;
-
-					return Ok(());
-				}
+				let missing = super::dependency::extract_missing_dependency_uuid(&error_str);
+				self.wait_for(missing, change).await?;
+				return Ok(false);
 			}
 
 			// Other errors - record metrics and propagate
@@ -2420,34 +2194,7 @@ impl PeerSync {
 			);
 		}
 
-		Ok(())
-	}
-
-	/// Applies the updates that waited for the record `uuid`, and only those.
-	///
-	/// Works for both cross-type (entry → content_identity) and same-type dependencies.
-	/// Boxed, because applying one of them can resolve the next.
-	pub(super) fn resolve_waiting(&self, uuid: Uuid) -> futures::future::BoxFuture<'_, ()> {
-		Box::pin(async move {
-			for update in self.dependency_tracker.resolve(uuid).await {
-				let (record_uuid, result) = match update {
-					super::state::BufferedUpdate::StateChange(change) => {
-						(change.record_uuid, self.apply_state_change(change).await)
-					}
-					super::state::BufferedUpdate::SharedChange(entry) => {
-						(entry.record_uuid, self.apply_shared_change(entry).await)
-					}
-				};
-				if let Err(e) = result {
-					warn!(
-						error = %e,
-						record_uuid = %record_uuid,
-						resolved_uuid = %uuid,
-						"Failed to apply dependent change after resolving dependency"
-					);
-				}
-			}
-		})
+		Ok(true)
 	}
 
 	/// Whether `entry` changes the record it is about: last write wins, except for a model
@@ -2509,6 +2256,7 @@ impl PeerSync {
 			return Ok(());
 		}
 
+		self.supersede(entry.record_uuid, None).await?;
 		if let Err(error) = self.apply_to_model(entry.clone()).await {
 			return self.wait_in_log(entry, error, track).await;
 		}
@@ -2574,15 +2322,16 @@ impl PeerSync {
 		Ok(())
 	}
 
-	/// Keeps a change that could not be applied in the log until it can.
+	/// Keeps a change that could not be applied in the log until it can. A row without a clock
+	/// has no place there and waits beside it.
 	async fn wait_in_log(
 		&self,
 		entry: SharedChangeEntry,
 		error: ApplyError,
 		track: bool,
 	) -> Result<()> {
-		// Without a clock it cannot be logged. The next full state has it again.
-		let new = entry.hlc == HLC::ZERO || self.peer_log.append_pending(&entry).await?;
+		let unclocked = entry.hlc == HLC::ZERO;
+		let new = !unclocked && self.peer_log.append_pending(&entry).await?;
 		let error = error.to_string();
 		let missing = super::dependency::extract_missing_dependency_uuid(&error);
 		if error.contains("Sync dependency missing") || error.contains("FOREIGN KEY constraint") {
@@ -2593,7 +2342,9 @@ impl PeerSync {
 				%error,
 				"Shared change waits for a record that is not here yet"
 			);
-			if let Some(missing) = missing.filter(|_| new || track) {
+			if unclocked {
+				self.wait_with_row(missing, entry).await?;
+			} else if let Some(missing) = missing.filter(|_| new || track) {
 				self.dependency_tracker
 					.add_dependency(missing, super::state::BufferedUpdate::SharedChange(entry))
 					.await;
@@ -2615,13 +2366,17 @@ impl PeerSync {
 					"apply".to_string(),
 					format!("Failed to apply shared change: {error}"),
 				)
-				.with_model_type(entry.model_type),
+				.with_model_type(entry.model_type.clone()),
 			)
 			.await;
+		if unclocked {
+			self.wait_with_row(None, entry).await?;
+		}
 		Ok(())
 	}
 
-	/// Applies the changes that wait in the log, parents before children.
+	/// Applies the changes that wait in the log, parents before children, and the records
+	/// that wait beside it.
 	///
 	/// The dependency tracker already applies a change as soon as the record it misses
 	/// arrives, but it forgets everything with the daemon. So this runs at the start, with
@@ -2661,8 +2416,14 @@ impl PeerSync {
 				);
 			}
 		}
+		self.retry_waiting().await?;
 		*last = Some(std::time::Instant::now());
 		Ok(())
+	}
+
+	/// Tries a row without a clock that waited. True if it is stored, or nobody needs it.
+	pub(super) async fn store_row(&self, row: SharedChangeEntry) -> Result<bool> {
+		Ok(!matches!(self.apply_state_row(row).await?, StateRow::Waits))
 	}
 
 	/// Applies a row of the full state of a peer.
@@ -2704,7 +2465,7 @@ impl PeerSync {
 			self.wait_in_log(entry, error, false)
 				.await
 				.map_err(|e| PeerLogError::QueryError(e.to_string()))?;
-			return Ok(StateRow::Known);
+			return Ok(StateRow::Waits);
 		}
 		if logged {
 			self.peer_log.append(entry.clone()).await?;
@@ -2715,14 +2476,13 @@ impl PeerSync {
 		})
 	}
 
-	/// Whether a shared record is in the library. False for a model that is never looked up
-	/// by its UUID, so its rows are written again.
+	/// Whether a shared record is in the library. False if that is unknown, so the row is
+	/// written again.
 	async fn has_record(&self, model_type: &str, uuid: Uuid) -> bool {
-		// The registry is keyed by model type, despite the lookup's parameter name.
-		!matches!(
-			registry::lookup_id_by_uuid(model_type, uuid, self.db.clone()).await,
-			Ok(None)
-		)
+		// Not every model can be looked up by its UUID, but each has its place in the state.
+		let before = uuid.as_u128().checked_sub(1).map(Uuid::from_u128);
+		let found = registry::shared_uuids(model_type, before, 1, self.db.clone()).await;
+		matches!(found.as_deref(), Ok([found]) if *found == uuid)
 	}
 
 	/// Hands a shared change to its model through the registry.
@@ -2874,13 +2634,30 @@ impl PeerSync {
 		}
 	}
 
+	/// How many live changes the buffer had no room for since the last call.
+	///
+	/// Nobody knows whose they were. So this device is not caught up with any peer then, and
+	/// the next catch-up with each of them starts before what is missing.
+	fn take_dropped_count(&self) -> u64 {
+		let dropped = self.buffer.get_and_reset_dropped_count();
+		if dropped > 0 {
+			self.caught_up.lock().unwrap().clear();
+		}
+		dropped
+	}
+
 	pub async fn finish_catch_up(&self, peer: Uuid, reason: &str) {
 		let previous = {
 			let mut state = self.state.write().await;
 			std::mem::replace(&mut *state, DeviceSyncState::Ready)
 		};
 		tracing::debug!(from_state = ?previous, to_state = ?DeviceSyncState::Ready, %peer, reason, "Sync state transition");
+		self.take_dropped_count();
 		self.apply_buffered_updates().await;
+	}
+
+	pub(super) fn metrics(&self) -> &Arc<super::metrics::SyncMetricsCollector> {
+		&self.metrics
 	}
 
 	/// Get dependency tracker for event-driven FK retry
@@ -2916,6 +2693,9 @@ impl PeerSync {
 	///
 	/// This is completely domain-agnostic - it delegates to the Syncable trait
 	/// implementations in each entity. No switch statements, no domain logic.
+	///
+	/// A query that fails is an error for the peer too. It would take an empty page for an
+	/// empty table, and a comparison then removes its copies.
 	pub async fn get_device_state(
 		&self,
 		model_types: Vec<String>,
@@ -2923,9 +2703,7 @@ impl PeerSync {
 		since: Option<crate::timestamp::Timestamp>,
 		cursor: Option<(crate::timestamp::Timestamp, Uuid)>,
 		batch_size: usize,
-	) -> Result<Vec<crate::service::network::protocol::sync::messages::StateRecord>> {
-		use crate::service::network::protocol::sync::messages::StateRecord;
-
+	) -> Result<DeviceState> {
 		debug!(
 			model_types = ?model_types,
 			device_id = ?device_id,
@@ -2935,56 +2713,42 @@ impl PeerSync {
 			"Querying device state for backfill"
 		);
 
-		let mut all_records = Vec::new();
-		let mut remaining_batch = batch_size;
-
+		let mut state = DeviceState::default();
 		for model_type in model_types {
-			if remaining_batch == 0 {
+			let remaining = batch_size.saturating_sub(state.records.len());
+			if remaining == 0 {
 				break;
 			}
 
 			// Query through the registry with cursor for DB-level pagination
-			match crate::infra::sync::registry::query_device_state(
+			let page = registry::query_device_state(
 				&model_type,
 				device_id,
 				since,
 				cursor,
-				remaining_batch,
+				remaining,
 				self.db.clone(),
 			)
 			.await
-			{
-				Ok(results) => {
-					let count = results.len();
-					debug!(model_type = %model_type, count = count, "Retrieved records");
+			.map_err(|error| Unreadable {
+				model: model_type.clone(),
+				error,
+			})?;
+			debug!(model_type = %model_type, count = page.records.len(), "Retrieved records");
 
-					// Convert to StateRecord format
-					all_records.extend(results.into_iter().map(|(uuid, data, timestamp)| {
-						StateRecord {
-							uuid,
-							data,
-							timestamp,
-						}
-					}));
-
-					remaining_batch = remaining_batch.saturating_sub(count);
-				}
-				Err(e) => {
-					warn!(
-						model_type = %model_type,
-						error = %e,
-						"Failed to query model type, skipping"
-					);
-				}
-			}
+			let records = page.records.into_iter();
+			state
+				.records
+				.extend(records.map(|(uuid, data, timestamp)| StateRecord {
+					uuid,
+					data,
+					timestamp,
+				}));
+			state.left_out.extend(page.left_out);
+			state.read.extend(page.read);
+			state.next = page.next;
 		}
-
-		debug!(
-			count = all_records.len(),
-			"Retrieved device state records for backfill"
-		);
-
-		Ok(all_records)
+		Ok(state)
 	}
 
 	/// Get deletion tombstones for incremental sync
@@ -3038,10 +2802,12 @@ impl PeerSync {
 	) -> Result<SyncMessage> {
 		let Some(cursor) = cursor else {
 			self.peer_log.drop_receipt_by_position(peer).await?;
+			let was_away = self.peer_log.asked_by_clock(peer, since_hlc).await?;
 			let (entries, has_more) = self.get_shared_changes(since_hlc, limit).await?;
-			let current_state = match since_hlc {
-				Some(_) => None,
-				None => Some(self.get_full_shared_state().await?),
+			let current_state = if since_hlc.is_none() || was_away {
+				Some(self.state_for_3_20(peer).await?)
+			} else {
+				None
 			};
 			return Ok(SyncMessage::SharedChangeResponse {
 				library_id: self.library_id,
@@ -3049,8 +2815,9 @@ impl PeerSync {
 				current_state,
 				has_more,
 				position: None,
+				state: None,
 				deleted: Vec::new(),
-				start_over: false,
+				left_out: Vec::new(),
 			});
 		};
 
@@ -3059,26 +2826,28 @@ impl PeerSync {
 		}
 		// The start comes before the state: a change in between is then in the state and is
 		// sent again later, not left out.
-		let start = self.peer_log.start_page(peer, cursor).await?;
-		let mut current_state = None;
+		let mut start = self.peer_log.start_page(peer, cursor).await?;
 		if start.needs_state {
 			info!(%peer, "A peer needs the full shared state");
-			if since_hlc.is_some() {
-				// The peer reads no more than a page now, and the state can be larger.
-				return Ok(SyncMessage::SharedChangeResponse {
-					library_id: self.library_id,
-					entries: Vec::new(),
-					current_state: None,
-					has_more: true,
-					position: None,
-					deleted: Vec::new(),
-					start_over: true,
-				});
-			}
-			current_state = Some(self.get_full_shared_state().await?);
+			start.state = Some(StatePlace::start().await?);
 		}
-		let room = frames::shared_room(since_hlc, current_state.as_ref())?;
-		let page = self.peer_log.fill_page(start, limit, room).await?;
+		let mut room = frames::page_room();
+		let (mut current_state, mut left_out, mut count) = (None, Vec::new(), 0);
+		let mut state = start.state.take();
+		if let Some(place) = state {
+			let page = self.state_page(place, limit, &mut room).await?;
+			current_state = Some(page.rows.into());
+			left_out = page.left_out;
+			count = page.count;
+			state = page.next;
+		}
+		let mut page = if state.is_some() || count >= limit {
+			self.peer_log.unfinished(start).await?
+		} else {
+			self.peer_log.fill_page(start, limit - count, room).await?
+		};
+		left_out.append(&mut page.left_out);
+		self.report_left_out(peer, Direction::Sent, &left_out).await;
 		// The model decides itself what a deletion means, and never drops a row.
 		let mut deleted = Vec::with_capacity(page.deleted.len());
 		for record in page.deleted {
@@ -3089,6 +2858,7 @@ impl PeerSync {
 		let pruned = self.peer_log.prune_acked().await?;
 		debug!(
 			%peer,
+			rows = count,
 			entries = page.entries.len(),
 			deleted = deleted.len(),
 			has_more = page.has_more,
@@ -3101,8 +2871,9 @@ impl PeerSync {
 			current_state,
 			has_more: page.has_more,
 			position: Some(page.position),
+			state,
 			deleted,
-			start_over: false,
+			left_out,
 		})
 	}
 
@@ -3145,64 +2916,6 @@ impl PeerSync {
 		);
 
 		Ok((entries, has_more))
-	}
-
-	/// Get full current state of all shared resources (for initial backfill)
-	///
-	/// Queries the database for ALL shared resources (tags, albums, etc.) to send
-	/// to a new device during initial sync. This ensures pre-sync data is included.
-	///
-	/// This is fully generic - uses the registry to discover and query all shared models.
-	///
-	/// Each row has the clock of its last change, if there is one, so that the receiver can
-	/// tell which of two versions is newer.
-	pub async fn get_full_shared_state(&self) -> Result<serde_json::Value> {
-		debug!("Querying full shared resource state for backfill");
-
-		// Before the rows: a row can be newer than its clock says, which the next change in
-		// the log corrects, but it must never be older.
-		let clocks = self.peer_log.record_clocks().await?;
-
-		// Query all shared models through the registry (fully generic)
-		// Use large limit for full state snapshot (no pagination here since it's a fallback)
-		let all_shared_state = crate::infra::sync::registry::query_all_shared_models(
-			None,   // No since filter - get everything
-			100000, // Large limit to capture all shared resources (including pre-sync data)
-			self.db.clone(),
-		)
-		.await
-		.map_err(|e| anyhow::anyhow!("Failed to query shared models: {}", e))?;
-
-		// Build response object dynamically
-		let mut response = serde_json::Map::new();
-
-		for (model_type, records) in all_shared_state {
-			info!(
-				model_type = %model_type,
-				count = records.len(),
-				"Queried shared model for backfill state snapshot"
-			);
-
-			// Convert records to array of {uuid, data} objects
-			let records_json: Vec<serde_json::Value> = records
-				.into_iter()
-				.map(|(uuid, data, _ts)| {
-					let mut row = serde_json::json!({
-						"uuid": uuid,
-						"data": data
-					});
-					if let Some(hlc) = clocks.get(&uuid) {
-						// As text: one more object in each row costs far more memory.
-						row["hlc"] = serde_json::json!(hlc.to_string());
-					}
-					row
-				})
-				.collect();
-
-			response.insert(model_type, serde_json::Value::Array(records_json));
-		}
-
-		Ok(serde_json::Value::Object(response))
 	}
 
 	/// Transition to ready state (after backfill)
@@ -3250,7 +2963,7 @@ impl PeerSync {
 			.await?;
 
 		// Log buffer overflow if any drops occurred
-		let dropped_count = self.buffer.get_and_reset_dropped_count();
+		let dropped_count = self.take_dropped_count();
 		if dropped_count > 0 {
 			if let Some(event_logger) = self.metrics.event_logger().read().await.as_ref() {
 				use crate::infra::sync::{EventSeverity, SyncEventLog, SyncEventType};
@@ -3457,6 +3170,13 @@ impl PeerSync {
 	/// Get the sync event bus
 	pub fn sync_events(&self) -> &Arc<crate::infra::sync::SyncEventBus> {
 		&self.sync_events
+	}
+
+	/// Limits the buffer for updates that come during a backfill (test helper)
+	///
+	/// Its real limit takes 100,000 updates to reach.
+	pub fn limit_buffer_for_test(&self, updates: usize) {
+		self.buffer.set_max_size(updates);
 	}
 
 	/// Set sync state (test/debug helper)

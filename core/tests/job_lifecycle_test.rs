@@ -1,4 +1,4 @@
-//! Targeted job lifecycle coverage: cancel, terminal persistence, and history cleanup.
+//! Targeted job lifecycle coverage: cancel, terminal persistence, and the end of old rows.
 
 use ::time::Duration as SignedDuration;
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
@@ -8,7 +8,7 @@ use tokio::time::sleep;
 use wing_core::{
 	infra::db::entities,
 	infra::job::{
-		database::{history, init_database, JobDb},
+		database::{init_database, jobs, JobDb},
 		types::{JobId, JobStatus},
 	},
 	location::{create_location, IndexMode, LocationCreateArgs},
@@ -121,51 +121,76 @@ async fn cancel_running_job_reports_cancelled_and_removes_its_row(
 	Ok(())
 }
 
+/// The list of jobs keeps what a person may still look for, and no state that nobody can use.
 #[tokio::test]
-async fn cleanup_history_removes_only_old_terminal_rows(
+async fn finished_jobs_are_forgotten_after_a_month_except_the_newest(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 	let temp_dir = TempDir::new()?;
 	let db = JobDb::new(init_database(&temp_dir.path().join("jobs.db")).await?);
 	let now = wing_core::timestamp::Timestamp::now();
+	let insert = async |name: &str, status: JobStatus, age: SignedDuration| {
+		let ended = status.is_terminal().then_some(now - age);
+		jobs::ActiveModel {
+			id: Set(JobId::new().to_string()),
+			name: Set(name.to_string()),
+			state: Set(vec![7; 1000]),
+			status: Set(status.to_string()),
+			priority: Set(0),
+			created_at: Set(now - age),
+			completed_at: Set(ended),
+			..Default::default()
+		}
+		.insert(db.conn())
+		.await
+	};
+	let rows = async || -> Result<Vec<(String, usize)>, sea_orm::DbErr> {
+		let mut rows: Vec<_> = jobs::Entity::find()
+			.all(db.conn())
+			.await?
+			.into_iter()
+			.map(|row| (row.name, row.state.len()))
+			.collect();
+		rows.sort();
+		Ok(rows)
+	};
 
-	let old_id = JobId::new().to_string();
-	history::ActiveModel {
-		id: Set(old_id.clone()),
-		name: Set("old_job".to_string()),
-		status: Set(JobStatus::Completed.to_string()),
-		started_at: Set(now - SignedDuration::hours(2)),
-		completed_at: Set(now - SignedDuration::hours(2)),
-		duration_ms: Set(100),
-		output: Set(None),
-		metrics: Set(None),
-	}
-	.insert(db.conn())
+	// So few that all of them stay, however old they are. The files of a copy can be looked at
+	// as long as the copy is in the list.
+	insert("file_copy", JobStatus::Completed, SignedDuration::days(900)).await?;
+	insert("old failure", JobStatus::Failed, SignedDuration::days(31)).await?;
+	insert(
+		"waits since May",
+		JobStatus::Paused,
+		SignedDuration::days(200),
+	)
 	.await?;
+	assert_eq!(db.prune_finished(now).await?, 0);
+	let kept = [
+		("file_copy", 1000),
+		("old failure", 0),
+		("waits since May", 1000),
+	];
+	let kept = kept.map(|(name, state)| (name.to_string(), state));
+	assert_eq!(rows().await?, kept);
 
-	let new_id = JobId::new().to_string();
-	history::ActiveModel {
-		id: Set(new_id.clone()),
-		name: Set("new_job".to_string()),
-		status: Set(JobStatus::Failed.to_string()),
-		started_at: Set(now - SignedDuration::minutes(5)),
-		completed_at: Set(now - SignedDuration::minutes(5)),
-		duration_ms: Set(200),
-		output: Set(None),
-		metrics: Set(None),
+	// 100 newer ones take their places. A job that can go on is never forgotten.
+	for _ in 0..99 {
+		insert("this month", JobStatus::Completed, SignedDuration::days(29)).await?;
 	}
-	.insert(db.conn())
-	.await?;
-
-	let removed = db.cleanup_history(now - SignedDuration::hours(1)).await?;
-	assert_eq!(removed, 1);
-	assert!(history::Entity::find_by_id(old_id)
-		.one(db.conn())
-		.await?
-		.is_none());
-	assert!(history::Entity::find_by_id(new_id)
-		.one(db.conn())
-		.await?
-		.is_some());
+	assert_eq!(db.prune_finished(now).await?, 1);
+	let names = |rows: Vec<(String, usize)>| {
+		let mut names: Vec<_> = rows.into_iter().map(|(name, _)| name).collect();
+		names.dedup();
+		names
+	};
+	assert_eq!(
+		names(rows().await?),
+		["old failure", "this month", "waits since May"]
+	);
+	insert("this month", JobStatus::Completed, SignedDuration::days(1)).await?;
+	assert_eq!(db.prune_finished(now).await?, 1);
+	assert_eq!(names(rows().await?), ["this month", "waits since May"]);
+	assert_eq!(rows().await?.len(), 101);
 	Ok(())
 }
 

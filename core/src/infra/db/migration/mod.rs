@@ -60,6 +60,11 @@ mod m20261227_000001_location_disk_presence;
 mod m20261228_000002_add_volume_class_evidence;
 mod m20261228_000003_create_public_shares;
 mod m20261229_000004_unique_files_without_extension;
+mod m20261229_000005_create_library_access_records;
+mod m20261229_000006_count_content_entries;
+mod m20261229_000006_volume_identity;
+mod m20261229_000007_add_entry_inode_index;
+mod m20261229_000008_forget_ocr_placeholders;
 
 pub struct Migrator;
 
@@ -125,6 +130,11 @@ impl MigratorTrait for Migrator {
 			Box::new(m20261228_000002_add_volume_class_evidence::Migration),
 			Box::new(m20261228_000003_create_public_shares::Migration),
 			Box::new(m20261229_000004_unique_files_without_extension::Migration),
+			Box::new(m20261229_000005_create_library_access_records::Migration),
+			Box::new(m20261229_000006_count_content_entries::Migration),
+			Box::new(m20261229_000006_volume_identity::Migration),
+			Box::new(m20261229_000007_add_entry_inode_index::Migration),
+			Box::new(m20261229_000008_forget_ocr_placeholders::Migration),
 		]
 	}
 }

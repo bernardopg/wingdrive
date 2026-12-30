@@ -5,7 +5,7 @@
 
 // Re-export all volume types from domain
 pub use crate::domain::volume::{
-	ApfsContainer, ApfsVolumeInfo, ApfsVolumeRole, DiskType, FileSystem, MountType, PathMapping,
-	TrackedVolume, Volume, VolumeDetectionConfig, VolumeEvent, VolumeFingerprint, VolumeInfo,
-	VolumeType, WingDriveVolumeId,
+	ApfsContainer, ApfsVolumeInfo, ApfsVolumeRole, DiskType, FileSystem, FormerIdentity, MountType,
+	PathMapping, TrackedVolume, Volume, VolumeDetectionConfig, VolumeEvent, VolumeFingerprint,
+	VolumeInfo, VolumeType, WingDriveVolumeId,
 };

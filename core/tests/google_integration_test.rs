@@ -977,6 +977,37 @@ async fn google_operations_through_rpc() -> TestResult {
 	)
 	.await?;
 	assert_eq!(mounted["drive"]["mounted"], true);
+	// The name that a person gives the drive stays when WingDrive mounts it again, as it does at
+	// every start.
+	let fingerprint = &mounted["drive"]["fingerprint"];
+	rpc(
+		&core,
+		&library,
+		"action:volumes.track.input",
+		json!({ "fingerprint": fingerprint, "display_name": "Work drive" }),
+	)
+	.await?;
+	rpc(
+		&core,
+		&library,
+		"action:integrations.google.drive.mount.input",
+		json!({ "account_id": account_id, "mounted": true }),
+	)
+	.await?;
+	let listed = rpc(
+		&core,
+		&library,
+		"query:volumes.list",
+		json!({ "filter": "All" }),
+	)
+	.await?;
+	let drive = listed["volumes"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.find(|volume| volume["fingerprint"] == *fingerprint)
+		.ok_or("the drive is listed")?;
+	assert_eq!(drive["display_name"], "Work drive");
 	let error = rpc(
 		&core,
 		&library,

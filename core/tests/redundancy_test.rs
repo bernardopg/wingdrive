@@ -425,11 +425,11 @@ fn assert_files(summary: &Value, volume: Option<Uuid>, files: [u32; 5]) {
 
 /// Two partitions of one disk, a USB disk, a card nobody can name and a hidden mount.
 const DISKS: [Disk; 5] = [
-	("system", Some("disk-a"), true),
-	("data", Some("disk-a"), true),
-	("usb", Some("disk-b"), true),
+	("system", Some("v2:sdisk-a"), true),
+	("data", Some("v2:sdisk-a"), true),
+	("usb", Some("v2:sdisk-b"), true),
 	("card", None, true),
-	("hidden", Some("disk-c"), true),
+	("hidden", Some("v2:sdisk-c"), true),
 ];
 
 const FILES: [(&str, &[(&str, &str)]); 5] = [
@@ -836,8 +836,8 @@ async fn a_synchronized_catalog_only_counts_a_second_device_that_can_be_reached(
 		assert_files(&summary().await?, None, [2, 0, 0, 2, 0]);
 
 		// Each names its disk, but Alice's computer is off.
-		publish(alice, Some("disk-alice")).await?;
-		publish(bob, Some("disk-bob")).await?;
+		publish(alice, Some("v2:sdisk-alice")).await?;
+		publish(bob, Some("v2:sdisk-bob")).await?;
 		wing_core::device::set_device_connected(alice, false);
 		let offline = summary().await?;
 		assert_files(&offline, None, [2, 0, 2, 0, 0]);
@@ -849,7 +849,7 @@ async fn a_synchronized_catalog_only_counts_a_second_device_that_can_be_reached(
 		assert_eq!(connected["library_totals"]["total_redundant_bytes"], 12);
 
 		// One disk that both computers indexed is one copy.
-		publish(alice, Some("disk-bob")).await?;
+		publish(alice, Some("v2:sdisk-bob")).await?;
 		assert_files(&summary().await?, None, [4, 0, 0, 0, 0]);
 
 		// A peer on an older version does not send the disk, so it is unknown again.
@@ -859,7 +859,7 @@ async fn a_synchronized_catalog_only_counts_a_second_device_that_can_be_reached(
 			.await?
 			.unwrap();
 		let mut payload = row.to_sync_json()?;
-		assert_eq!(payload["physical_disk"], "disk-bob");
+		assert_eq!(payload["physical_disk"], "v2:sdisk-bob");
 		payload.as_object_mut().unwrap().remove("physical_disk");
 		volume::Model::apply_state_change(payload, db).await?;
 		assert_files(&summary().await?, None, [2, 0, 0, 2, 0]);

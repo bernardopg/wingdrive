@@ -5,7 +5,7 @@ import {
 	useEffect,
 	type ReactNode,
 } from "react";
-import { sidecarUrl } from "@wingdrive/ts-client";
+import { sidecarUrl, type Sidecar } from "@wingdrive/ts-client";
 import { usePlatform } from "./PlatformContext";
 import { useClient } from "./WingDriveContext";
 
@@ -26,14 +26,13 @@ export interface ServerContextValue {
 	isReady: boolean;
 	/**
 	 * Build a sidecar URL for fetching thumbnails, thumbstrips, transcripts, etc.
+	 * It changes when the sidecar is made again, so a browser never shows the old one.
 	 * Returns null while serverUrl or libraryId is not available, and for an
 	 * incomplete address.
 	 */
 	buildSidecarUrl: (
 		contentUuid: string,
-		kind: string,
-		variant: string,
-		format: string,
+		sidecar: PreviewedSidecar,
 	) => string | null;
 	/**
 	 * Build a URL for an on-demand thumbnail of a local image that has no
@@ -41,6 +40,12 @@ export interface ServerContextValue {
 	 */
 	buildThumbUrl: (physicalPath: string, size: number) => string | null;
 }
+
+/** What the address of a preview needs to know of its `Sidecar` record. */
+export type PreviewedSidecar = Pick<
+	Sidecar,
+	"kind" | "variant" | "format" | "updated_at"
+>;
 
 export const ServerContext = createContext<ServerContextValue | null>(null);
 
@@ -149,15 +154,13 @@ export function ServerProvider({ children }: ServerProviderProps) {
 
 	const buildSidecarUrl = (
 		contentUuid: string,
-		kind: string,
-		variant: string,
-		format: string,
+		{ kind, variant, format, updated_at }: PreviewedSidecar,
 	): string | null =>
 		// The desktop sidecar server checks its session token; wing-server uses basic auth instead.
 		sidecarUrl(
 			serverUrl,
 			libraryId,
-			{contentId: contentUuid, kind, variant, format},
+			{contentId: contentUuid, kind, variant, format, updatedAt: updated_at},
 			serverToken,
 		);
 
@@ -200,9 +203,7 @@ export function ServerProvider({ children }: ServerProviderProps) {
  *
  *   const thumbUrl = buildSidecarUrl(
  *     file.content_identity.uuid,
- *     "thumb",
- *     "grid@1x",
- *     "webp"
+ *     thumbnailFor(file.sidecars, 256)
  *   );
  *
  *   return <img src={thumbUrl} />;

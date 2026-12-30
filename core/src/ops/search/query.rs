@@ -13,7 +13,7 @@ use crate::{
 	domain::{addressing::WingPath, File},
 	infra::db::entities::{
 		content_identity, directory_paths, entry, entry_closure, location, sidecar, tag,
-		user_metadata, user_metadata_tag,
+		user_metadata, user_metadata_tag, volume,
 	},
 	infra::query::LibraryQuery,
 	ops::indexing::PathResolver,
@@ -184,7 +184,7 @@ impl FileSearchQuery {
 		if self.input.query.trim().is_empty() {
 			let results = self.execute_fast_search_no_fts(db, this_device).await?;
 			return Ok(SearchPage {
-				total: PaginatorTrait::count(self.no_fts_query(db).await?, db).await?,
+				total: PaginatorTrait::count(self.no_fts_query(db, this_device).await?, db).await?,
 				facets: SearchFacets::from_results(&results),
 				results,
 			});
@@ -286,7 +286,7 @@ impl FileSearchQuery {
 			.column(content_identity::Column::KindId)
 			.join(JoinType::LeftJoin, entry::Relation::ContentIdentity.def())
 			.filter(entry::Column::Id.is_in(fts_results.iter().map(|(id, _)| *id)))
-			.filter(self.structured_filters(db).await?);
+			.filter(self.structured_filters(db, this_device).await?);
 		let ordered = !matches!(self.input.sort.field, SortField::Relevance);
 		if ordered {
 			matching_entries = self.order_entries(matching_entries);
@@ -638,7 +638,11 @@ impl FileSearchQuery {
 	}
 
 	/// Entry-column filters shared by the FTS and empty-query paths.
-	async fn structured_filters(&self, db: &DatabaseConnection) -> QueryResult<Condition> {
+	async fn structured_filters(
+		&self,
+		db: &DatabaseConnection,
+		this_device: Uuid,
+	) -> QueryResult<Condition> {
 		let filters = &self.input.filters;
 		let builder = crate::ops::search::filters::FilterBuilder::new()
 			.file_types(&filters.file_types)
@@ -651,12 +655,27 @@ impl FileSearchQuery {
 			.volumes(&filters.volumes)
 			.on_volumes(&filters.on_volumes)
 			.not_on_volumes(&filters.not_on_volumes);
-		Ok(if filters.counts_copies() {
+		let condition = if filters.counts_copies() {
 			let copies = crate::ops::redundancy::copies::CopyIndex::load(db).await?;
 			builder.copies(filters, &copies).build()
 		} else {
 			builder.build()
-		})
+		};
+		// A folder scope goes by the path, and another device can have the same one.
+		let device = match &self.input.scope {
+			SearchScope::Path {
+				path: WingPath::Physical { device_slug, .. },
+			} => PathResolver::find_device(db, this_device, device_slug).await?,
+			_ => None,
+		};
+		let Some(device) = device else {
+			return Ok(condition);
+		};
+		Ok(condition.add(
+			Condition::any()
+				.add(entry::Column::VolumeId.is_null())
+				.add(entry::Column::VolumeId.in_subquery(volume::Entity::ids_of(device))),
+		))
 	}
 
 	/// Root entry of the location a `Location` scope names, `None` for other scopes.
@@ -932,10 +951,14 @@ impl FileSearchQuery {
 	}
 
 	/// Entries matching the filters of a search without a text query.
-	async fn no_fts_query(&self, db: &DatabaseConnection) -> QueryResult<Select<entry::Entity>> {
+	async fn no_fts_query(
+		&self,
+		db: &DatabaseConnection,
+		this_device: Uuid,
+	) -> QueryResult<Select<entry::Entity>> {
 		let mut query = entry::Entity::find().filter(entry::Column::VolumeId.is_not_null());
 
-		query = query.filter(self.structured_filters(db).await?);
+		query = query.filter(self.structured_filters(db, this_device).await?);
 		if let SearchScope::Path { path } = &self.input.scope {
 			let path = path
 				.path()
@@ -1014,7 +1037,7 @@ impl FileSearchQuery {
 			self.input.sort.field
 		);
 
-		let mut query = self.no_fts_query(db).await?;
+		let mut query = self.no_fts_query(db, this_device).await?;
 
 		query = self.order_entries(query);
 

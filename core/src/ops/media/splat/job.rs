@@ -6,7 +6,10 @@ use crate::{
 		db::entities::entry,
 		job::{prelude::*, traits::DynJob},
 	},
-	ops::{indexing::processor::ProcessorEntry, media::request_key, sidecar::types::SidecarKind},
+	ops::{
+		media::{formats, request_key, source},
+		sidecar::types::SidecarKind,
+	},
 };
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
@@ -15,7 +18,7 @@ use std::sync::Arc;
 use tracing::{info, warn};
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Default, Serialize, Type)]
 pub struct GaussianSplatJobConfig {
 	/// Location ID to process (None = all entries in library)
 	pub location_id: Option<Uuid>,
@@ -23,18 +26,26 @@ pub struct GaussianSplatJobConfig {
 	pub entry_uuid: Option<Uuid>,
 	/// Path to SHARP model checkpoint (None = auto-download)
 	pub model_path: Option<String>,
-	/// Reprocess files that already have splats
-	pub reprocess: bool,
 }
 
-impl Default for GaussianSplatJobConfig {
-	fn default() -> Self {
-		Self {
-			location_id: None,
-			entry_uuid: None,
-			model_path: None,
-			reprocess: false,
+impl<'de> Deserialize<'de> for GaussianSplatJobConfig {
+	fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+		// Jobs stored up to 3.20 have a fourth field, which nobody could set and nothing read.
+		// MessagePack has no field names, so it must be taken out of the way.
+		#[derive(Deserialize)]
+		struct Stored {
+			location_id: Option<Uuid>,
+			entry_uuid: Option<Uuid>,
+			model_path: Option<String>,
+			#[serde(default, rename = "reprocess")]
+			_reprocess: serde::de::IgnoredAny,
 		}
+		let stored = Stored::deserialize(deserializer)?;
+		Ok(Self {
+			location_id: stored.location_id,
+			entry_uuid: stored.entry_uuid,
+			model_path: stored.model_path,
+		})
 	}
 }
 
@@ -45,6 +56,9 @@ pub struct SplatJobState {
 	processed: usize,
 	success_count: usize,
 	error_count: usize,
+	/// Last, because older MessagePack checkpoints omit it.
+	#[serde(default)]
+	missing_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -70,6 +84,7 @@ impl GaussianSplatJob {
 				processed: 0,
 				success_count: 0,
 				error_count: 0,
+				missing_count: 0,
 			},
 		}
 	}
@@ -85,6 +100,7 @@ impl GaussianSplatJob {
 impl Job for GaussianSplatJob {
 	const NAME: &'static str = "gaussian_splat";
 	const RESUMABLE: bool = true;
+	const CANCEL_BY_DROP: bool = true;
 	const DESCRIPTION: Option<&'static str> =
 		Some("Generate 3D Gaussian splats from images for view synthesis");
 }
@@ -106,6 +122,7 @@ impl JobHandler for GaussianSplatJob {
 					total_processed: self.state.processed,
 					success_count: self.state.success_count,
 					error_count: self.state.error_count,
+					missing_count: self.state.missing_count,
 				});
 			}
 		}
@@ -127,28 +144,14 @@ impl JobHandler for GaussianSplatJob {
 		while self.state.processed < total {
 			ctx.check_interrupt().await?;
 
-			let (entry_id, path, mime_type) = &self.state.entries[self.state.processed];
-
-			// Load entry to get content_id
-			let entry_model = entry::Entity::find_by_id(*entry_id)
-				.one(ctx.library_db())
-				.await?
-				.ok_or_else(|| JobError::execution("Entry not found"))?;
-
-			let proc_entry = ProcessorEntry {
-				id: *entry_id,
-				uuid: entry_model.uuid,
-				path: path.clone(),
-				kind: crate::ops::indexing::state::EntryKind::File,
-				size: entry_model.size as u64,
-				content_id: entry_model.content_id,
-				mime_type: mime_type.clone(),
-			};
-
-			if !processor.should_process(&proc_entry) {
+			let file = &self.state.entries[self.state.processed];
+			let Some(proc_entry) = source::for_job(&ctx, &SidecarKind::GaussianSplat, file).await?
+			else {
+				self.state.missing_count += 1;
 				self.state.processed += 1;
 				continue;
-			}
+			};
+			let path = proc_entry.path.as_path();
 
 			// Report progress
 			ctx.progress(Progress::Indeterminate(format!(
@@ -196,14 +199,15 @@ impl JobHandler for GaussianSplatJob {
 
 		self.state.phase = SplatPhase::Complete;
 		ctx.log(format!(
-			"Gaussian splat generation complete: {} success, {} errors",
-			self.state.success_count, self.state.error_count
+			"Gaussian splat generation complete: {} success, {} errors, {} without a readable copy",
+			self.state.success_count, self.state.error_count, self.state.missing_count
 		));
 
 		Ok(GaussianSplatJobOutput {
 			total_processed: self.state.processed,
 			success_count: self.state.success_count,
 			error_count: self.state.error_count,
+			missing_count: self.state.missing_count,
 		})
 	}
 }
@@ -230,11 +234,15 @@ impl GaussianSplatJob {
 			ctx.log(format!("Single file mode: processing entry {}", entry_uuid));
 
 			// Load the specific entry
-			let entry_model = entry::Entity::find()
+			let Some(entry_model) = entry::Entity::find()
 				.filter(entry::Column::Uuid.eq(entry_uuid))
 				.one(db)
 				.await?
-				.ok_or_else(|| JobError::execution("Entry not found"))?;
+			else {
+				ctx.log("The file is gone");
+				self.state.missing_count = 1;
+				return Ok(());
+			};
 
 			if let Some(content_id) = entry_model.content_id {
 				if let Ok(Some(ci)) = content_identity::Entity::find_by_id(content_id)
@@ -244,7 +252,11 @@ impl GaussianSplatJob {
 					if let Some(mime_id) = ci.mime_type_id {
 						if let Ok(Some(mime)) = mime_type::Entity::find_by_id(mime_id).one(db).await
 						{
-							if super::is_splat_supported(&mime.mime_type) {
+							if formats::cover_type(
+								&SidecarKind::GaussianSplat,
+								Some(&mime.mime_type),
+								entry_model.size as u64,
+							) {
 								if let Ok(path) = crate::ops::indexing::PathResolver::get_full_path(
 									db,
 									entry_model.id,
@@ -271,10 +283,13 @@ impl GaussianSplatJob {
 		}
 
 		// Batch mode - discover all eligible entries
-		let entries = entry::Entity::find()
+		let mut entries = entry::Entity::find()
 			.filter(entry::Column::ContentId.is_not_null())
 			.all(db)
 			.await?;
+		if let Some(location_id) = self.config.location_id {
+			crate::location::nesting::keep_own_entries(db, location_id, &mut entries).await?;
+		}
 
 		ctx.log(format!("Found {} entries with content", entries.len()));
 
@@ -287,7 +302,11 @@ impl GaussianSplatJob {
 					if let Some(mime_id) = ci.mime_type_id {
 						if let Ok(Some(mime)) = mime_type::Entity::find_by_id(mime_id).one(db).await
 						{
-							if super::is_splat_supported(&mime.mime_type) {
+							if formats::cover_type(
+								&SidecarKind::GaussianSplat,
+								Some(&mime.mime_type),
+								entry_model.size as u64,
+							) {
 								if let Ok(path) = crate::ops::indexing::PathResolver::get_full_path(
 									db,
 									entry_model.id,
@@ -321,6 +340,8 @@ pub struct GaussianSplatJobOutput {
 	pub total_processed: usize,
 	pub success_count: usize,
 	pub error_count: usize,
+	/// Files that are gone, or of which this device can read no copy now
+	pub missing_count: usize,
 }
 
 impl From<GaussianSplatJobOutput> for JobOutput {
@@ -329,6 +350,7 @@ impl From<GaussianSplatJobOutput> for JobOutput {
 			total_processed: output.total_processed,
 			success_count: output.success_count,
 			error_count: output.error_count,
+			missing_count: output.missing_count,
 		}
 	}
 }

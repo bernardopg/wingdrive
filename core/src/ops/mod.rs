@@ -8,6 +8,7 @@
 //! - Content operations (deduplication, statistics)
 //! - Metadata operations (hierarchical tagging)
 
+pub mod access;
 pub mod adapters;
 pub mod archive;
 pub mod cloud_sync;
@@ -15,7 +16,6 @@ pub mod config;
 // pub mod content;
 pub mod core;
 pub mod devices;
-pub mod extension_test;
 pub mod files;
 pub mod indexing;
 pub mod integrations;

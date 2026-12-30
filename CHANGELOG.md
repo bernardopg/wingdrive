@@ -3,6 +3,76 @@
 All notable changes to WingDrive are recorded here. Versions follow the product
 version in the workspace manifests and the matching `v*` git tag.
 
+## Unreleased
+
+Choose which libraries each paired device can use, protect a file on a second disk and resume interrupted transfers. Before updating a shared library, read the migration notes below.
+
+### Added
+
+- Choose which libraries a paired device may view or edit on desktop, web and mobile. After upgrading, choose the computer or phone that manages access and confirm its code on the other devices. Scripts can read pending requests with `wing --format json access list` (#857, #878, #881, #889).
+- Preview a second copy on another disk. WingDrive verifies the bytes and updates the index before it counts the new copy (#860).
+- Check which disk holds each copy and review the affected locations before accepting a replacement disk. If a scan cannot start, WingDrive names the locations to rescan (#871, #888).
+- Choose which video previews and proxies to generate. If a hardware encoder fails its test, WingDrive can use the software encoder (#886).
+
+### Changed
+
+- `wing` ends with exit code 141 and no message when the reader of its output stops, as in `wing location list | head -1` (#854).
+- If several computers, servers or containers share one libraries folder, stop WingDrive on all of them, update all of them, and only then start the first one again. An older version can still take over a library in use (up to 3.18) or leave half a library behind (3.19 and 3.20) (#855).
+
+### Fixed
+
+- On mobile, saving view access to all libraries again keeps the device read-only. Select “Can edit” to allow changes (#889).
+- Changing access to one library with `wing access grant` or `revoke` no longer reports unrelated viewer or editor roles managed on another computer as failed changes (#889).
+- A subscription to one library now receives its job updates. Cancelling thumbnail generation waits for the active decoders to release their files (#889).
+- When sync replaces a folder at the same address, the listing shows the folder in the current location. Repeated syncs keep a device name from gaining extra numeric suffixes (#889).
+- The Media view shows only the photos and videos of the open folder. A change in another folder used to add files and folders to it (#849).
+- A folder opens at the top, and Back and Forward return to where you left it, in the grid, list and Media view (#849).
+- Scrollbars and native controls follow a light or dark theme, custom themes included. The Media view no longer scrolls sideways where scrollbars take room (#849).
+- Checkboxes and radio buttons have the colors of the theme in the desktop app, and the voice overlay is transparent (#852).
+- The Media view shows dates in the language of the interface, and the status bar no longer hides its last row (#852).
+- A new file takes its place in the sort order in the Media view, in columns and in the folder preview (#852).
+- Daemon instances whose names have the same letters, such as `dev` and `ved`, run at the same time, and each client reaches its own. Update `wing`, the server and the desktop app together: an older client still mixes up such names (#854).
+- A second daemon for the same data folder or address ends with a clear message before it opens a library (#854).
+- `wing` finds the daemon of the desktop app when another installation has port 6969 (#854).
+- `wing file info` and the other file commands accept the addresses that `wing location list` prints (#854).
+- With an address for this device, `wing file copy` asks before replacing files and `wing trash restore --path` finds the original file (#889).
+- A location that was added with an empty name has the name of its folder (#854).
+- A folder with names that differ only in case, such as `a.txt` and `A.txt`, keeps every file when it goes to Windows, macOS, a memory card or a phone. One of them used to be lost, and the job said that all went well. The second one gets a name such as `a (1).txt` (#856).
+- Replace works between a file and a folder on another device, and the old item comes back when the copy fails (#856).
+- A folder that is copied from another device counts all its files, in the progress and in the result. It used to count as one file (#856).
+- A change made offline reaches your other devices at the next connection, also when a third device was faster or a computer had a wrong clock. A change that only a newer version understands waits for the update and no longer stops the others (#851).
+- A library that another WingDrive has open opens by itself when that one ends. It used to need a restart (#855).
+- Two WingDrives on one libraries folder never show half of a library that is being created or deleted. The next start removes what a crash left (#855).
+- After you delete a library, nothing works on it any more. The phone app used to fail its statistics every five seconds until you started it again (#855).
+- A rescan of a folder whose files were all deleted removes them from the index. An empty folder that a missing disk left behind never empties it, also in the check for changes made offline (#853).
+- Files without an extension, such as `Makefile`, no longer appear twice. The update merges existing copies and keeps their tags, notes and favorites (#853).
+- Changing a location from names only to content now hashes the files that were already there, and its first scan follows the rules of the library (#853).
+- A file that was deleted and created again on one device no longer stops the sync of the others (#853).
+- Tag, location and favorite filters work in folders outside the index, and views and searches sort by type (#853).
+- Resetting a named instance affects only its own data. The CLI shows the folder before deleting it, and relative paths start in your current directory (#858).
+- Moving files into a new folder keeps their tags. Editing a file makes WingDrive check its contents again before counting copies (#872, #887).
+- A full sync includes deleted entries and reports what could not be sent. Devices with the same name or folder path no longer share one listing (#862, #873, #882).
+- A source keeps your place while new items arrive. Removing a parent link clears it, and the count matches the list (#861, #874).
+- A paused job keeps its place and cancelling stops the transfer. If the app misses the result, it asks you to check the files (#859, #885).
+- A cloud copy keeps files with matching names and restores the previous item after an interrupted replacement. Moving to a newly mounted disk also works when a rename cannot cross disks (#870, #879, #884).
+- A reset leaves libraries in use alone. Starting without a library disk no longer creates an empty library in its place (#863).
+
+### Performance
+
+- Search stays responsive while you import a source, and you can see the progress of the first import (#861).
+- A quiet library stops recalculating statistics and small changes in free space send fewer updates (#863, #880).
+
+### Security
+
+- WingDrive refuses a message from a paired device that is larger than any valid one, before it reserves memory for it. A faulty or hostile device could make it reserve 4 GiB with four bytes (#850).
+- A copy in progress stays out of the index. On Linux and macOS the temporary file is private while WingDrive streams the data (#883).
+- Linux builds use updated D-Bus dependencies (#877).
+
+### Internal
+
+- The source screening comparison documents the available options. Automatic quarantine still needs a classifier (#875, #876).
+- Updated build actions, Rust dependencies and the web and desktop packages (#864, #865, #866, #867, #868, #869).
+
 ## 3.20.0 — 2026-12-28
 
 Copying between your devices is now safe and complete, and the iPhone app does what the other apps do. A copy to another device used to replace a file of the same name without asking. Update every device: an older version on the other side cannot answer that question or receive a folder.

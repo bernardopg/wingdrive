@@ -4,10 +4,14 @@ use crate::volume::{
 	classification::{get_classifier, VolumeDetectionInfo},
 	error::{VolumeError, VolumeResult},
 	medium::ClassSignal,
-	types::{FileSystem, MountType, Volume, VolumeDetectionConfig, VolumeFingerprint},
+	mounts::MountTable,
+	physical_disk::{self, DiskAnswers, UsbAnswers},
+	types::{
+		FormerIdentity, MountType, Volume, VolumeDetectionConfig, VolumeFingerprint, VolumeType,
+	},
 	utils,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use tokio::task;
 use tracing::debug;
@@ -38,7 +42,8 @@ pub async fn detect_volumes(
 			.output()
 			.map_err(|e| VolumeError::platform(format!("Failed to run df: {}", e)))?;
 
-		parse_df_output(&output, device_id, &config)
+		let mounts = MountTable::read().unwrap_or_default();
+		parse_df_output(&output, device_id, &config, &mounts)
 	})
 	.await
 	.map_err(|e| VolumeError::platform(format!("Task join error: {}", e)))?
@@ -48,6 +53,7 @@ fn parse_df_output(
 	output: &Output,
 	device_id: Uuid,
 	config: &VolumeDetectionConfig,
+	mounts: &MountTable,
 ) -> VolumeResult<Vec<Volume>> {
 	// GNU df exits 1 when a disconnected mount fails, even after listing healthy volumes.
 	let partial = output.status.code() == Some(1);
@@ -57,7 +63,7 @@ fn parse_df_output(
 	}
 	let mut volumes = Vec::new();
 	for line in String::from_utf8_lossy(&output.stdout).lines().skip(1) {
-		if let Some(volume) = parse_df_line(line, device_id, config)? {
+		if let Some(volume) = parse_df_line(line, device_id, config, mounts)? {
 			volumes.push(volume);
 		}
 	}
@@ -79,6 +85,7 @@ fn parse_df_line(
 	line: &str,
 	device_id: Uuid,
 	config: &VolumeDetectionConfig,
+	mounts: &MountTable,
 ) -> VolumeResult<Option<Volume>> {
 	let parts: Vec<&str> = line.split_whitespace().collect();
 	if parts.len() < 7 {
@@ -92,25 +99,35 @@ fn parse_df_line(
 	let available_str = parts[4];
 	// df separates columns with spaces and does not escape them in mount points, so
 	// "/media/alice/My Drive" spans the last columns.
-	let mount_point = &parts[6..].join(" ");
-	let mount_point = mount_point.as_str();
+	let mount_point = parts[6..].join(" ");
 
 	// Skip system filesystems unless requested
 	if !config.include_system && utils::is_system_filesystem(filesystem_device) {
 		return Ok(None);
 	}
 
-	// Skip virtual filesystems unless requested
-	if !config.include_virtual && utils::is_virtual_filesystem(filesystem_type) {
+	// Skip virtual filesystems unless requested. WebDAV has the type of a virtual one.
+	if !config.include_virtual
+		&& utils::is_virtual_filesystem(filesystem_type)
+		&& !utils::is_network_mount(filesystem_type, filesystem_device)
+	{
 		return Ok(None);
 	}
 
-	let mount_path = PathBuf::from(mount_point);
+	let mount = MountInfo {
+		device: filesystem_device.to_string(),
+		mount_point,
+		filesystem_type: filesystem_type.to_string(),
+		total_bytes: utils::parse_size_string(size_str)?,
+		available_bytes: utils::parse_size_string(available_str)?,
+	};
+	Ok(Some(volume_of(mount, device_id, mounts)))
+}
 
-	let total_bytes = utils::parse_size_string(size_str)?;
-	let available_bytes = utils::parse_size_string(available_str)?;
-
-	let name = if mount_point == "/" {
+/// The volume that is mounted here.
+fn volume_of(mount: MountInfo, device_id: Uuid, mounts: &MountTable) -> Volume {
+	let mount_path = PathBuf::from(&mount.mount_point);
+	let name = if mount.mount_point == "/" {
 		"Root".to_string()
 	} else {
 		mount_path
@@ -120,64 +137,95 @@ fn parse_df_line(
 			.to_string()
 	};
 
-	let mount_type = determine_mount_type(mount_point, filesystem_device);
-	let physical_disk = detect_physical_disk(filesystem_device);
-	let file_system = utils::parse_filesystem_type(filesystem_type);
+	let is_network = utils::is_network_mount(&mount.filesystem_type, &mount.device);
+	let mount_type = determine_mount_type(&mount.mount_point, &mount.device, is_network);
 	let volume_type = if mount_type == MountType::System && mount_path.starts_with("/mnt") {
-		crate::volume::types::VolumeType::Secondary
+		VolumeType::Secondary
 	} else {
-		classify_volume(&mount_path, &file_system, &name)
+		classify_volume(&mount_path, &mount.filesystem_type, is_network)
 	};
-
-	// Determine if volume should be user-visible
-	let is_user_visible = should_be_user_visible_linux(&mount_path, filesystem_type);
-
+	let is_user_visible = should_be_user_visible_linux(&mount_path, &mount.filesystem_type)
+		|| (is_network && !utils::should_hide_by_mount_path(&mount_path));
 	// Auto-track eligibility: only user-visible primary/user-data volumes
-	let auto_track_eligible = is_user_visible
-		&& matches!(
-			volume_type,
-			crate::volume::types::VolumeType::Primary | crate::volume::types::VolumeType::UserData
-		);
+	let auto_track_eligible =
+		is_user_visible && matches!(volume_type, VolumeType::Primary | VolumeType::UserData);
 
-	// Generate stable fingerprint based on volume type
-	let fingerprint = match volume_type {
-		crate::volume::types::VolumeType::External => {
-			// Try to read/create dotfile for external volumes
-			if let Some(wingdrive_id) =
-				utils::read_or_create_dotfile_sync(&mount_path, device_id, None)
-			{
-				VolumeFingerprint::from_external_volume(wingdrive_id, device_id)
-			} else {
-				// Fallback to mount_point + device_id for read-only external volumes
-				VolumeFingerprint::from_primary_volume(&mount_path, device_id)
-			}
-		}
-		crate::volume::types::VolumeType::Network => {
-			// Use filesystem device as backend identifier for network volumes
-			VolumeFingerprint::from_network_volume(filesystem_device, &mount_path.to_string_lossy())
-		}
-		_ => {
-			// Primary, UserData, Secondary, System, Virtual, Unknown
-			// All use stable mount_point + device_id
-			VolumeFingerprint::from_primary_volume(&mount_path, device_id)
-		}
-	};
+	let mounted = mounts.at(&mount_path);
+	let filesystem = mounted.and_then(|mounted| mounts.filesystem_id(mounted));
+	let (fingerprint, former) = identify(
+		volume_type,
+		&mount.device,
+		&mount_path,
+		filesystem.as_deref(),
+		device_id,
+		|| utils::read_or_create_dotfile_sync(&mount_path, device_id, None),
+	);
 
-	let mut volume = Volume::new(device_id, fingerprint, name.clone(), mount_path);
-
+	let mut volume = Volume::new(device_id, fingerprint, name, mount_path);
+	volume.mount_points = mounted
+		.into_iter()
+		.flat_map(|mounted| mounts.aliases(mounted))
+		.map(|alias| alias.point.clone())
+		.collect();
 	volume.mount_type = mount_type;
 	volume.volume_type = volume_type;
-	volume.set_class_signals(detect_class_signals(filesystem_device, filesystem_type));
+	volume.set_class_signals(detect_class_signals(&mount.device, &mount.filesystem_type));
+	let disks = device_name(&mount.device).map(|name| {
+		let sys = Path::new("/sys");
+		(physical_disk_in(sys, &name), former_disk_in(sys, &name))
+	});
+	let (physical_disk, former_disk) = disks.unwrap_or_default();
 	volume.physical_disk = physical_disk;
-	volume.file_system = file_system;
-	volume.total_capacity = total_bytes;
-	volume.available_space = available_bytes;
+	volume.former = FormerIdentity {
+		fingerprints: former,
+		disk: former_disk,
+	};
+	volume.file_system = utils::parse_filesystem_type(&mount.filesystem_type);
+	volume.total_capacity = mount.total_bytes;
+	volume.available_space = mount.available_bytes;
 	volume.is_read_only = utils::is_read_only_mount(&volume.mount_point);
-	volume.hardware_id = Some(filesystem_device.to_string());
+	volume.hardware_id = Some(mount.device);
 	volume.is_user_visible = is_user_visible;
 	volume.auto_track_eligible = auto_track_eligible;
+	volume
+}
 
-	Ok(Some(volume))
+/// The fingerprint of a volume, and the ones that an earlier version could have given it.
+///
+/// A mount point is a place. Another internal disk mounted there used to become the volume of the
+/// first one, and took its row, its locations and its index. The filesystem on the disk has a name
+/// of its own, see [`MountTable::filesystem_id`], so the mount point counts only where nothing
+/// better is known, and for the root folder.
+fn identify(
+	volume_type: VolumeType,
+	device: &str,
+	mount_point: &Path,
+	filesystem: Option<&str>,
+	device_id: Uuid,
+	read_marker: impl FnOnce() -> Option<Uuid>,
+) -> (VolumeFingerprint, Vec<VolumeFingerprint>) {
+	let by_place = VolumeFingerprint::from_primary_volume(mount_point, device_id);
+	let by_filesystem = filesystem.map(|id| VolumeFingerprint::from_filesystem(id, device_id));
+	match volume_type {
+		VolumeType::Network => {
+			let share =
+				VolumeFingerprint::from_network_volume(device, &mount_point.to_string_lossy());
+			(share, Vec::new())
+		}
+		VolumeType::External => match (read_marker(), by_filesystem) {
+			(Some(id), known) => (
+				VolumeFingerprint::from_external_volume(id, device_id),
+				known.into_iter().chain([by_place]).collect(),
+			),
+			// The disk takes no files, so nothing on it says who it is.
+			(None, Some(known)) => (known, vec![by_place]),
+			(None, None) => (by_place, Vec::new()),
+		},
+		_ => match by_filesystem {
+			Some(known) => (known, vec![by_place]),
+			None => (by_place, Vec::new()),
+		},
+	}
 }
 
 /// Determine whether a Linux volume should be visible to the user in
@@ -187,7 +235,7 @@ fn parse_df_line(
 /// locations can be added via path), but by default the user should only
 /// see their own data drives — not OS/system mounts, nested app volumes,
 /// or virtual filesystems.
-fn should_be_user_visible_linux(mount_point: &std::path::Path, filesystem_type: &str) -> bool {
+fn should_be_user_visible_linux(mount_point: &Path, filesystem_type: &str) -> bool {
 	if utils::is_virtual_filesystem(filesystem_type) {
 		return false;
 	}
@@ -209,48 +257,53 @@ fn should_be_user_visible_linux(mount_point: &std::path::Path, filesystem_type: 
 }
 
 /// Classify a volume using the platform-specific classifier
-fn classify_volume(
-	mount_point: &PathBuf,
-	file_system: &FileSystem,
-	name: &str,
-) -> crate::volume::types::VolumeType {
-	let classifier = get_classifier();
-	let detection_info = VolumeDetectionInfo {
-		mount_point: mount_point.clone(),
-		file_system: file_system.clone(),
+fn classify_volume(mount_point: &Path, filesystem_type: &str, is_network: bool) -> VolumeType {
+	get_classifier().classify(&VolumeDetectionInfo {
+		mount_point: mount_point.to_path_buf(),
+		file_system: utils::parse_filesystem_type(filesystem_type),
 		total_bytes_capacity: 0, // We don't have this info yet in some contexts
 		is_removable: None,      // Would need additional detection
-		is_network_drive: None,  // Would need additional detection
-		device_model: None,      // Would need additional detection
-	};
+		is_network_drive: Some(is_network),
+		device_model: None, // Would need additional detection
+	})
+}
 
-	classifier.classify(&detection_info)
+/// Name that sysfs has for a mounted device. /dev/mapper/home and /dev/disk/by-uuid/... are links
+/// to it.
+fn device_name(device: &str) -> Option<String> {
+	let path = std::fs::canonicalize(device).unwrap_or_else(|_| device.into());
+	let name = path.strip_prefix("/dev").ok()?.to_str()?;
+	(!name.is_empty()).then(|| name.to_string())
 }
 
 /// What the system says about the disk behind a mounted device.
 fn detect_class_signals(device: &str, filesystem_type: &str) -> Vec<ClassSignal> {
-	if device.starts_with("//") || utils::is_network_filesystem(filesystem_type) {
+	if utils::is_network_mount(filesystem_type, device) {
 		return vec![ClassSignal::NetworkMount {
 			name: filesystem_type.to_string(),
 		}];
 	}
-	// /dev/mapper/home and /dev/disk/by-uuid/... are links to the device sysfs knows.
-	let path = std::fs::canonicalize(device).unwrap_or_else(|_| device.into());
-	let name = path
-		.strip_prefix("/dev")
-		.ok()
-		.and_then(|name| name.to_str());
 	let mut signals = vec![ClassSignal::FileSystem {
 		name: filesystem_type.to_string(),
 	}];
-	signals.extend(match name {
-		Some(name) => class_signals_in(std::path::Path::new("/sys"), name),
+	signals.extend(match device_name(device) {
+		Some(name) => class_signals_in(Path::new("/sys"), &name),
 		None => vec![ClassSignal::NoMetadata],
 	});
 	signals
 }
 
-fn class_signals_in(sys: &std::path::Path, device_name: &str) -> Vec<ClassSignal> {
+/// What the system says about the disk that it started from: the same signals, in the same order,
+/// that its volume gets.
+pub fn boot_disk_signals() -> Vec<ClassSignal> {
+	let mounts = MountTable::read().unwrap_or_default();
+	match mounts.at(Path::new("/")) {
+		Some(root) => detect_class_signals(&root.source, &root.file_system),
+		None => vec![ClassSignal::NoMetadata],
+	}
+}
+
+fn class_signals_in(sys: &Path, device_name: &str) -> Vec<ClassSignal> {
 	let class_block = sys.join("class/block");
 	let single = backing_disk(&class_block, device_name);
 	let spans_disks = single.is_none() || spans_btrfs_devices(sys, device_name);
@@ -280,7 +333,7 @@ fn class_signals_in(sys: &std::path::Path, device_name: &str) -> Vec<ClassSignal
 }
 
 /// How a disk is connected, which decides whether its answers are its own.
-fn bus_signal(disk: &std::path::Path) -> Option<ClassSignal> {
+fn bus_signal(disk: &Path) -> Option<ClassSignal> {
 	let device = disk.file_name()?.to_str()?;
 	let is = |prefix: &str| device.starts_with(prefix);
 	let on = |bus: &str| sysfs_path_has(disk, bus);
@@ -322,91 +375,99 @@ fn bus_signal(disk: &std::path::Path) -> Option<ClassSignal> {
 /// Rotation speed from the page where a SCSI or SATA disk describes itself: 0 when it reports
 /// none, 1 without moving parts, and rpm above 0x400. The kernel does not ask most USB sticks,
 /// and older kernels do not show the page.
-fn rotation_rate(disk: &std::path::Path) -> Option<u16> {
+fn rotation_rate(disk: &Path) -> Option<u16> {
 	match std::fs::read(disk.join("device/vpd_pgb1")).ok()?[..] {
 		[_, 0xb1, _, _, high, low, ..] => Some(u16::from_be_bytes([high, low])),
 		_ => None,
 	}
 }
 
-/// Name of the disk that holds a partition: `sda1` -> `sda`, `nvme0n1p2` -> `nvme0n1`.
+/// Name of the physical disks behind a block device, see [`physical_disk::identity`].
 ///
-/// Disks whose names end in a digit separate the partition number with `p`. Trimming
-/// only the digits turned `nvme0n1p2` into `nvme0n1p`, which has no /sys entry, so every
-/// NVMe and SD card volume reported an unknown disk type.
-fn parent_block_device(name: &str) -> &str {
-	let without_number = name.trim_end_matches(|c: char| c.is_ascii_digit());
-	match without_number.strip_suffix('p') {
-		Some(disk) if disk.ends_with(|c: char| c.is_ascii_digit()) => disk,
-		_ => without_number,
+/// Names such as `/dev/sdb1` move between disks, so the name comes from what the disk itself says.
+fn physical_disk_in(sys: &Path, device_name: &str) -> Option<String> {
+	let disks = backing_disks(sys, device_name)?;
+	let answers: Vec<_> = disks.iter().map(|disk| disk_answers(disk)).collect();
+	physical_disk::identity(&answers)
+}
+
+/// The disks below partitions, LUKS, LVM and RAID, and the other devices of a btrfs filesystem.
+fn backing_disks(sys: &Path, device_name: &str) -> Option<Vec<PathBuf>> {
+	let class_block = sys.join("class/block");
+	let mut waiting = btrfs_devices(sys, device_name);
+	waiting.push(device_name.to_string());
+	let mut disks = Vec::new();
+	// A partition in LVM in LUKS on a partition needs four steps, for each disk of an array. The
+	// limit only stops a malformed tree.
+	for _ in 0..1024 {
+		let Some(name) = waiting.pop() else {
+			disks.sort();
+			disks.dedup();
+			return Some(disks);
+		};
+		let (disk, below) = layer(&class_block, &name)?;
+		match below.is_empty() {
+			true => disks.push(disk),
+			false => waiting.extend(below),
+		}
 	}
+	None
 }
 
-/// Digest that names the one physical disk behind a mounted device, or `None` when no single disk
-/// can be named.
-///
-/// Names such as `/dev/sdb1` move between disks, so the digest covers the serial number that the
-/// disk reports. It is the same on every computer the disk is plugged into, and peers receive the
-/// digest instead of the serial number. A wrong answer here would count one disk as two copies,
-/// so everything that hides its hardware stays unknown.
-fn detect_physical_disk(device: &str) -> Option<String> {
-	// /dev/mapper/home and /dev/disk/by-uuid/... are links to the device sysfs knows.
-	let path = std::fs::canonicalize(device).ok()?;
-	let name = path.strip_prefix("/dev").ok()?.to_str()?;
-	physical_disk_in(std::path::Path::new("/sys"), name)
+/// The disk of a block device, without its partition, and the devices that it is made of.
+fn layer(class_block: &Path, device_name: &str) -> Option<(PathBuf, Vec<String>)> {
+	let entry = class_block.join(device_name).canonicalize().ok()?;
+	let disk = match entry.join("partition").exists() {
+		true => entry.parent()?.to_path_buf(),
+		false => entry,
+	};
+	let below = std::fs::read_dir(disk.join("slaves"))
+		.into_iter()
+		.flatten()
+		.flatten()
+		.map(|device| device.file_name().into_string().ok())
+		.collect::<Option<_>>()?;
+	Some((disk, below))
 }
 
-fn physical_disk_in(sys: &std::path::Path, device_name: &str) -> Option<String> {
-	if spans_btrfs_devices(sys, device_name) {
-		return None;
-	}
-	let hardware = disk_hardware_id(&backing_disk(&sys.join("class/block"), device_name)?)?;
-	let digest = blake3::hash(format!("physical_disk_v1:{hardware}").as_bytes());
-	Some(digest.to_hex()[..32].to_string())
-}
-
-/// Whether a btrfs filesystem on this device also stores data on other devices. The mount table
-/// names only one of them.
-fn spans_btrfs_devices(sys: &std::path::Path, device_name: &str) -> bool {
+/// Every device of the btrfs filesystem on this one, or none for another filesystem. The mount
+/// table names only one of them.
+fn btrfs_devices(sys: &Path, device_name: &str) -> Vec<String> {
 	std::fs::read_dir(sys.join("fs/btrfs"))
 		.into_iter()
 		.flatten()
 		.flatten()
 		.map(|filesystem| filesystem.path().join("devices"))
 		.filter(|devices| devices.join(device_name).exists())
-		.any(|devices| std::fs::read_dir(devices).is_ok_and(|list| list.count() > 1))
+		.filter_map(|devices| std::fs::read_dir(devices).ok())
+		.flat_map(|devices| devices.flatten())
+		.filter_map(|device| device.file_name().into_string().ok())
+		.collect()
+}
+
+/// Whether a btrfs filesystem on this device also stores data on other devices.
+fn spans_btrfs_devices(sys: &Path, device_name: &str) -> bool {
+	btrfs_devices(sys, device_name).len() > 1
 }
 
 /// Sysfs directory of the disk that holds a block device, below partitions, LUKS and LVM.
 ///
 /// `None` when the device spans several disks, as RAID does.
-fn backing_disk(class_block: &std::path::Path, device_name: &str) -> Option<PathBuf> {
+fn backing_disk(class_block: &Path, device_name: &str) -> Option<PathBuf> {
 	let mut name = device_name.to_string();
-	// A partition in LVM in LUKS on a partition needs four. The limit only stops a malformed tree.
 	for _ in 0..16 {
-		let entry = class_block.join(&name).canonicalize().ok()?;
-		let disk = if entry.join("partition").exists() {
-			entry.parent()?.to_path_buf()
-		} else {
-			entry
-		};
-		let mut below = std::fs::read_dir(disk.join("slaves"))
-			.into_iter()
-			.flatten()
-			.flatten();
-		let Some(first) = below.next() else {
-			return Some(disk);
-		};
-		if below.next().is_some() {
-			return None;
+		let (disk, mut below) = layer(class_block, &name)?;
+		match (below.pop(), below.is_empty()) {
+			(None, _) => return Some(disk),
+			(Some(next), true) => name = next,
+			(Some(_), false) => return None,
 		}
-		name = first.file_name().to_str()?.to_string();
 	}
 	None
 }
 
 /// Text of a sysfs attribute with its padding collapsed, or `None` when it is empty.
-fn attribute(path: &std::path::Path) -> Option<String> {
+fn attribute(path: &Path) -> Option<String> {
 	let value = String::from_utf8_lossy(&std::fs::read(path).ok()?)
 		.replace('\0', " ")
 		.split_whitespace()
@@ -416,42 +477,90 @@ fn attribute(path: &std::path::Path) -> Option<String> {
 }
 
 /// Name of a disk that a hypervisor emulates.
-fn virtual_disk_name(disk: &std::path::Path) -> Option<String> {
-	let maker = ["vendor", "model"]
+fn virtual_disk_name(disk: &Path) -> Option<String> {
+	Some(disk_model(disk)).filter(|model| physical_disk::is_emulated(model))
+}
+
+/// Vendor and model of a disk.
+fn disk_model(disk: &Path) -> String {
+	["vendor", "model"]
 		.iter()
 		.filter_map(|name| attribute(&disk.join("device").join(name)))
 		.collect::<Vec<_>>()
-		.join(" ");
-	["QEMU", "VBOX", "VMWARE", "VIRTUAL"]
-		.iter()
-		.any(|name| maker.to_uppercase().contains(name))
-		.then_some(maker)
+		.join(" ")
 }
 
-/// Serial number of a disk with the bus that reported it.
-fn disk_hardware_id(disk: &std::path::Path) -> Option<String> {
-	// Two network block devices, or two virtual disks, can be files on one physical disk.
-	if sysfs_path_has(disk, "session") {
+/// What sysfs says about one whole disk.
+fn disk_answers(disk: &Path) -> DiskAnswers {
+	let device = |name: &str| attribute(&disk.join("device").join(name));
+	DiskAnswers {
+		// Two network block devices, or two virtual disks, can be files on one physical disk.
+		hidden: matches!(
+			bus_signal(disk),
+			Some(ClassSignal::VirtualDisk { .. } | ClassSignal::NetworkDisk { .. })
+		),
+		model: disk_model(disk),
+		// NVMe has the identifier on the namespace and the serial number on the drive.
+		wwn: device("wwid").or_else(|| attribute(&disk.join("wwid"))),
+		serial: device("serial").or_else(|| unit_serial_number(disk)),
+		card: device("cid"),
+		usb: usb_answers(disk),
+	}
+}
+
+/// Serial number from the page where a SCSI or SATA disk states it.
+fn unit_serial_number(disk: &Path) -> Option<String> {
+	match std::fs::read(disk.join("device/vpd_pg80")).ok()?[..] {
+		[_, 0x80, high, low, ref text @ ..] => {
+			let length = usize::from(u16::from_be_bytes([high, low]));
+			let text = text.get(..length).unwrap_or(text);
+			Some(String::from_utf8_lossy(text).trim().to_string())
+		}
+		_ => None,
+	}
+}
+
+/// The USB device that a disk is behind. Above it is its hub, whose serial number names no disk.
+fn usb_answers(disk: &Path) -> Option<UsbAnswers> {
+	let path = disk.canonicalize().ok()?;
+	let usb = path.ancestors().find(|p| p.join("idVendor").exists())?;
+	let number = |name: &str| {
+		let text = attribute(&usb.join(name))?;
+		u16::from_str_radix(&text, 16).ok()
+	};
+	Some(UsbAnswers {
+		vendor: number("idVendor")?,
+		product: number("idProduct")?,
+		serial: attribute(&usb.join("serial")),
+	})
+}
+
+/// The digest by which 3.20.0 and older knew the disk of a device. It only finds the volumes of
+/// such a library again, see [`physical_disk::retire`].
+fn former_disk_in(sys: &Path, device_name: &str) -> Option<String> {
+	if spans_btrfs_devices(sys, device_name) {
+		return None;
+	}
+	let hardware = former_hardware_id(&backing_disk(&sys.join("class/block"), device_name)?)?;
+	let digest = blake3::hash(format!("physical_disk_v1:{hardware}").as_bytes());
+	Some(digest.to_hex()[..32].to_string())
+}
+
+fn former_hardware_id(disk: &Path) -> Option<String> {
+	if sysfs_path_has(disk, "session") || virtual_disk_name(disk).is_some() {
 		return None;
 	}
 	let device = |name: &str| attribute(&disk.join("device").join(name));
-	if virtual_disk_name(disk).is_some() {
-		return None;
-	}
-	let model = device("model").unwrap_or_default();
-
 	if let Some(cid) = device("cid") {
 		return Some(format!("mmc:{cid}"));
 	}
-	// The namespaces of one NVMe drive have different WWIDs, so the drive is named by its serial.
 	if let Some(serial) = device("serial") {
+		let model = device("model").unwrap_or_default();
 		return Some(format!("nvme:{model}:{serial}"));
 	}
 	if let Some(wwid) = device("wwid") {
 		return Some(format!("scsi:{wwid}"));
 	}
-	// USB sticks often answer only at the USB level. Above the stick is its hub, whose serial
-	// number names no disk.
 	let path = disk.canonicalize().ok()?;
 	let usb = path.ancestors().find(|p| p.join("idVendor").exists())?;
 	let [vendor, product, serial] =
@@ -459,22 +568,21 @@ fn disk_hardware_id(disk: &std::path::Path) -> Option<String> {
 	Some(format!("usb:{}:{}:{}", vendor?, product?, serial?))
 }
 
-// USB hard disks often report removable=0. Their sysfs path still identifies the bus.
-fn removable_device(device: &str) -> bool {
-	let Some(name) = device
-		.strip_prefix("/dev/")
-		.filter(|n| !n.contains('/') && !n.is_empty())
-	else {
-		return false;
-	};
-	let disk = std::path::Path::new("/sys/class/block").join(parent_block_device(name));
-	std::fs::read_to_string(disk.join("removable")).is_ok_and(|v| v.trim() == "1")
-		|| sysfs_path_has(&disk, "usb")
+/// Whether the disk of a device can be taken out, which the name of the device does not say:
+/// `mmcblk0` and `nvme0n1` are whole disks that end in a digit.
+///
+/// USB hard disks often report removable=0, and so does the slot of an SD card.
+fn is_removable_device(sys: &Path, device_name: &str) -> bool {
+	backing_disk(&sys.join("class/block"), device_name).is_some_and(|disk| {
+		attribute(&disk.join("removable")).as_deref() == Some("1")
+			|| attribute(&disk.join("device/type")).as_deref() == Some("SD")
+			|| sysfs_path_has(&disk, "usb")
+	})
 }
 
 /// Whether the sysfs entry of a disk resolves to a path with a numbered `kind` device, such as
 /// `usb2` for a disk behind a USB controller.
-fn sysfs_path_has(disk: &std::path::Path, kind: &str) -> bool {
+fn sysfs_path_has(disk: &Path, kind: &str) -> bool {
 	disk.canonicalize().is_ok_and(|path| {
 		path.iter().any(|p| {
 			p.to_str().is_some_and(|s| {
@@ -486,13 +594,16 @@ fn sysfs_path_has(disk: &std::path::Path, kind: &str) -> bool {
 }
 
 /// Determine mount type based on mount point and device
-fn determine_mount_type(mount_point: &str, device: &str) -> MountType {
-	if mount_point == "/" || mount_point.starts_with("/boot") {
-		MountType::System
-	} else if device.starts_with("//") || device.contains("nfs") {
+fn determine_mount_type(mount_point: &str, device: &str, is_network: bool) -> MountType {
+	let is_removable =
+		|| device_name(device).is_some_and(|name| is_removable_device(Path::new("/sys"), &name));
+	// A share is one wherever it is mounted, so its path says nothing.
+	if is_network {
 		MountType::Network
-	} else if utils::is_removable_media_mount(std::path::Path::new(mount_point))
-		|| (mount_point.starts_with("/mnt/") && removable_device(device))
+	} else if mount_point == "/" || mount_point.starts_with("/boot") {
+		MountType::System
+	} else if utils::is_removable_media_mount(Path::new(mount_point))
+		|| (mount_point.starts_with("/mnt/") && is_removable())
 	{
 		MountType::External
 	} else {
@@ -570,73 +681,8 @@ fn get_filesystem_space(mount_point: &str) -> VolumeResult<(u64, u64)> {
 
 /// Create a Volume from MountInfo
 pub fn create_volume_from_mount(mount: MountInfo, device_id: Uuid) -> VolumeResult<Volume> {
-	let mount_path = PathBuf::from(&mount.mount_point);
-	let file_system = utils::parse_filesystem_type(&mount.filesystem_type);
-
-	let name = if mount.mount_point == "/" {
-		"Root".to_string()
-	} else {
-		mount_path
-			.file_name()
-			.unwrap_or_default()
-			.to_string_lossy()
-			.to_string()
-	};
-
-	let mount_type = determine_mount_type(&mount.mount_point, &mount.device);
-	let physical_disk = detect_physical_disk(&mount.device);
-	let volume_type = if mount_type == MountType::System && mount_path.starts_with("/mnt") {
-		crate::volume::types::VolumeType::Secondary
-	} else {
-		classify_volume(&mount_path, &file_system, &name)
-	};
-
-	let is_user_visible = should_be_user_visible_linux(&mount_path, &mount.filesystem_type);
-	let auto_track_eligible = is_user_visible
-		&& matches!(
-			volume_type,
-			crate::volume::types::VolumeType::Primary | crate::volume::types::VolumeType::UserData
-		);
-
-	// Generate stable fingerprint based on volume type
-	let fingerprint = match volume_type {
-		crate::volume::types::VolumeType::External => {
-			// Try to read/create dotfile for external volumes
-			if let Some(wingdrive_id) =
-				utils::read_or_create_dotfile_sync(&mount_path, device_id, None)
-			{
-				VolumeFingerprint::from_external_volume(wingdrive_id, device_id)
-			} else {
-				// Fallback to mount_point + device_id for read-only external volumes
-				VolumeFingerprint::from_primary_volume(&mount_path, device_id)
-			}
-		}
-		crate::volume::types::VolumeType::Network => {
-			// Use device as backend identifier for network volumes
-			VolumeFingerprint::from_network_volume(&mount.device, &mount_path.to_string_lossy())
-		}
-		_ => {
-			// Primary, UserData, Secondary, System, Virtual, Unknown
-			// All use stable mount_point + device_id
-			VolumeFingerprint::from_primary_volume(&mount_path, device_id)
-		}
-	};
-
-	let mut volume = Volume::new(device_id, fingerprint, name.clone(), mount_path);
-
-	volume.mount_type = mount_type;
-	volume.volume_type = volume_type;
-	volume.set_class_signals(detect_class_signals(&mount.device, &mount.filesystem_type));
-	volume.physical_disk = physical_disk;
-	volume.file_system = file_system;
-	volume.total_capacity = mount.total_bytes;
-	volume.available_space = mount.available_bytes;
-	volume.is_read_only = utils::is_read_only_mount(&volume.mount_point);
-	volume.hardware_id = Some(mount.device);
-	volume.is_user_visible = is_user_visible;
-	volume.auto_track_eligible = auto_track_eligible;
-
-	Ok(volume)
+	let mounts = MountTable::read().unwrap_or_default();
+	Ok(volume_of(mount, device_id, &mounts))
 }
 
 #[cfg(test)]
@@ -644,9 +690,10 @@ mod tests {
 	use super::*;
 	use crate::volume::{
 		medium::{conclude, ClassConfidence},
-		types::{DiskType, VolumeType},
+		physical_disk::share_a_disk,
+		types::{DiskType, FileSystem},
+		udev,
 	};
-	use std::path::Path;
 
 	fn config(include_system: bool, include_virtual: bool) -> VolumeDetectionConfig {
 		VolumeDetectionConfig {
@@ -657,7 +704,7 @@ mod tests {
 	}
 
 	fn df(line: &str, config: &VolumeDetectionConfig) -> Option<Volume> {
-		parse_df_line(line, Uuid::new_v4(), config).unwrap()
+		parse_df_line(line, Uuid::new_v4(), config, &MountTable::default()).unwrap()
 	}
 
 	#[test]
@@ -669,7 +716,8 @@ mod tests {
 			stderr: b"df: /tmp/disconnected: Transport endpoint is not connected".to_vec(),
 		};
 		let id = Uuid::new_v4();
-		let read = |output: &Output| parse_df_output(output, id, &config(false, false));
+		let mounts = MountTable::default();
+		let read = |output: &Output| parse_df_output(output, id, &config(false, false), &mounts);
 		let found = read(&output).unwrap();
 		assert_eq!(found.len(), 2);
 		assert_eq!(found[0].mount_point, Path::new("/"));
@@ -751,7 +799,8 @@ mod tests {
 		assert!(parse_df_line(
 			"/dev/x ext4 1.2.3G 1G 1G 1% /x",
 			Uuid::new_v4(),
-			&everything
+			&everything,
+			&MountTable::default()
 		)
 		.is_err());
 	}
@@ -759,32 +808,215 @@ mod tests {
 	#[test]
 	fn mount_type_follows_mount_point_and_device() {
 		let cases = [
-			("/", "/dev/sda1", MountType::System),
-			("/boot/efi", "/dev/sda1", MountType::System),
-			("/srv/share", "//nas/share", MountType::Network),
-			("/srv/nfs", "nas:/export/nfs", MountType::Network),
-			("/media/usb", "/dev/sdb1", MountType::External),
-			("/run/media/ana/USB", "/dev/sdb1", MountType::External),
-			("/mnt/disk", "/dev/wing-internal1", MountType::System),
-			("/srv/data", "/dev/sdd1", MountType::System),
+			("/", "/dev/sda1", false, MountType::System),
+			("/boot/efi", "/dev/sda1", false, MountType::System),
+			("/srv/share", "//nas/share", true, MountType::Network),
+			("/mnt/nfs", "nas:/export", true, MountType::Network),
+			("/media/usb", "/dev/sdb1", false, MountType::External),
+			(
+				"/run/media/ana/USB",
+				"/dev/sdb1",
+				false,
+				MountType::External,
+			),
+			("/mnt/disk", "/dev/wing-internal1", false, MountType::System),
+			("/srv/data", "/dev/sdd1", false, MountType::System),
 		];
-		for (mount, device, expected) in cases {
-			assert_eq!(determine_mount_type(mount, device), expected, "{mount}");
+		for (mount, device, is_network, expected) in cases {
+			assert_eq!(
+				determine_mount_type(mount, device, is_network),
+				expected,
+				"{mount}"
+			);
 		}
 	}
 
 	#[test]
-	fn partitions_resolve_to_their_parent_disk() {
-		let cases = [
-			("sda1", "sda"),
-			("sda", "sda"),
-			("vdb12", "vdb"),
-			("nvme0n1p2", "nvme0n1"),
-			("mmcblk0p1", "mmcblk0"),
-			("loop9", "loop"),
-		];
-		for (partition, disk) in cases {
-			assert_eq!(parent_block_device(partition), disk, "{partition}");
+	fn a_share_is_a_network_volume_at_every_mount_point_and_gets_no_file() {
+		let config = config(false, false);
+		for (source, kind) in [
+			("//nas/share", "cifs"),
+			("//nas/share", "smb3"),
+			("nas:/export", "nfs"),
+			("nas:/export", "nfs4"),
+			("ana@nas:/", "fuse.sshfs"),
+			("hostshare", "9p"),
+			("https://cloud.example.com/dav/", "fuse"),
+		] {
+			// A folder that takes files stands for the server.
+			let server = tempfile::tempdir().unwrap();
+			for place in [
+				"/mnt/nas",
+				"/media/nas",
+				"/run/media/ana/nas",
+				"/home",
+				"/srv/nas",
+			] {
+				let share = df(&format!("{source} {kind} 4T 1T 3T 25% {place}"), &config);
+				let share = share.unwrap_or_else(|| panic!("{kind} at {place} is missing"));
+				assert_eq!(share.volume_type, VolumeType::Network, "{kind} at {place}");
+				assert_eq!(share.mount_type, MountType::Network, "{kind} at {place}");
+				assert_eq!(
+					share.fingerprint,
+					VolumeFingerprint::from_network_volume(source, place)
+				);
+				assert_eq!(share.disk_type, DiskType::Unknown);
+				assert_eq!(share.physical_disk, None);
+				assert!(share.is_user_visible && !share.auto_track_eligible);
+			}
+			let place = server.path().to_str().unwrap();
+			df(&format!("{source} {kind} 4T 1T 3T 25% {place}"), &config).unwrap();
+			assert_eq!(std::fs::read_dir(place).unwrap().count(), 0, "{kind}");
+		}
+	}
+
+	/// The marker that 3.20.0 left on a server names another volume than the share is now.
+	#[test]
+	fn a_marker_on_a_server_is_neither_read_nor_deleted() {
+		let marker = || panic!("nobody reads a file from the server");
+		let device_id = Uuid::new_v4();
+		let place = Path::new("/mnt/nas");
+		let share = identify(
+			VolumeType::Network,
+			"//nas/share",
+			place,
+			None,
+			device_id,
+			marker,
+		);
+		assert_eq!(
+			share.0,
+			VolumeFingerprint::from_network_volume("//nas/share", "/mnt/nas")
+		);
+		let server = tempfile::tempdir().unwrap();
+		let left = crate::branding::volume_id_file(server.path());
+		std::fs::write(&left, "from 3.20.0").unwrap();
+		let line = format!("//nas/share cifs 4T 1T 3T 25% {}", server.path().display());
+		df(&line, &config(false, false)).unwrap();
+		assert_eq!(std::fs::read_to_string(left).unwrap(), "from 3.20.0");
+	}
+
+	/// The defect of VOL-007, in what the system says about two disks that take turns.
+	#[test]
+	fn another_internal_disk_at_the_same_mount_point_is_another_volume() {
+		let system = tempfile::tempdir().unwrap();
+		udev::write_record(system.path(), "8:1", "E:ID_FS_UUID=first\n");
+		udev::write_record(system.path(), "8:17", "E:ID_FS_UUID=second\n");
+		let device_id = Uuid::new_v4();
+		let volume = |device: &str, number: &str, place: &str| {
+			let table = format!("40 28 {number} / {place} rw - ext4 {device} rw\n");
+			let mounts = MountTable::recorded(&table, system.path());
+			let line = format!("{device} ext4 916G 1G 915G 1% {place}");
+			parse_df_line(&line, device_id, &config(false, false), &mounts)
+				.unwrap()
+				.unwrap()
+		};
+		let first = volume("/dev/wing-test-a1", "8:1", "/srv/data");
+		assert_eq!(first.volume_type, VolumeType::Secondary);
+		let second = volume("/dev/wing-test-b1", "8:17", "/srv/data");
+		assert_ne!(first.fingerprint, second.fingerprint);
+		// The first disk is the same volume at another place, and under another device name.
+		let moved = volume("/dev/wing-test-c1", "8:1", "/srv/other");
+		assert_eq!(moved.fingerprint, first.fingerprint);
+		// Both know the name that 3.20.0 had for the mount point.
+		let by_place = VolumeFingerprint::from_primary_volume(Path::new("/srv/data"), device_id);
+		assert_eq!(first.former.fingerprints, [by_place.clone()]);
+		assert_eq!(second.former.fingerprints, [by_place]);
+		// Without a UUID there is only the place.
+		let unknown = volume("/dev/wing-test-d1", "8:33", "/srv/data");
+		assert_eq!(
+			unknown.fingerprint,
+			VolumeFingerprint::from_primary_volume(Path::new("/srv/data"), device_id)
+		);
+		assert!(unknown.former.fingerprints.is_empty());
+	}
+
+	/// The volume and the index ask for the name of the same mounts, and must hear the same.
+	#[test]
+	fn the_root_folder_stays_one_volume_after_a_rollback_and_a_home_does_not() {
+		let system = tempfile::tempdir().unwrap();
+		udev::write_record(system.path(), "8:1", "E:ID_FS_UUID=pool\n");
+		let device_id = Uuid::new_v4();
+		let volume = |folder: &str, place: &str| {
+			let table = format!("28 1 8:1 {folder} {place} rw - btrfs /dev/wing-test-a1 rw\n");
+			let mounts = MountTable::recorded(&table, system.path());
+			let line = format!("/dev/wing-test-a1 btrfs 916G 1G 915G 1% {place}");
+			let volume = parse_df_line(&line, device_id, &config(false, false), &mounts);
+			(
+				volume.unwrap().unwrap(),
+				mounts.filesystem_id(mounts.at(Path::new(place)).unwrap()),
+			)
+		};
+		let by_place = |place| VolumeFingerprint::from_primary_volume(Path::new(place), device_id);
+		for folder in ["/", "/@", "/@/.snapshots/42/snapshot"] {
+			let (root, name) = volume(folder, "/");
+			assert_eq!((root.fingerprint, name), (by_place("/"), None), "{folder}");
+			assert!(root.former.fingerprints.is_empty());
+		}
+		let (home, name) = volume("/@home", "/home");
+		assert_eq!(
+			home.fingerprint,
+			VolumeFingerprint::from_filesystem(&name.unwrap(), device_id)
+		);
+		let (other, _) = volume("/@home-restored", "/home");
+		assert_ne!(other.fingerprint, home.fingerprint);
+	}
+
+	#[test]
+	fn each_kind_of_volume_is_named_by_what_stays_with_it() {
+		let device_id = Uuid::new_v4();
+		let marker = Uuid::from_u128(7);
+		let data = Path::new("/run/media/ana/data");
+		let by_place = |place| VolumeFingerprint::from_primary_volume(place, device_id);
+		let by_filesystem = VolumeFingerprint::from_filesystem("uuid", device_id);
+		let name = |kind, place, filesystem, marker: Option<Uuid>| {
+			identify(kind, "/dev/sdb1", place, filesystem, device_id, || marker)
+		};
+		assert_eq!(
+			name(VolumeType::External, data, Some("uuid"), Some(marker)),
+			(
+				VolumeFingerprint::from_external_volume(marker, device_id),
+				vec![by_filesystem.clone(), by_place(data)]
+			)
+		);
+		// A write-protected disk has no marker.
+		assert_eq!(
+			name(VolumeType::External, data, Some("uuid"), None),
+			(by_filesystem.clone(), vec![by_place(data)])
+		);
+		assert_eq!(
+			name(VolumeType::External, data, None, None),
+			(by_place(data), vec![])
+		);
+		let home = Path::new("/home");
+		assert_eq!(
+			name(VolumeType::UserData, home, Some("uuid"), None),
+			(by_filesystem, vec![by_place(home)])
+		);
+	}
+
+	#[test]
+	fn a_whole_disk_whose_name_ends_in_a_digit_is_still_a_disk() {
+		let sys = FakeSys::new();
+		let slot = "platform/mmc_host/mmc0";
+		sys.disk(slot, "mmcblk0", &[("type", "SD\n")]);
+		sys.partition(slot, "mmcblk0", "mmcblk0p1");
+		sys.disk("platform/mmc_host/mmc1", "mmcblk1", &[("type", "MMC\n")]);
+		sys.disk("pci0/nvme/nvme0", "nvme0n1", &[]);
+		sys.partition("pci0/nvme/nvme0", "nvme0n1", "nvme0n1p2");
+		sys.disk("pci0/usb2/2-1/host6", "sdb", &[]);
+		sys.partition("pci0/usb2/2-1/host6", "sdb", "sdb1");
+		sys.stacked("dm-0", &["sdb1"]);
+		sys.disk("pci0/ata1", "sda", &[]);
+		sys.disk("pci0/ata3", "sdc", &[]);
+		sys.write("pci0/ata3/block/sdc/removable", b"1\n");
+		let removable = |name: &str| is_removable_device(sys.0.path(), name);
+		// Regression: "mmcblk0" was looked up as "mmcblk", which does not exist.
+		for name in ["mmcblk0", "mmcblk0p1", "sdb", "sdb1", "dm-0", "sdc"] {
+			assert!(removable(name), "{name}");
+		}
+		for name in ["mmcblk1", "nvme0n1", "nvme0n1p2", "sda", "sdz1"] {
+			assert!(!removable(name), "{name}");
 		}
 	}
 
@@ -1000,6 +1232,7 @@ mod tests {
 			("//nas/share", "cifs"),
 			("nas:/export", "nfs4"),
 			("ana@nas:/", "fuse.sshfs"),
+			("hostshare", "9p"),
 		] {
 			let signals = detect_class_signals(device, filesystem);
 			assert_eq!(
@@ -1045,20 +1278,112 @@ mod tests {
 		sys.stacked("md0", &["sda1", "sdb1"]);
 
 		let disk = sys.id("sda1").expect("a disk with a WWID has a name");
-		assert_eq!(disk.len(), 32);
 		assert!(!disk.contains("5000c500"), "the serial number stays here");
 		for name in ["sda", "sda2", "dm-0", "dm-1"] {
 			assert_eq!(sys.id(name).as_ref(), Some(&disk), "{name}");
 		}
-		assert!(sys.id("sdb1").is_some_and(|other| other != disk));
-		assert_eq!(sys.id("md0"), None, "RAID spans two disks");
+		let other = sys.id("sdb1").unwrap();
+		assert_eq!(share_a_disk(&disk, &other), Some(false));
 		assert_eq!(sys.id("sdz1"), None);
+		// RAID is lost with either disk, so it is no second copy of what is on one of them.
+		let raid = sys.id("md0").unwrap();
+		for part in [&disk, &other] {
+			assert_eq!(share_a_disk(&raid, part), Some(true));
+		}
 
 		sys.btrfs("one", &["sda1"]);
 		assert_eq!(sys.id("sda1").as_ref(), Some(&disk));
 		sys.btrfs("two", &["sda2", "sdb1"]);
-		assert_eq!(sys.id("sda2"), None, "the filesystem also uses sdb1");
-		assert_eq!(sys.id("sdb1"), None);
+		assert_eq!(sys.id("sda2").as_ref(), Some(&raid), "it also uses sdb1");
+		assert_eq!(sys.id("sdb1").as_ref(), Some(&raid));
+		// One of the two disks hides what it is.
+		sys.disk("virtio1", "vda", &[]);
+		sys.stacked("md1", &["sda1", "vda"]);
+		assert_eq!(sys.id("md1"), None);
+	}
+
+	/// Two partitions of a USB disk and two internal NVMe drives, as `lsblk` showed them on the
+	/// computer of the device check of 2026-12-27.
+	#[test]
+	fn copies_on_two_partitions_are_one_and_on_two_disks_are_two() {
+		let sys = FakeSys::new();
+		let bridge = "pci0/usb2/2-1";
+		for (attribute, value) in [
+			("idVendor", "0bc2"),
+			("idProduct", "ab24"),
+			("serial", "NA9ABCDE"),
+		] {
+			sys.write(&format!("{bridge}/{attribute}"), value.as_bytes());
+		}
+		let usb = format!("{bridge}/2-1:1.0/host6");
+		sys.disk(
+			&usb,
+			"sda",
+			&[("vendor", "Seagate "), ("model", "BUP Slim BK")],
+		);
+		sys.partition(&usb, "sda", "sda1");
+		sys.partition(&usb, "sda", "sda2");
+		for (bus, name, serial) in [
+			("pci0/nvme/nvme0", "nvme0n1", "S4X1NX0M1"),
+			("pci0/nvme/nvme1", "nvme1n1", "S4X1NX0M2"),
+		] {
+			sys.disk(bus, name, &[("model", "Fast 1TB"), ("serial", serial)]);
+			sys.partition(bus, name, &format!("{name}p1"));
+		}
+		let volumes = ["sda1", "sda2", "nvme0n1p1", "nvme1n1p1"].map(|name| sys.id(name));
+		let numbers = physical_disk::number_disks(&volumes.each_ref().map(|disk| disk.as_deref()));
+		assert_eq!(numbers, [Some(0), Some(0), Some(2), Some(3)]);
+	}
+
+	#[test]
+	fn a_sata_disk_states_its_serial_number_on_a_page_of_its_own() {
+		let sys = FakeSys::new();
+		sys.disk("ata1", "sda", &[("wwid", "naa.5000c500a1b2c3d4")]);
+		let mut page = vec![0, 0x80, 0, 20];
+		page.extend(b"            WL1234AB");
+		sys.write("ata1/block/sda/device/vpd_pg80", &page);
+		let disk = sys.0.path().join("class/block/sda");
+		assert_eq!(
+			disk_answers(&disk),
+			DiskAnswers {
+				wwn: Some("naa.5000c500a1b2c3d4".into()),
+				serial: Some("WL1234AB".into()),
+				..Default::default()
+			}
+		);
+		// macOS shows only the serial number of the same disk.
+		let mac = DiskAnswers {
+			serial: Some("WL1234AB".into()),
+			..Default::default()
+		};
+		let mac = physical_disk::identity(&[mac]).unwrap();
+		assert_eq!(share_a_disk(&sys.id("sda").unwrap(), &mac), Some(true));
+		sys.write("ata1/block/sda/device/vpd_pg80", &page[..3]);
+		assert_eq!(unit_serial_number(&disk), None);
+	}
+
+	/// These values are in the libraries of 3.20.0. Computed there with the same answers.
+	#[test]
+	fn the_digest_of_an_older_version_can_be_computed_to_find_its_rows() {
+		let sys = FakeSys::new();
+		sys.disk("ata1", "sda", &[("wwid", "naa.5000c500a1b2c3d4\n")]);
+		sys.partition("ata1", "sda", "sda1");
+		sys.disk(
+			"nvme0",
+			"nvme0n1",
+			&[("model", "Fast 1TB  "), ("serial", "S4X1 ")],
+		);
+		sys.disk("mmc0", "mmcblk0", &[("cid", "03534453"), ("serial", "0x1")]);
+		sys.disk("virtio1", "vda", &[]);
+		let old = |hardware: &str| {
+			let digest = blake3::hash(format!("physical_disk_v1:{hardware}").as_bytes());
+			Some(digest.to_hex()[..32].to_string())
+		};
+		let former = |name: &str| former_disk_in(sys.0.path(), name);
+		assert_eq!(former("sda1"), old("scsi:naa.5000c500a1b2c3d4"));
+		assert_eq!(former("nvme0n1"), old("nvme:Fast 1TB:S4X1"));
+		assert_eq!(former("mmcblk0"), old("mmc:03534453"));
+		assert_eq!(former("vda"), None);
 	}
 
 	#[test]
@@ -1071,11 +1396,12 @@ mod tests {
 
 		// Two namespaces of one NVMe drive, and the same drive with multipath enabled.
 		let nvme = |wwid| [("model", "Fast 1TB  "), ("serial", "S4X1 "), ("wwid", wwid)];
-		home.disk("nvme0", "nvme0n1", &nvme("eui.01"));
-		home.disk("nvme0", "nvme0n2", &nvme("eui.02"));
-		office.disk("virtual/nvme-subsys0", "nvme0n1", &nvme("eui.01"));
-		assert!(home.id("nvme0n1").is_some());
-		assert_eq!(home.id("nvme0n1"), home.id("nvme0n2"));
+		let (first, second) = ("eui.0025385201b42f5c", "eui.0025385201b42f5d");
+		home.disk("nvme0", "nvme0n1", &nvme(first));
+		home.disk("nvme0", "nvme0n2", &nvme(second));
+		office.disk("virtual/nvme-subsys0", "nvme0n1", &nvme(first));
+		let same = |one: Option<String>, other: Option<String>| share_a_disk(&one?, &other?);
+		assert_eq!(same(home.id("nvme0n1"), home.id("nvme0n2")), Some(true));
 		assert_eq!(home.id("nvme0n1"), office.id("nvme0n1"));
 
 		// Two cards of one model report the same serial length but never the same CID.
@@ -1130,9 +1456,10 @@ mod tests {
 		for name in ["vda", "loop3", "sda", "nvme0n1", "sdb"] {
 			assert_eq!(sys.id(name), None, "{name}");
 		}
-		for device in ["tmpfs", "//nas/share", "/dev/wing-test-none1", "/etc"] {
-			assert_eq!(detect_physical_disk(device), None, "{device}");
+		for device in ["tmpfs", "//nas/share", "/dev/", "/etc"] {
+			assert_eq!(device_name(device), None, "{device}");
 		}
+		assert_eq!(sys.id("wing-test-none1"), None);
 	}
 
 	#[test]
@@ -1178,7 +1505,9 @@ short line
 	#[test]
 	fn mount_info_becomes_a_volume() {
 		let device_id = Uuid::new_v4();
-		let home = create_volume_from_mount(
+		// The mounts of the machine that runs this are not those of the test.
+		let mounts = MountTable::default();
+		let home = volume_of(
 			MountInfo {
 				device: "/dev/sda3".into(),
 				mount_point: "/home".into(),
@@ -1187,8 +1516,8 @@ short line
 				available_bytes: 40,
 			},
 			device_id,
-		)
-		.unwrap();
+			&mounts,
+		);
 		assert_eq!(home.name, "home");
 		assert_eq!(home.volume_type, VolumeType::UserData);
 		assert_eq!(home.total_capacity, 100);
@@ -1199,7 +1528,7 @@ short line
 			VolumeFingerprint::from_primary_volume(Path::new("/home"), device_id)
 		);
 
-		let root = create_volume_from_mount(
+		let root = volume_of(
 			MountInfo {
 				device: "/dev/sda2".into(),
 				mount_point: "/".into(),
@@ -1208,12 +1537,12 @@ short line
 				available_bytes: 1,
 			},
 			device_id,
-		)
-		.unwrap();
+			&mounts,
+		);
 		assert_eq!(root.name, "Root");
 		assert_eq!(root.file_system, FileSystem::Btrfs);
 
-		let share = create_volume_from_mount(
+		let share = volume_of(
 			MountInfo {
 				device: "//nas/share".into(),
 				mount_point: "/srv/share".into(),
@@ -1222,12 +1551,12 @@ short line
 				available_bytes: 1,
 			},
 			device_id,
-		)
-		.unwrap();
+			&mounts,
+		);
 		assert_eq!(share.volume_type, VolumeType::Network);
 		assert_eq!(share.mount_type, MountType::Network);
 
-		let usb = create_volume_from_mount(
+		let usb = volume_of(
 			MountInfo {
 				device: "/dev/sdb1".into(),
 				mount_point: "/media/wing-test-missing/usb".into(),
@@ -1236,8 +1565,8 @@ short line
 				available_bytes: 1,
 			},
 			device_id,
-		)
-		.unwrap();
+			&mounts,
+		);
 		assert_eq!(usb.volume_type, VolumeType::External);
 		assert_eq!(
 			usb.fingerprint,

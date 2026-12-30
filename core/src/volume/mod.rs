@@ -13,9 +13,11 @@ pub mod fs;
 pub mod manager;
 pub mod medium;
 pub mod mounts;
+pub mod physical_disk;
 pub mod platform;
 pub mod speed;
 pub mod types;
+pub mod udev;
 pub mod utils;
 
 pub use backend::{

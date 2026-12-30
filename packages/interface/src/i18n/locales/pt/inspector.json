@@ -60,6 +60,12 @@
 			"unknown": "Estado desconhecido"
 		}
 	},
+	"replacedDisk": {
+		"away": "Este local não está disponível. O disco dele não está conectado. O índice foi mantido.",
+		"another": "Outro disco está montado em {{path}}, não o deste local. O índice foi mantido.",
+		"hint": "Você copiou os arquivos para um disco maior? Compare os dois e mantenha o local, com as tags, no disco novo.",
+		"compare": "Comparar os discos"
+	},
 	"inspector": {
 		"popOut": "Abrir o Inspetor em outra janela",
 		"emptyState": "Selecione um item para ver os detalhes",
@@ -166,8 +172,6 @@
 			"cannotShare": "Não é possível compartilhar",
 			"cannotShareBody": "Não é possível compartilhar este arquivo a partir do local atual",
 			"shareFailed": "Falha ao compartilhar",
-			"extractTextOcr": "Extrair texto (OCR)",
-			"extracting": "Extraindo...",
 			"generating": "Gerando...",
 			"transcribing": "Transcrevendo...",
 			"encoding": "Codificando...",
@@ -242,8 +246,6 @@
 			"generateProxies": "Gerar proxies",
 			"proxiesDescription": "Criar proxies para navegar pelos vídeos (180p a 15 fps)",
 			"aiProcessing": "Processamento por IA",
-			"extractTextOcr": "Extrair texto (OCR)",
-			"ocrDescription": "Detectar texto em imagens",
 			"speechToText": "Transcrição de fala",
 			"speechDescription": "Transcrever arquivos de áudio e vídeo",
 			"removeLocation": "Remover local",

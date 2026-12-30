@@ -37,6 +37,7 @@ const found = (groups: Array<{size: number; paths: WingPath[]}>): Ending => job_
 /** A daemon whose scan job and delete job end the way the test says. */
 async function scan(scanEnds: Ending, deleteEnds?: Ending): Promise<FakeDaemon> {
 	const daemon: FakeDaemon = fakeDaemon({
+		'query:jobs.info': {id: 'job', name: 'job', status: 'completed', progress: 1, created_at: ''},
 		'action:files.duplicate_detection.input': () => {
 			setTimeout(() => daemon.emit(scanEnds('scan-1')), 0);
 			return {id: 'scan-1'};
@@ -112,11 +113,25 @@ test('nothing to do when no file repeats, and a failed scan gives its reason', a
 	expect(submit().disabled).toBe(true);
 });
 
+test('a scan whose end was lost says so, instead of waiting for its result', async () => {
+	await scan(() => 'Refresh');
+	await waitForText('The scan ended, but its result did not arrive. Scan again.');
+	expect(submit().disabled).toBe(true);
+});
+
 test('a delete that fails says why', async () => {
 	await scan(found([{size: 1, paths: [original, copy]}]), job_id => ({JobFailed: {job_id, error: 'trash is full'}}));
 	await waitForText('2 copies');
 	await click(submit());
 	await waitForText('Could not remove duplicates: trash is full');
+});
+
+test('a delete whose result was lost does not claim that the copies are gone', async () => {
+	await scan(found([{size: 1, paths: [original, copy]}]), () => 'Refresh');
+	await waitForText('2 copies');
+	await click(submit());
+	await waitForText('Could not remove duplicates: the result did not arrive. Check the files.');
+	expect(text()).not.toContain('duplicates to trash');
 });
 
 test('a cancelled scan and a cancelled delete are named in words', async () => {

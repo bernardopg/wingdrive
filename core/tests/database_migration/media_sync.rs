@@ -1,52 +1,22 @@
 use std::sync::Arc;
 
-use ::time::Duration;
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 use uuid::Uuid;
 
 use wing_core::infra::{
 	db::entities::{audio_media_data, image_media_data, video_media_data},
-	sync::{
-		apply_shared_change, registry::query_all_shared_models, ApplyError, ChangeType, Syncable,
-	},
+	sync::{apply_shared_change, ApplyError, ChangeType, Syncable},
 };
 
-use super::{create_library, shared_change};
-
-async fn set_media_updated_at<M: Syncable>(
-	db: &DatabaseConnection,
-	uuid: Uuid,
-	at: wing_core::timestamp::Timestamp,
-) {
-	let result = db
-		.execute_raw(Statement::from_sql_and_values(
-			DbBackend::Sqlite,
-			format!("UPDATE {} SET updated_at = ? WHERE uuid = ?", M::SYNC_MODEL),
-			[at.into(), uuid.into()],
-		))
-		.await
-		.unwrap();
-	assert_eq!(result.rows_affected(), 1);
-}
+use super::{create_library, shared_change, shared_state};
 
 async fn assert_media_sync_round_trip<M: Syncable>(mut payload: Value, nullable_field: &str) {
 	let dir = TempDir::new().unwrap();
 	let db = create_library(&dir).await;
 	let conn = Arc::new(db.conn().clone());
-	let older = Uuid::from_u128(1);
-	let first = Uuid::from_u128(2);
-	let second = Uuid::from_u128(3);
-	let later = Uuid::from_u128(4);
-	let cutoff = wing_core::timestamp::Timestamp::from_timestamp(1_750_000_000, 0).unwrap();
-	let next_day = cutoff + Duration::days(1);
-	for (uuid, updated_at) in [
-		(later, next_day),
-		(second, cutoff),
-		(first, cutoff),
-		(older, cutoff - Duration::days(1)),
-	] {
+	let [older, first, second, later] = [1, 2, 3, 4].map(Uuid::from_u128);
+	for uuid in [later, second, first, older] {
 		payload["uuid"] = json!(uuid);
 		apply_shared_change(
 			shared_change::<M>(uuid, ChangeType::Insert, payload.clone()),
@@ -54,29 +24,18 @@ async fn assert_media_sync_round_trip<M: Syncable>(mut payload: Value, nullable_
 		)
 		.await
 		.unwrap();
-		set_media_updated_at::<M>(&conn, uuid, updated_at).await;
 	}
 
-	// The shared backfill entry point must respect the lower bound and page size.
-	let snapshot = query_all_shared_models(Some(cutoff), 1, conn.clone())
-		.await
-		.unwrap();
-	payload["uuid"] = json!(first);
-	assert_eq!(snapshot[M::SYNC_MODEL], [(first, payload.clone(), cutoff)]);
-
-	let page = M::query_for_sync(None, Some(cutoff), Some((cutoff, first)), 2, &conn)
-		.await
-		.unwrap();
-	payload["uuid"] = json!(second);
-	let expected_second = payload.clone();
-	payload["uuid"] = json!(later);
-	assert_eq!(
-		page,
-		[
-			(second, expected_second, cutoff),
-			(later, payload.clone(), next_day)
-		]
-	);
+	// Pages of any size have every row once, in the same order.
+	let expected = [older, first, second, later].map(|uuid| {
+		payload["uuid"] = json!(uuid);
+		(uuid, payload.clone())
+	});
+	for limit in [1, 3, 10] {
+		let state = shared_state::<M>(&conn, limit).await;
+		assert_eq!(state.rows, expected);
+		assert_eq!(state.left_out, []);
+	}
 
 	// An update can clear an optional field without creating a second row.
 	payload["uuid"] = json!(first);
@@ -88,9 +47,7 @@ async fn assert_media_sync_round_trip<M: Syncable>(mut payload: Value, nullable_
 	.await
 	.unwrap();
 	payload[nullable_field] = Value::Null;
-	let rows = M::query_for_sync(None, None, None, 10, &conn)
-		.await
-		.unwrap();
+	let rows = shared_state::<M>(&conn, 10).await.rows;
 	assert_eq!(rows.len(), 4);
 	assert_eq!(rows.iter().find(|row| row.0 == first).unwrap().1, payload);
 
@@ -100,9 +57,7 @@ async fn assert_media_sync_round_trip<M: Syncable>(mut payload: Value, nullable_
 	)
 	.await
 	.unwrap();
-	let rows = M::query_for_sync(None, None, None, 10, &conn)
-		.await
-		.unwrap();
+	let rows = shared_state::<M>(&conn, 10).await.rows;
 	assert_eq!(
 		rows.iter().map(|row| row.0).collect::<Vec<_>>(),
 		[older, second, later]
@@ -120,12 +75,7 @@ async fn assert_media_sync_round_trip<M: Syncable>(mut payload: Value, nullable_
 		.await;
 		assert!(matches!(result, Err(ApplyError::DatabaseError(error)) if error.contains(message)));
 	}
-	assert_eq!(
-		M::query_for_sync(None, None, None, 10, &conn)
-			.await
-			.unwrap(),
-		rows
-	);
+	assert_eq!(shared_state::<M>(&conn, 10).await.rows, rows);
 }
 
 #[tokio::test]
@@ -189,10 +139,7 @@ async fn assert_invalid_media_field_is_rejected<M: Syncable>(field: &str) {
 		result,
 		Err(ApplyError::DatabaseError(message)) if message.contains(field)
 	));
-	assert!(M::query_for_sync(None, None, None, 1, &conn)
-		.await
-		.unwrap()
-		.is_empty());
+	assert!(shared_state::<M>(&conn, 1).await.rows.is_empty());
 }
 
 #[tokio::test]

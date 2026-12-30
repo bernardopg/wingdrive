@@ -6,8 +6,10 @@
 use std::{env, path::PathBuf, time::Duration};
 use tokio::time::timeout;
 use wing_core::{
-	domain::content_identity::ContentHashGenerator, service::file_sharing::TransferState,
-	testing::CargoTestRunner, Core,
+	domain::content_identity::ContentHashGenerator,
+	service::file_sharing::TransferState,
+	testing::{integration_utils::share_folder, CargoTestRunner},
+	Core,
 };
 
 /// Alice's file transfer scenario - sender role
@@ -53,22 +55,6 @@ async fn alice_file_transfer_scenario() {
 
 	// Create directory for received files BEFORE adding as allowed path
 	std::fs::create_dir_all("/tmp/received_files").unwrap();
-
-	// Add allowed path for file transfers (security requirement from PR #2944)
-	if let Some(networking) = core.networking() {
-		let protocol_registry = networking.protocol_registry();
-		let registry = protocol_registry.read().await;
-		if let Some(handler) = registry.get_handler("file_transfer") {
-			if let Some(ft_handler) =
-				handler
-					.as_any()
-					.downcast_ref::<wing_core::service::network::protocol::FileTransferProtocolHandler>(
-					) {
-				ft_handler.add_allowed_path(std::path::PathBuf::from("/tmp/received_files"));
-				println!("Alice: Added /tmp/received_files as allowed path");
-			}
-		}
-	}
 
 	// Create a library for job dispatch (required for file transfers)
 	println!("Alice: Creating library for file transfer jobs...");
@@ -400,29 +386,14 @@ async fn bob_file_transfer_scenario() {
 		received_dir
 	);
 
-	// Add allowed path for file transfers AFTER directory creation (security requirement from PR #2944)
-	if let Some(networking) = core.networking() {
-		let protocol_registry = networking.protocol_registry();
-		let registry = protocol_registry.read().await;
-		if let Some(handler) = registry.get_handler("file_transfer") {
-			if let Some(ft_handler) =
-				handler
-					.as_any()
-					.downcast_ref::<wing_core::service::network::protocol::FileTransferProtocolHandler>(
-					) {
-				ft_handler.add_allowed_path(std::path::PathBuf::from("/tmp/received_files"));
-				println!("Bob: Added /tmp/received_files as allowed path");
-			}
-		}
-	}
-
 	// Create a library for job dispatch (required for file transfers)
 	println!("Bob: Creating library for file transfer jobs...");
-	let _library = core
+	let library = core
 		.libraries
 		.create_library("Bob Transfer Library", None, core.context.clone())
 		.await
 		.unwrap();
+	share_folder(&library, received_dir).await;
 	println!("Bob: Library created successfully");
 
 	// Wait for Alice to create pairing code

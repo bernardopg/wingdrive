@@ -7,6 +7,7 @@ import { useUndoStore } from "./undoStore";
 const messages = {
 	skipped: (count: number, reason: string) => `${count} skipped: ${reason}`,
 	cancelled: () => "cancelled",
+	resultLost: () => "check the files",
 };
 
 function undone(skipped: string[] = []): JobResult {
@@ -60,6 +61,36 @@ test("skipped items and cancellation are reported, and the step stays", async ()
 	result = undone();
 	await journaledUndo([], async () => { calls += 1; return result; }, messages)();
 	expect(calls).toBe(0);
+});
+
+test("an undo whose result was lost is reported, and is not sent again", async () => {
+	const calls: string[] = [];
+	const run = journaledUndo(["first", "second"], async (id) => {
+		calls.push(id);
+		return id === "second" ? { status: "resultLost" } : undone();
+	}, messages);
+	await expect(run()).rejects.toThrow("check the files");
+	await run();
+	expect(calls).toEqual(["second", "first"]);
+});
+
+test("the store drops a step whose last result was lost, so the next undo is the step before", async () => {
+	useUndoStore.setState({ entries: [], busy: false });
+	const calls: string[] = [];
+	for (const id of ["before", "lost"]) {
+		useUndoStore.getState().record({
+			libraryId: "lib",
+			label: id,
+			run: journaledUndo([id], async () => {
+				calls.push(id);
+				return id === "lost" ? { status: "resultLost" } : undone();
+			}, messages),
+		});
+	}
+	await expect(useUndoStore.getState().undo("lib")).rejects.toThrow("check the files");
+	expect(await useUndoStore.getState().undo("lib")).toBe("before");
+	expect(calls).toEqual(["lost", "before"]);
+	expect(useUndoStore.getState().entries).toHaveLength(0);
 });
 
 test("the store keeps a journaled step that failed and drops it once undone", async () => {

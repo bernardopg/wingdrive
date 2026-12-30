@@ -24,6 +24,15 @@ function useHistory(id: string, before: number | null = null) {
 	);
 }
 
+/** Name of the device in a path. What the path has can be an ID, which tells a person nothing. */
+export function DeviceName({slug}: {slug: string}) {
+	const {data: devices} = useLibraryQuery({
+		type: 'devices.list',
+		input: {include_offline: true, include_details: false}
+	});
+	return <>{devices?.find((device) => device.slug === slug)?.name ?? slug}</>;
+}
+
 export function LocationAccess({id}: {id: string}) {
 	const {t} = useTranslation('inspector');
 	const {data, isLoading} = useHistory(id);

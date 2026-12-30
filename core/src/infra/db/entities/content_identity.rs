@@ -209,119 +209,6 @@ impl Syncable for Model {
 			.collect())
 	}
 
-	async fn query_for_sync(
-		_device_id: Option<Uuid>,
-		since: Option<crate::timestamp::Timestamp>,
-		cursor: Option<(crate::timestamp::Timestamp, Uuid)>,
-		batch_size: usize,
-		db: &DatabaseConnection,
-	) -> Result<Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)>, sea_orm::DbErr> {
-		use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
-
-		let mut query = Entity::find().filter(Column::Uuid.is_not_null());
-
-		if let Some(since_time) = since {
-			query = query.filter(Column::LastVerifiedAt.gte(since_time));
-		}
-
-		// Cursor-based pagination with tie-breaker
-		if let Some((cursor_ts, cursor_uuid)) = cursor {
-			query = query.filter(
-				Condition::any()
-					.add(Column::LastVerifiedAt.gt(cursor_ts))
-					.add(
-						Condition::all()
-							.add(Column::LastVerifiedAt.eq(cursor_ts))
-							.add(Column::Uuid.gt(cursor_uuid)),
-					),
-			);
-		}
-
-		// Order by last_verified_at + uuid for deterministic pagination
-		query = query
-			.order_by_asc(Column::LastVerifiedAt)
-			.order_by_asc(Column::Uuid);
-
-		query = query.limit(batch_size as u64);
-
-		let results = query.all(db).await?;
-
-		let mut sync_results: Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)> =
-			Vec::with_capacity(results.len());
-		for content in results {
-			let uuid = match content.uuid {
-				Some(u) => u,
-				None => continue,
-			};
-
-			let json = match content.to_sync_json() {
-				Ok(j) => j,
-				Err(e) => {
-					tracing::warn!(error = %e, content_hash = %content.content_hash, "Failed to serialize content_identity for sync");
-					continue;
-				}
-			};
-
-			sync_results.push((uuid, json, content.last_verified_at));
-		}
-
-		// Batch FK → UUID conversion across the whole batch: one DB round trip
-		// per FK type instead of one per (record × FK). Records that fail
-		// resolution are dropped so peers never see a sender-local int in the
-		// payload.
-		let fk_mappings = Self::foreign_key_mappings();
-		if !fk_mappings.is_empty() && !sync_results.is_empty() {
-			let mut payloads: Vec<serde_json::Value> = sync_results
-				.iter()
-				.map(|(_, json, _)| json.clone())
-				.collect();
-			let mut failed_indices: std::collections::HashSet<usize> =
-				std::collections::HashSet::new();
-
-			for fk in &fk_mappings {
-				match crate::infra::sync::fk_mapper::convert_fks_to_uuids_batch(
-					&mut payloads,
-					fk,
-					db,
-				)
-				.await
-				{
-					Ok(failed) => failed_indices.extend(failed),
-					Err(e) => {
-						tracing::warn!(
-							error = %e,
-							fk_field = fk.local_field,
-							"Batch FK conversion failed for content_identity"
-						);
-						return Err(sea_orm::DbErr::Custom(format!(
-							"ContentIdentity FK batch conversion failed: {}",
-							e
-						)));
-					}
-				}
-			}
-
-			sync_results = sync_results
-				.into_iter()
-				.zip(payloads.into_iter())
-				.enumerate()
-				.filter_map(|(idx, ((uuid, _, ts), resolved))| {
-					if failed_indices.contains(&idx) {
-						tracing::warn!(
-							uuid = %uuid,
-							"Dropping content_identity with unresolved FK from sync batch"
-						);
-						None
-					} else {
-						Some((uuid, resolved, ts))
-					}
-				})
-				.collect();
-		}
-
-		Ok(sync_results)
-	}
-
 	async fn apply_shared_change(
 		entry: SharedChangeEntry,
 		db: &DatabaseConnection,
@@ -379,12 +266,13 @@ impl Syncable for Model {
 					content_hash: Set(content_hash),
 					mime_type_id: Set(mime_type_id),
 					kind_id: Set(kind_id),
-					text_content: Set(serde_json::from_value(
+					text_content: Set(serde_json::from_value::<Option<String>>(
 						data.get("text_content")
 							.cloned()
 							.unwrap_or(serde_json::Value::Null),
 					)
-					.unwrap()),
+					.unwrap()
+					.filter(|text| !crate::ops::media::ocr::is_placeholder(text))),
 					total_size: Set(serde_json::from_value(
 						data.get("total_size")
 							.cloned()

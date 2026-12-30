@@ -11,8 +11,8 @@ use uuid::Uuid;
 
 use wing_core::infra::{
 	db::entities::{
-		audit_log, device, entry, location, tag, user_metadata, user_metadata_tag, wing,
-		wing_group, wing_item,
+		audit_log, content_identity, device, entry, location, tag, user_metadata,
+		user_metadata_tag, wing, wing_group, wing_item,
 	},
 	sync::{
 		apply_shared_change,
@@ -24,7 +24,7 @@ use wing_core::infra::{
 	},
 };
 
-use super::{create_library, shared_change};
+use super::{create_library, shared_change, shared_state};
 
 fn at(seconds: i64) -> wing_core::timestamp::Timestamp {
 	wing_core::timestamp::Timestamp::from_timestamp(1_750_000_000 + seconds, 0).unwrap()
@@ -98,21 +98,17 @@ async fn wing_groups_and_items_sync_through_the_wing_uuid() {
 	assert_eq!((work.name.as_str(), work.order), ("Work 2026", 3));
 	assert_eq!(work.version(), at(30).timestamp());
 
-	// Backfill pages are ordered by update time and resume after the cursor.
-	let page = wing::Model::query_for_sync(None, Some(at(15)), None, 10, &conn)
-		.await
-		.unwrap();
-	assert_eq!(
-		page.iter().map(|(uuid, _, _)| *uuid).collect::<Vec<_>>(),
-		vec![other_wing_uuid, wing_uuid]
-	);
-	assert!(page[0].1.get("id").is_none());
-	let after_cursor =
-		wing::Model::query_for_sync(None, None, Some((at(20), other_wing_uuid)), 10, &conn)
-			.await
-			.unwrap();
-	assert_eq!(after_cursor.len(), 1);
-	assert_eq!(after_cursor[0].0, wing_uuid);
+	// Backfill pages are ordered by UUID and go on after the last one.
+	let mut expected = vec![other_wing_uuid, wing_uuid];
+	expected.sort_unstable();
+	for limit in [1, 10] {
+		let page = shared_state::<wing::Model>(&conn, limit).await.rows;
+		assert_eq!(
+			page.iter().map(|(uuid, _)| *uuid).collect::<Vec<_>>(),
+			expected
+		);
+		assert!(page[0].1.get("id").is_none());
+	}
 
 	// A group arrives with the wing's UUID and is stored against the local wing id.
 	let group_payload = json!({
@@ -184,33 +180,17 @@ async fn wing_groups_and_items_sync_through_the_wing_uuid() {
 	assert_eq!(item.version(), at(50).timestamp());
 
 	// Backfill sends the foreign keys as UUIDs, never as this device's integer ids.
-	let groups = wing_group::Model::query_for_sync(None, None, None, 10, &conn)
-		.await
-		.unwrap();
+	let groups = shared_state::<wing_group::Model>(&conn, 10).await.rows;
 	assert_eq!(groups.len(), 1);
 	assert_eq!(
 		groups[0].1["space_uuid"],
 		json!(other_wing_uuid.to_string())
 	);
 	assert!(groups[0].1.get("space_id").is_none());
-	let items = wing_item::Model::query_for_sync(None, Some(at(0)), None, 10, &conn)
-		.await
-		.unwrap();
+	let items = shared_state::<wing_item::Model>(&conn, 10).await.rows;
 	assert_eq!(items.len(), 1);
 	assert_eq!(items[0].1["space_uuid"], json!(other_wing_uuid.to_string()));
 	assert_eq!(items[0].1["group_uuid"], json!(group_uuid.to_string()));
-	assert!(
-		wing_item::Model::query_for_sync(None, None, Some((at(50), item_uuid)), 10, &conn)
-			.await
-			.unwrap()
-			.is_empty()
-	);
-	assert!(
-		wing_group::Model::query_for_sync(None, None, Some((at(40), group_uuid)), 10, &conn)
-			.await
-			.unwrap()
-			.is_empty()
-	);
 
 	// The registry lookups resolve every model in both directions.
 	for (model, uuid, id) in [
@@ -541,9 +521,7 @@ async fn tags_sync_their_variants_and_reject_fields_of_the_wrong_type() {
 	assert!(!stored.is_searchable());
 	assert_eq!(stored.created_by_device, Some(Uuid::from_u128(77)));
 
-	let synced = tag::Model::query_for_sync(None, Some(at(-1)), None, 10, &conn)
-		.await
-		.unwrap();
+	let synced = shared_state::<tag::Model>(&conn, 10).await.rows;
 	assert_eq!(synced.len(), 1);
 	assert_eq!(synced[0].1["canonical_name"], json!("projects"));
 	assert!(synced[0].1.get("created_at").is_none());
@@ -738,18 +716,16 @@ async fn user_metadata_and_its_tags_sync_and_reject_fields_of_the_wrong_type() {
 	);
 
 	// Backfill sends both foreign keys as UUIDs.
-	let synced = user_metadata_tag::Model::query_for_sync(None, Some(at(-1)), None, 10, &conn)
+	let synced = shared_state::<user_metadata_tag::Model>(&conn, 10)
 		.await
-		.unwrap();
+		.rows;
 	assert_eq!(synced.len(), 1);
 	assert_eq!(
 		synced[0].1["user_metadata_uuid"],
 		json!(metadata_uuid.to_string())
 	);
 	assert_eq!(synced[0].1["tag_uuid"], json!(tag_uuid.to_string()));
-	let metadata_sync = user_metadata::Model::query_for_sync(None, Some(at(-1)), None, 10, &conn)
-		.await
-		.unwrap();
+	let metadata_sync = shared_state::<user_metadata::Model>(&conn, 10).await.rows;
 	assert_eq!(metadata_sync.len(), 1);
 	assert_eq!(
 		batch_lookup_ids_by_uuids("user_metadata", [metadata_uuid].into(), conn.clone())
@@ -983,11 +959,9 @@ async fn devices_sync_hardware_details_and_keep_slugs_unique() {
 		("Studio 2", "studio-x")
 	);
 
-	let synced = device::Model::query_for_sync(None, None, None, 10, &conn)
-		.await
-		.unwrap();
+	let synced = shared_state::<device::Model>(&conn, 10).await.rows;
 	assert_eq!(synced.len(), 2);
-	assert!(synced.iter().all(|(_, json, _)| json.get("id").is_none()));
+	assert!(synced.iter().all(|(_, json)| json.get("id").is_none()));
 	assert_eq!(
 		batch_lookup_ids_by_uuids("device", [first, second].into(), conn.clone())
 			.await
@@ -1102,7 +1076,8 @@ async fn locations_sync_as_device_owned_state_and_delete_their_tree() {
 	// Backfill by owner returns the row with UUID foreign keys.
 	let owned = query_device_state("location", Some(owner), None, None, 10, conn.clone())
 		.await
-		.unwrap();
+		.unwrap()
+		.records;
 	assert_eq!(owned.len(), 1);
 	assert_eq!(owned[0].1["device_uuid"], json!(owner.to_string()));
 	assert_eq!(owned[0].1["entry_uuid"], json!(root_uuid.to_string()));
@@ -1111,15 +1086,17 @@ async fn locations_sync_as_device_owned_state_and_delete_their_tree() {
 		query_device_state("location", Some(other), None, None, 10, conn.clone())
 			.await
 			.unwrap()
+			.records
 			.is_empty()
 	);
 	let since = stored.updated_at - Duration::seconds(1);
 	assert_eq!(
-		query_device_state("location", None, Some(since), None, 10, conn.clone())
+		query_device_state("location", None, Some(since), None, 1, conn.clone())
 			.await
 			.unwrap()
-			.len(),
-		1
+			.next,
+		Some((stored.updated_at, location_uuid)),
+		"a full page can have another one after it"
 	);
 	assert!(query_device_state(
 		"location",
@@ -1131,6 +1108,7 @@ async fn locations_sync_as_device_owned_state_and_delete_their_tree() {
 	)
 	.await
 	.unwrap()
+	.records
 	.is_empty());
 	assert_eq!(
 		batch_lookup_ids_by_uuids("location", [location_uuid].into(), conn.clone())
@@ -1318,4 +1296,36 @@ async fn entry_state_with_a_field_of_the_wrong_type_is_rejected() {
 		(stored.name.as_str(), stored.size, stored.inode),
 		("report", 2048, Some(77))
 	);
+}
+
+/// A device that was not updated yet still sends the text that its OCR made up.
+#[tokio::test]
+async fn the_placeholder_of_an_older_peer_does_not_come_back() {
+	let dir = TempDir::new().unwrap();
+	let db = create_library(&dir).await;
+	let conn = Arc::new(db.conn().clone());
+	let placeholder = "[OCR placeholder - tesseract integration needed for a.png]";
+	for (id, text, kept) in [
+		(1, json!(placeholder), None),
+		(2, json!("Total: 12.40"), Some("Total: 12.40")),
+		(3, Value::Null, None),
+	] {
+		let uuid = Uuid::from_u128(id);
+		let payload = json!({
+			"uuid": uuid, "content_hash": format!("hash {id}"), "kind_id": 1, "total_size": 5,
+			"text_content": text,
+		});
+		for _ in 0..2 {
+			apply::<content_identity::Model>(&conn, uuid, ChangeType::Insert, payload.clone())
+				.await
+				.unwrap();
+		}
+		let row = content_identity::Entity::find()
+			.filter(content_identity::Column::Uuid.eq(uuid))
+			.one(conn.as_ref())
+			.await
+			.unwrap()
+			.unwrap();
+		assert_eq!(row.text_content.as_deref(), kept);
+	}
 }

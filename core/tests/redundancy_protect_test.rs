@@ -171,7 +171,11 @@ impl Lab {
 	///
 	/// `files` go to Photos before it is indexed.
 	async fn new(files: &[(&str, &[u8])]) -> Result<Self> {
-		Self::with_disks(files, &[("a", Some("disk-a")), ("b", Some("disk-b"))]).await
+		Self::with_disks(
+			files,
+			&[("a", Some("v2:sdisk-a")), ("b", Some("v2:sdisk-b"))],
+		)
+		.await
 	}
 
 	/// The location on disk `a` is Photos. Every other disk is a location with its name, `b` is
@@ -248,7 +252,7 @@ impl Lab {
 		}
 		db.execute_unprepared(
 			"CREATE TRIGGER IF NOT EXISTS keep_disk AFTER UPDATE OF physical_disk ON volumes \
-			 WHEN OLD.physical_disk LIKE 'disk-%' AND NEW.physical_disk IS NULL \
+			 WHEN OLD.physical_disk LIKE 'v2:%' AND NEW.physical_disk IS NULL \
 			 BEGIN UPDATE volumes SET physical_disk = OLD.physical_disk WHERE id = NEW.id; END",
 		)
 		.await?;
@@ -550,10 +554,10 @@ async fn a_preview_and_a_run_protect_what_is_on_one_disk() -> Result<()> {
 			("empty.txt", b""),
 		],
 		&[
-			("a", Some("disk-a")),
-			("b", Some("disk-b")),
+			("a", Some("v2:sdisk-a")),
+			("b", Some("v2:sdisk-b")),
 			// Another partition of the first disk, and a disk that hides its identity.
-			("partition", Some("disk-a")),
+			("partition", Some("v2:sdisk-a")),
 			("unknown", None),
 		],
 	)

@@ -7,11 +7,13 @@
 pub mod activity;
 pub mod backfill;
 pub mod dependency;
+pub(crate) mod full_state;
 pub mod metrics;
 pub mod peer;
 pub mod protocol_handler;
 pub mod retry_queue;
 pub mod state;
+mod waiting;
 
 // No longer need SyncLogDb in leaderless architecture
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -334,6 +336,48 @@ impl SyncService {
 			});
 	}
 
+	/// Asks a device for its whole state, not only for what is newer.
+	///
+	/// A device that just got access may have changed something long before the
+	/// latest change that is known here. The normal catch-up starts after that
+	/// one and would miss it.
+	pub async fn fetch_everything_from(&self, peer: Uuid) -> anyhow::Result<()> {
+		let first_sync = !self.peer_sync.state().await.is_ready();
+		let limit = std::time::Duration::from_secs(600);
+		tokio::time::timeout(limit, async {
+			while !self.peer_sync.state().await.is_ready() {
+				tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+			}
+		})
+		.await?;
+		// The first sync of a library asks one device for everything. With a single
+		// partner, that was this one.
+		if first_sync && reachable_sync_partners(&self.peer_sync).await? == [peer] {
+			return Ok(());
+		}
+		{
+			let mut state = self.peer_sync.state.write().await;
+			*state = DeviceSyncState::CatchingUp { buffered_count: 0 };
+		}
+		let result = self.backfill_manager.catch_up_from_peer(peer, None).await;
+		self.peer_sync.finish_catch_up(peer, "access_started").await;
+		result
+	}
+
+	/// Asks a device for what it changed since the last answer that came from it.
+	///
+	/// For a library that could not sync for a while, although the connection never
+	/// broke. The sync loop would do the same, up to a minute later. While the first
+	/// sync still runs there is nothing to add to it.
+	pub async fn catch_up_with(&self, peer: Uuid) -> anyhow::Result<()> {
+		if !self.peer_sync.state().await.is_ready() {
+			return Ok(());
+		}
+		let watermarks = self.peer_sync.get_all_watermarks_for_peer(peer).await?;
+		let oldest = watermarks.into_iter().map(|(_, at)| at).min();
+		self.backfill_manager.catch_up_from_peer(peer, oldest).await
+	}
+
 	/// Main sync loop (spawned as background task)
 	///
 	/// This is the orchestration layer that:
@@ -477,6 +521,9 @@ impl SyncService {
 							last_catch_up.retain(|peer, _| {
 								reachable.contains(peer) || !now_reachable.contains(peer)
 							});
+							for gone in reachable.iter().filter(|peer| !now_reachable.contains(peer)) {
+								peer_sync.set_caught_up(*gone, false);
+							}
 							reachable = now_reachable.to_vec();
 							match partners {
 								Ok(partners) if !partners.is_empty() => {
@@ -494,7 +541,10 @@ impl SyncService {
 											.unwrap_or_default();
 
 										// Determine if we need to sync with this peer
-										let last = last_catch_up.get(&partner_id).map(|at| at.elapsed());
+										let last = last_catch_up
+											.get(&partner_id)
+											.filter(|_| peer_sync.is_caught_up(partner_id))
+											.map(|at| at.elapsed());
 										let needs_sync = match last {
 											None => {
 												debug!(peer = %partner_id, "Not caught up with this peer since it connected, needs catch-up");
@@ -715,6 +765,10 @@ impl SyncService {
 			.all(peer_sync.db().as_ref())
 			.await?;
 		peer_sync.peer_log().retain_receipts(&members).await?;
+		// The next full comparison gives a device that was away for longer everything again.
+		let days = config.retention.peer_log_max_retention_days;
+		let away_since = crate::timestamp::Timestamp::now() - ::time::Duration::days(days.into());
+		peer_sync.peer_log().give_up_waiting(away_since).await?;
 		let pruned_peer_log = peer_sync.peer_log().prune_acked().await.unwrap_or(0);
 
 		if pruned_tombstones > 0 || pruned_peer_log > 0 {

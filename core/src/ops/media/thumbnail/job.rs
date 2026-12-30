@@ -1,9 +1,10 @@
 //! Thumbnail generation job implementation
 
 use crate::{
-	infra::job::prelude::*,
+	domain::ContentKind,
+	infra::{db::begin_write, job::prelude::*},
 	ops::{
-		media::request_key,
+		media::{formats, request_key, source},
 		sidecar::types::{SidecarKind, SidecarStatus, SidecarVariant},
 	},
 };
@@ -127,6 +128,15 @@ pub struct ThumbnailProgress {
 
 impl JobProgress for ThumbnailProgress {}
 
+/// Where the bytes of a file come from.
+enum Source {
+	Local {
+		path: std::path::PathBuf,
+		extension: Option<String>,
+	},
+	Cloud,
+}
+
 /// Thumbnail generation job
 #[derive(Debug, Serialize, Job)]
 pub struct ThumbnailJob {
@@ -216,6 +226,7 @@ impl From<ThumbnailOutput> for JobOutput {
 			generated_count: output.stats.generated_count,
 			skipped_count: output.stats.skipped_count,
 			error_count: output.stats.error_count,
+			missing_count: output.stats.missing_count,
 			total_size_bytes: output.stats.thumbnails_size_bytes,
 		}
 	}
@@ -278,22 +289,6 @@ impl JobHandler for ThumbnailJob {
 			ctx.log(format!(
 				"Progress: {} generated, {} skipped, {} errors",
 				state.stats.generated_count, state.stats.skipped_count, state.stats.error_count
-			));
-		}
-		Ok(())
-	}
-
-	async fn on_pause(&mut self, ctx: &JobContext<'_>) -> JobResult {
-		ctx.log("Pausing thumbnail generation job - state will be preserved");
-		Ok(())
-	}
-
-	async fn on_cancel(&mut self, ctx: &JobContext<'_>) -> JobResult {
-		ctx.log("Cancelling thumbnail generation job");
-		if let Some(state) = &self.state {
-			ctx.log(format!(
-				"Generated {} thumbnails before cancellation",
-				state.stats.generated_count
 			));
 		}
 		Ok(())
@@ -362,27 +357,27 @@ impl ThumbnailJob {
 		let library = ctx.library();
 		let db = library.db().conn();
 
-		// Build query for entries with content
-		let mut query = entry::Entity::find()
-			.find_also_related(content_identity::Entity)
-			.filter(content_identity::Column::Uuid.is_not_null());
-
-		// Filter by specific entry UUIDs if provided
-		if let Some(ref ids) = entry_ids {
-			query = query.filter(entry::Column::Uuid.is_in(ids.clone()));
+		let mut results = Vec::new();
+		for ids in source::parts(entry_ids.as_deref()) {
+			// 0 = File
+			let mut query = entry::Entity::find()
+				.find_also_related(content_identity::Entity)
+				.filter(content_identity::Column::Uuid.is_not_null())
+				.filter(entry::Column::Kind.eq(0));
+			if let Some(ids) = ids {
+				query = query.filter(entry::Column::Uuid.is_in(ids.iter().copied()));
+			}
+			results.extend(
+				query
+					.all(db)
+					.await
+					.map_err(|e| JobError::execution(format!("Database query failed: {}", e)))?,
+			);
 		}
-
-		// Filter by file kind (0 = File) and supported extensions
-		// TODO: Add proper MIME type support to Entry model
-		query = query
-			.filter(entry::Column::Kind.eq(0)) // Only files
-			.order_by_desc(entry::Column::Size);
-
-		// Execute query
-		let results = query
-			.all(db)
-			.await
-			.map_err(|e| JobError::execution(format!("Database query failed: {}", e)))?;
+		results.sort_by_key(|(entry, _)| std::cmp::Reverse(entry.size));
+		if let Some(ids) = entry_ids {
+			state.stats.missing_count = source::count_gone(db, ids).await? as u64;
+		}
 
 		ctx.log(format!(
 			"Query returned {} entries with potential content",
@@ -401,6 +396,8 @@ impl ThumbnailJob {
 			.await
 			.map_err(|e| JobError::execution(format!("Cannot read sidecar records: {e}")))?;
 
+		let formats = formats::of(&SidecarKind::Thumb)
+			.ok_or_else(|| JobError::execution("This build makes no thumbnails"))?;
 		let mut skipped_no_content = 0;
 		let mut skipped_no_uuid = 0;
 
@@ -421,6 +418,13 @@ impl ThumbnailJob {
 					continue;
 				}
 			};
+
+			let kind = ContentKind::try_from(content.kind_id).unwrap_or(ContentKind::Unknown);
+			let extension = entry_model.extension.as_deref();
+			if !formats.cover(extension, kind, entry_model.size as u64) {
+				state.record_skipped();
+				continue;
+			}
 
 			// Get full path for this entry
 			use crate::ops::indexing::PathResolver;
@@ -549,19 +553,38 @@ impl ThumbnailJob {
 				.iter()
 				.map(|entry| Self::generate_thumbnails_for_entry_static(entry, config, ctx))
 				.collect();
+			// Stop feeding the buffer first. Dropping a blocking decoder would detach it
+			// with the source still open, so let just the active workers finish.
+			let mut interrupted = false;
 			let results: Vec<_> = futures::stream::iter(tasks)
+				.take_until(async {
+					ctx.interrupted().await;
+					interrupted = true;
+				})
 				.buffered(workers)
 				.collect()
 				.await;
+			if interrupted {
+				return Err(JobError::Interrupted);
+			}
+			ctx.check_interrupt().await?;
 
 			// Process results
 			for (entry, result) in batch.iter().zip(results.iter()) {
 				match result {
-					// Another job made them first, or the file type has no thumbnails.
-					Ok(0) => state.record_skipped(),
-					Ok(thumbnail_size) => {
+					// Another job made them first.
+					Ok(Some(0)) => state.record_skipped(),
+					Ok(Some(thumbnail_size)) => {
 						state.record_generated(*thumbnail_size);
 						ctx.log_debug(format!("Generated thumbnail for {}", entry.relative_path));
+					}
+					Ok(None) => {
+						state.stats.missing_count += 1;
+						ctx.log(format!(
+							"Skipped {}: this device can read no copy of it now",
+							entry.relative_path
+						));
+						Self::give_up(entry, config, &sidecar_manager, ctx).await;
 					}
 					Err(e) => {
 						let error_msg = format!(
@@ -572,16 +595,7 @@ impl ThumbnailJob {
 						ctx.add_non_critical_error(crate::infra::job::error::JobError::execution(
 							error_msg,
 						));
-						for config in &config.variants {
-							sidecar_manager
-								.record_failure(
-									ctx.library(),
-									&entry.content_uuid,
-									&SidecarKind::Thumb,
-									&config.variant,
-								)
-								.await;
-						}
+						Self::give_up(entry, config, &sidecar_manager, ctx).await;
 					}
 				}
 			}
@@ -684,32 +698,67 @@ impl ThumbnailJob {
 			|| path.starts_with("spaces://")
 	}
 
-	/// Whether this job makes thumbnails of files with this extension.
-	pub(crate) fn supports(extension: Option<&str>) -> bool {
-		Self::mime_type(extension).is_some()
-	}
-
-	/// The type that selects the generator. `None` for files without thumbnails.
-	fn mime_type(extension: Option<&str>) -> Option<&'static str> {
-		match extension?.to_lowercase().as_str() {
-			"jpg" | "jpeg" => Some("image/jpeg"),
-			"png" => Some("image/png"),
-			"gif" => Some("image/gif"),
-			"webp" => Some("image/webp"),
-			"bmp" => Some("image/bmp"),
-			"pdf" => Some("application/pdf"),
-			#[cfg(feature = "ffmpeg")]
-			"mp4" | "mov" | "avi" | "mkv" | "webm" | "flv" | "wmv" | "m4v" => Some("video/mp4"),
-			_ => None,
+	/// Tells everyone who waits for the thumbnails of a file that this job does not make them.
+	async fn give_up(
+		entry: &ThumbnailEntry,
+		config: &ThumbnailJobConfig,
+		sidecar_manager: &crate::service::sidecar_manager::SidecarManager,
+		ctx: &JobContext<'_>,
+	) {
+		for variant in &config.variants {
+			sidecar_manager
+				.record_failure(
+					ctx.library(),
+					&entry.content_uuid,
+					&SidecarKind::Thumb,
+					&variant.variant,
+				)
+				.await;
 		}
 	}
 
-	/// Generate thumbnails for a single entry
+	/// The file to read for an entry: a copy on this device, or else the entry itself when it is
+	/// in a cloud. `None` when there is neither.
+	async fn source_of(
+		entry: &ThumbnailEntry,
+		ctx: &JobContext<'_>,
+	) -> Result<Option<Source>, sea_orm::DbErr> {
+		use crate::infra::db::entities::{content_identity, entry as entries};
+		use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+
+		let db = ctx.library_db();
+		let Some(content) = content_identity::Entity::find()
+			.filter(content_identity::Column::Uuid.eq(entry.content_uuid))
+			.one(db)
+			.await?
+		else {
+			return Ok(None);
+		};
+		let wanted = entries::Entity::find()
+			.filter(entries::Column::Uuid.eq(entry.entry_id))
+			.one(db)
+			.await?;
+		let wanted_id = wanted.as_ref().map(|wanted| wanted.id);
+		let copy = source::find_for(ctx.library(), &SidecarKind::Thumb, content.id, wanted_id);
+		if let Some(copy) = copy.await? {
+			return Ok(Some(Source::Local {
+				path: copy.path,
+				extension: copy.entry.extension,
+			}));
+		}
+		Ok(
+			(wanted.is_some() && Self::is_cloud_path(&entry.relative_path))
+				.then_some(Source::Cloud),
+		)
+	}
+
+	/// Makes the thumbnails of a single entry and says how many bytes they have, or `None` when
+	/// there is nothing to make them of.
 	async fn generate_thumbnails_for_entry_static(
 		entry: &ThumbnailEntry,
 		config: &ThumbnailJobConfig,
 		ctx: &JobContext<'_>,
-	) -> ThumbnailResult<u64> {
+	) -> ThumbnailResult<Option<u64>> {
 		use super::generator::ThumbnailGenerator;
 		use super::utils::ThumbnailUtils;
 
@@ -721,20 +770,28 @@ impl ThumbnailJob {
 			.await
 			.ok_or_else(|| ThumbnailError::other("SidecarManager not available"))?;
 
-		// Skip files with unsupported extensions
-		let Some(mime_type) = Self::mime_type(entry.extension.as_deref()) else {
-			return Ok(0);
+		let source = Self::source_of(entry, ctx)
+			.await
+			.map_err(|e| ThumbnailError::other(format!("Cannot look for the file: {e}")))?;
+		let Some(source) = source else {
+			return Ok(None);
 		};
-
-		// Create appropriate generator for the file type
-		let generator = ThumbnailGenerator::for_mime_type(mime_type)?;
-
-		// Check if this is a cloud path or local path
-		let is_cloud = Self::is_cloud_path(&entry.relative_path);
+		let extension = match &source {
+			Source::Local { extension, .. } => extension.clone(),
+			Source::Cloud => entry.extension.clone(),
+		};
+		// FFmpeg looks into the file. The other generators go by its name.
+		let generator = if entry.content_kind_id == ContentKind::Video as i32 {
+			ThumbnailGenerator::for_mime_type("video/mp4")?
+		} else {
+			ThumbnailGenerator::for_mime_type(extension.as_deref().unwrap_or_default())?
+		};
 
 		// For cloud files, download to temp file. For local files, use direct path
 		let (source_path, temp_file): (std::path::PathBuf, Option<tempfile::NamedTempFile>) =
-			if is_cloud {
+			if let Source::Local { path, .. } = source {
+				(path, None)
+			} else {
 				// Cloud path - need to download via volume backend
 				let volume_manager = ctx.volume_manager().ok_or_else(|| {
 					ThumbnailError::other("VolumeManager not available for cloud file")
@@ -771,7 +828,7 @@ impl ThumbnailJob {
 
 				// Write to temporary file
 				let mut temp = sidecar_manager
-					.scratch_file(&library.id())
+					.scratch_file(&library.id(), extension.as_deref())
 					.await
 					.map_err(|e| {
 						ThumbnailError::other(format!("Failed to create temp file: {}", e))
@@ -792,15 +849,6 @@ impl ThumbnailJob {
 				));
 
 				(temp_path, Some(temp))
-			} else {
-				// Local path - use direct filesystem access
-				let source_path = library.path().join(&entry.relative_path);
-
-				if !source_path.exists() {
-					return Err(ThumbnailError::FileNotFound(entry.relative_path.clone()));
-				}
-
-				(source_path, None)
 			};
 
 		let mut total_thumbnail_size = 0u64;
@@ -869,17 +917,24 @@ impl ThumbnailJob {
 								ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set,
 							};
 
+							// Both writes or none: a cancel can drop this job between them, and
+							// a row without its link would stay in the way of the next job.
+							let Ok(txn) = begin_write(db).await else {
+								// The thumbnails are stored.
+								return Ok(Some(total_thumbnail_size));
+							};
 							// Insert image media data
-							if let Ok(inserted) = image_data.insert(db).await {
+							if let Ok(inserted) = image_data.insert(&txn).await {
 								// Update content identity with FK
 								if let Ok(Some(content)) = content_identity::Entity::find()
 									.filter(content_identity::Column::Uuid.eq(entry.content_uuid))
-									.one(db)
+									.one(&txn)
 									.await
 								{
 									let mut active: content_identity::ActiveModel = content.into();
 									active.image_media_data_id = Set(Some(inserted.id));
-									let _ = active.update(db).await;
+									let _ = active.update(&txn).await;
+									let _ = txn.commit().await;
 
 									ctx.log(format!(
 										"Extracted image metadata for {}",
@@ -908,20 +963,27 @@ impl ThumbnailJob {
 									ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set,
 								};
 
+								// Both writes or none: a cancel can drop this job between them, and
+								// a row without its link would stay in the way of the next job.
+								let Ok(txn) = begin_write(db).await else {
+									// The thumbnails are stored.
+									return Ok(Some(total_thumbnail_size));
+								};
 								// Insert video media data
-								if let Ok(inserted) = video_data.insert(db).await {
+								if let Ok(inserted) = video_data.insert(&txn).await {
 									// Update content identity with FK
 									if let Ok(Some(content)) = content_identity::Entity::find()
 										.filter(
 											content_identity::Column::Uuid.eq(entry.content_uuid),
 										)
-										.one(db)
+										.one(&txn)
 										.await
 									{
 										let mut active: content_identity::ActiveModel =
 											content.into();
 										active.video_media_data_id = Set(Some(inserted.id));
-										let _ = active.update(db).await;
+										let _ = active.update(&txn).await;
+										let _ = txn.commit().await;
 
 										ctx.log(format!(
 											"Extracted video metadata for {}",
@@ -951,20 +1013,27 @@ impl ThumbnailJob {
 									ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set,
 								};
 
+								// Both writes or none: a cancel can drop this job between them, and
+								// a row without its link would stay in the way of the next job.
+								let Ok(txn) = begin_write(db).await else {
+									// The thumbnails are stored.
+									return Ok(Some(total_thumbnail_size));
+								};
 								// Insert audio media data
-								if let Ok(inserted) = audio_data.insert(db).await {
+								if let Ok(inserted) = audio_data.insert(&txn).await {
 									// Update content identity with FK
 									if let Ok(Some(content)) = content_identity::Entity::find()
 										.filter(
 											content_identity::Column::Uuid.eq(entry.content_uuid),
 										)
-										.one(db)
+										.one(&txn)
 										.await
 									{
 										let mut active: content_identity::ActiveModel =
 											content.into();
 										active.audio_media_data_id = Set(Some(inserted.id));
-										let _ = active.update(db).await;
+										let _ = active.update(&txn).await;
+										let _ = txn.commit().await;
 
 										ctx.log(format!(
 											"Extracted audio metadata for {}",
@@ -986,7 +1055,7 @@ impl ThumbnailJob {
 		// Temp file (if any) is automatically cleaned up when dropped here
 		drop(temp_file);
 
-		Ok(total_thumbnail_size)
+		Ok(Some(total_thumbnail_size))
 	}
 }
 

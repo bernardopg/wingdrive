@@ -22,31 +22,25 @@ pub use processor::SpeechToTextProcessor;
 use anyhow::{Context, Result};
 use std::path::Path;
 use std::sync::Arc;
+#[cfg(feature = "speech-to-text")]
+use tokio_util::sync::CancellationToken;
 
-/// Transcribe audio/video to text using whisper
+/// Transcribe audio/video to text using the Whisper model in the file `model_path`
 #[cfg(feature = "speech-to-text")]
 pub async fn transcribe_audio_file(
 	source_path: &Path,
-	model: &str,
+	model_path: &Path,
 	language: Option<&str>,
-	data_dir: &Path,
 ) -> Result<String> {
 	use tokio::task::spawn_blocking;
 
 	let source = source_path.to_path_buf();
-	let model_name = model.to_string();
+	let model_path = model_path.to_path_buf();
 	let lang = language.map(|s| s.to_string());
 
-	// Get model path from data directory
-	let model_path = crate::ops::models::get_whisper_models_dir(data_dir)
-		.join(format!("ggml-{}.bin", model_name));
-
-	if !model_path.exists() {
-		anyhow::bail!(
-			"Whisper model not found: {}. Please download it first.",
-			model_path.display()
-		);
-	}
+	let stop = CancellationToken::new();
+	// A cancelled job drops this future. Whisper asks for it at each step of the model.
+	let _stop_on_drop = stop.clone().drop_guard();
 
 	// Run whisper in blocking task (CPU/GPU intensive)
 	spawn_blocking(move || {
@@ -61,6 +55,9 @@ pub async fn transcribe_audio_file(
 
 		// Load and convert audio to 16kHz mono f32 samples
 		let audio_data = load_audio_samples(&source)?;
+		if stop.is_cancelled() {
+			anyhow::bail!("Cancelled");
+		}
 
 		// Set up transcription params
 		let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
@@ -72,6 +69,11 @@ pub async fn transcribe_audio_file(
 		params.set_print_special(false);
 		params.set_print_realtime(false);
 		params.set_print_timestamps(true);
+		// SAFETY: `is_cancelled` only reads the token, and `stop` outlives the call of `full`.
+		unsafe {
+			params.set_abort_callback(Some(is_cancelled));
+			params.set_abort_callback_user_data(std::ptr::from_ref(&stop).cast_mut().cast());
+		}
 
 		// Run transcription
 		let mut state = ctx
@@ -95,6 +97,17 @@ pub async fn transcribe_audio_file(
 		Ok(srt)
 	})
 	.await?
+}
+
+/// Tells Whisper whether to stop. The safe setter of whisper-rs 0.16 does not work: it reads
+/// its closure through a pointer to something else.
+///
+/// # Safety
+/// `token` has to point to a `CancellationToken`.
+#[cfg(feature = "speech-to-text")]
+unsafe extern "C" fn is_cancelled(token: *mut std::ffi::c_void) -> bool {
+	// SAFETY: the caller sees to it.
+	unsafe { (*token.cast::<CancellationToken>()).is_cancelled() }
 }
 
 /// Load audio file and convert to 16kHz mono f32 samples required by Whisper
@@ -130,19 +143,6 @@ fn format_srt_timestamp(seconds: f64) -> String {
 	let millis = ((seconds % 1.0) * 1000.0).floor() as u32;
 
 	format!("{:02}:{:02}:{:02},{:03}", hours, minutes, secs, millis)
-}
-
-/// Check if a file type supports speech-to-text based on content kind
-pub fn is_speech_supported(mime_type: &str, registry: &crate::filetype::FileTypeRegistry) -> bool {
-	use crate::domain::ContentKind;
-
-	if let Some(file_type) = registry.get_by_mime(mime_type) {
-		// Speech-to-text supported for audio and video
-		matches!(file_type.category, ContentKind::Audio | ContentKind::Video)
-	} else {
-		// Fallback to direct MIME check
-		mime_type.starts_with("audio/") || mime_type.starts_with("video/")
-	}
 }
 
 /// Get audio duration in seconds using ffprobe (public for job progress estimation)

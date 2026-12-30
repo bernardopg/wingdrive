@@ -12,6 +12,15 @@ wing network sync setup "iPhone" --library Photos
 wing network sync setup "iPhone" --action join --remote-library "Phone Photos"
 ```
 
+Sharing gives the other device access as an editor, and its copy of the library is there at once. To join a library of the other device, somebody has to [give this device access](/docs/core/library-access) there first:
+
+```bash
+# On the device that has the library
+wing access grant "Laptop" --library "Phone Photos"
+```
+
+Without it, `libraries` finds nothing and `join` says that the device gives no access. A library that is on several devices since an earlier version needs a manager before it can be shared, see `wing access manage --help`.
+
 The rest of this page covers `wing library sync-setup`, which takes IDs.
 
 ## Prerequisites
@@ -374,6 +383,10 @@ Solution:
 3. Verify devices can discover each other (mDNS)
 4. Retry when device comes online
 ```
+
+### "Only the computer that manages this library can change who has access"
+
+Share the library from that computer. `wing access library <NAME>` shows which one it is.
 
 ### "Library not found"
 

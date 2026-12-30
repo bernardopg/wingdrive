@@ -1052,6 +1052,133 @@ async fn a_rescan_with_a_deeper_mode_hashes_files_that_did_not_change() -> Resul
 	harness.shutdown().await
 }
 
+/// An empty folder inside a location can be what a missing disk left behind, as for the folder
+/// that a scan starts at. A folder that was deleted and created again looks the same, until a file
+/// is in it (INDEX-017).
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_empty_folder_inside_a_location_is_no_proof_until_a_file_is_in_it() -> Result<()> {
+	let harness = IndexingHarnessBuilder::new("empty_inner_folder")
+		.disable_watcher()
+		.build()
+		.await?;
+	let location = harness.create_test_location("root").await?;
+	location.write_file("a.txt", "a").await?;
+	location.write_file("sub/b.txt", "b").await?;
+	location.write_file("sub/deep/c.txt", "c").await?;
+	let handle = location.index("Root", IndexMode::Shallow).await?;
+	let sub = handle.path.join("sub");
+	let empty_sub = || -> Result<()> {
+		std::fs::remove_dir_all(sub.join("deep"))?;
+		Ok(std::fs::remove_file(sub.join("b.txt"))?)
+	};
+	let all = ["a.txt", "b.txt", "c.txt", "deep", "sub"];
+
+	// A folder with another number than the indexed one. A disk can give out the old number again.
+	empty_sub()?;
+	harness
+		.library
+		.db()
+		.conn()
+		.execute_unprepared("UPDATE entries SET inode = inode + 1 WHERE name = 'sub'")
+		.await?;
+	for _ in 0..2 {
+		handle.reindex().await?;
+		assert_eq!(indexed_names(&handle).await?, all);
+	}
+	handle.write_file("sub/new.txt", "new").await?;
+	handle.reindex().await?;
+	let expected = ["a.txt", "new.txt", "sub"];
+	assert_eq!(indexed_names(&handle).await?, expected);
+
+	// The folder that was indexed is really empty.
+	std::fs::remove_file(sub.join("new.txt"))?;
+	handle.reindex().await?;
+	assert_eq!(indexed_names(&handle).await?, ["a.txt", "sub"]);
+	harness.shutdown().await
+}
+
+/// A folder sorted by type was sorted by name. It groups the files by extension, whatever its
+/// case, as a search does (SEARCH-006, INDEX-017).
+#[tokio::test]
+async fn a_listing_sorted_by_type_groups_the_extensions() -> Result<()> {
+	use wing_core::{
+		domain::WingPath,
+		infra::{api::SessionContext, query::LibraryQuery},
+		ops::{
+			files::query::directory_listing::{
+				DirectoryListingInput, DirectoryListingQuery, DirectorySortBy,
+			},
+			search::input::SortDirection,
+		},
+	};
+
+	let harness = IndexingHarnessBuilder::new("sort_by_type")
+		.disable_watcher()
+		.build()
+		.await?;
+	let location = harness.create_test_location("root").await?;
+	for file in ["b.txt", "A.TXT", "e.Jpg", "c.jpg", "d", "zoo/x", "Attic/x"] {
+		location.write_file(file, file).await?;
+	}
+	let handle = location.index("Root", IndexMode::Shallow).await?;
+	let device = harness.core.device.to_device()?;
+	let outside = tempfile::tempdir()?;
+	for file in ["b.txt", "A.TXT", "e.Jpg", "c.jpg", "d"] {
+		std::fs::write(outside.path().join(file), file)?;
+	}
+	for folder in ["zoo", "Attic"] {
+		std::fs::create_dir(outside.path().join(folder))?;
+	}
+	for (indexed, path) in [(true, handle.path.clone()), (false, outside.path().into())] {
+		for (direction, expected) in [
+			(
+				SortDirection::Asc,
+				["Attic", "zoo", "d", "c", "e", "A", "b"],
+			),
+			(
+				SortDirection::Desc,
+				["Attic", "zoo", "A", "b", "c", "e", "d"],
+			),
+		] {
+			for folders_first in [true, false] {
+				let listing = DirectoryListingQuery::from_input(DirectoryListingInput {
+					path: WingPath::local(&path),
+					folders_first: Some(folders_first),
+					limit: None,
+					include_hidden: None,
+					sort_by: DirectorySortBy::Type,
+					sort_direction: Some(direction.clone()),
+				})
+				.map_err(anyhow::Error::msg)?;
+				let session = SessionContext::device_session(device.id, device.name.clone())
+					.with_library(harness.library.id());
+				let context = harness.core.context.clone();
+				let names: Vec<_> = tokio::time::timeout(LIMIT, async {
+					loop {
+						// A folder outside the index answers with what was read so far.
+						let files = listing
+							.clone()
+							.execute(context.clone(), session.clone())
+							.await?
+							.files;
+						if files.len() == expected.len() {
+							return anyhow::Ok(files.into_iter().map(|file| file.name).collect());
+						}
+						tokio::time::sleep(Duration::from_millis(50)).await;
+					}
+				})
+				.await??;
+				assert_eq!(
+					names, expected,
+					"indexed: {indexed}, folders first: {folders_first}, {direction:?}"
+				);
+			}
+		}
+	}
+	harness.shutdown().await
+}
+
 /// The first scan of a location without policies used the built-in rules, so the next one, with
 /// the rules of the library, added or removed files that nobody had touched.
 #[tokio::test]

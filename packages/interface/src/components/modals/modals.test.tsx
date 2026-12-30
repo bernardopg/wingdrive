@@ -9,11 +9,13 @@ import {
 	fakePlatform,
 	mount,
 	openDialog,
+	run,
 	type,
 	waitFor,
 	waitForText,
 	type Answer
 } from '../../__tests__/harness';
+import {LIBRARY, libraryAccess, libraryDevice, managedLibrary, thisDevice} from '../../__tests__/accessFixtures';
 import {libraryFixture} from '../../__tests__/fixtures';
 import type {Platform} from '../../contexts/PlatformContext';
 
@@ -113,6 +115,26 @@ describe('create library', () => {
 		expect(created.mock.calls).toEqual([['library-2']]);
 	});
 
+	test('closes also when the news about the new library was lost, before or after the answer', async () => {
+		const closed = () => waitFor(() => !document.body.querySelector('[role=dialog]'), 'the dialog to close');
+		const daemon = await open({'action:libraries.create.input': {library_id: 'library-2'}});
+		await type(input('name'), 'Archive');
+		await click(button('Create Library'));
+		await waitForText('Library created');
+		await run(() => daemon.emit('Refresh'));
+		await closed();
+		cleanup();
+		const early = await open({
+			'action:libraries.create.input': () => {
+				early.emit('Refresh');
+				return {library_id: 'library-2'};
+			}
+		});
+		await type(input('name'), 'Archive');
+		await click(button('Create Library'));
+		await closed();
+	});
+
 	test('without a host method the client itself switches library', async () => {
 		const daemon = await open({'action:libraries.create.input': {library_id: 'library-2'}});
 		await type(input('name'), 'Archive');
@@ -150,8 +172,9 @@ describe('create library', () => {
 		await type(input('name'), 'Archive');
 		await click(button('Create Library'));
 		await waitFor(() => daemon.callsTo('action:libraries.create.input').length === 1, 'the create request');
-		daemon.emit({LibraryCreated: {id: 'library-2', name: 'Archive', path: '/x'}});
-		await waitFor(() => !document.body.textContent?.includes('Library Name'), 'the dialog to close');
+		await waitForText('Library created');
+		await run(() => daemon.emit({LibraryCreated: {id: 'library-2', name: 'Archive', path: '/x'}}));
+		await waitFor(() => !document.body.querySelector('[role=dialog]'), 'the dialog to close');
 	});
 });
 
@@ -284,6 +307,86 @@ describe('sync setup', () => {
 			remoteLibraryId: 'library-remote',
 			action: {type: 'joinRemoteLibrary', remoteLibraryId: 'library-remote', remoteLibraryName: 'Family'}
 		});
+	});
+
+	const share = async () => {
+		await waitForText('Homelab');
+		await click(button(/^Homelab/));
+		await waitForText('Share my library to this device');
+		await click(byText('Share my library to this device').closest('button')!);
+	};
+	const refuse = (reason: string): Answer => () => {
+		throw new Error(reason);
+	};
+
+	test('sharing says that it gives "Can edit", and what the first share means', async () => {
+		await open({[LIBRARY]: libraryAccess({devices: [thisDevice]})});
+		await share();
+		expect(document.body.textContent).toContain('What it may do:Can edit');
+		expect(document.body.textContent).toContain('Homelab gets a copy of this library and “Can edit”');
+		await waitForText('this computer starts to manage it');
+		expect(document.body.textContent).toContain('nobody can change it');
+	});
+
+	test('a library that is managed already has no warning about it', async () => {
+		await open({[LIBRARY]: managedLibrary()});
+		await share();
+		await waitForText('gets a copy of this library');
+		expect(document.body.textContent).not.toContain('starts to manage it');
+	});
+
+	test('an open question on the other device is a wait and not a failure, and it ends by itself', async () => {
+		const {daemon} = await open({
+			[LIBRARY]: managedLibrary({devices: [thisDevice]}),
+			'action:network.sync_setup.input': refuse('Internal error: Remote device failed to create library: Waiting for an answer on the other device')
+		});
+		await share();
+		await click(button('Confirm & Setup Sync'));
+		await waitForText('Waiting for an answer on Homelab');
+		expect(document.body.textContent).toContain('Open WingDrive on Homelab and answer the question there.');
+		expect(document.body.textContent).not.toContain('Sync setup failed');
+		expect(document.querySelector('[role=alert]')).toBeNull();
+		daemon.answer(LIBRARY, managedLibrary({devices: [thisDevice, libraryDevice({device_id: 'device-homelab', name: 'Homelab', role: 'editor'})]}));
+		await run(() => daemon.emit({AccessChanged: {library_id: 'library-1', device_id: null}}));
+		await waitForText('Sync setup complete!');
+	});
+
+	test('a device that takes nothing says where to change that', async () => {
+		await open({'action:network.sync_setup.input': refuse('Internal error: Remote device failed to create library: Access denied')});
+		await share();
+		await click(button('Confirm & Setup Sync'));
+		await waitForText('Homelab does not take a library from this device, or it is offline.');
+		await click(button('Close'));
+		await waitFor(() => !document.querySelector('[role=dialog]'), 'the dialog to close');
+	});
+
+	test('a library without a manager leads to the choice', async () => {
+		await open({
+			[LIBRARY]: libraryAccess(),
+			'action:network.sync_setup.input': refuse("Permission denied for action 'access': This library is also on other devices and nobody manages it yet. Name this computer as its manager first, with `wing access manage`")
+		});
+		await share();
+		await click(button('Confirm & Setup Sync'));
+		await waitForText('First choose who manages it.');
+		expect(document.body.textContent).not.toContain('wing access');
+		await click(button('Choose who manages it'));
+		await waitForText('Who manages “Photos”?');
+	});
+
+	test('any other failure keeps its reason', async () => {
+		await open({'action:network.sync_setup.input': refuse('Internal error: disk full')});
+		await share();
+		await click(button('Confirm & Setup Sync'));
+		await waitForText('Sync setup failed');
+		expect(document.body.textContent).toContain('disk full');
+	});
+
+	test('a device that shows no library says what to do there', async () => {
+		await open({'query:network.sync_setup.discover': {libraries: [], isOnline: true}});
+		await waitForText('Homelab');
+		await click(button(/^Homelab/));
+		await waitForText('Homelab shows this device no library yet.');
+		expect(document.body.textContent).toContain('choose there what this device may see');
 	});
 
 	test('back returns from the action list to the device list', async () => {

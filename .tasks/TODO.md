@@ -2,7 +2,7 @@
 
 Use the [milestone progress table](ROADMAP.md#progress) for totals and the [sprint calendar](ROADMAP.md#sprint-calendar) for dates. Change status and priority in each task. The board reads those fields directly.
 
-This list has open work only, in the order of the [current sprint](sprints/S08.md) and the next three. Updated 2026-12-27.
+This list has open work only, in the order of the [current sprint](sprints/S08.md) and the next three. Updated 2026-12-30. See the [December audit](AUDIT.md#december-integration-2026-12-30) for work under validation.
 
 ## Finish Wingdrop on the phones (S08)
 
@@ -30,24 +30,26 @@ Use the [device matrix](../docs/ci/wingdrop-device-matrix.md).
 
 ## Protect what is already shared and copied (S10)
 
-- [SEC-012](core/SEC-012-limit-what-a-paired-device-can-ask-for.md) Limit what a paired device can ask for
 - [SEC-014](core/SEC-014-give-a-paired-device-only-what-its-owner-chose.md) Give a paired device only what its owner chose
 - [SEC-016](core/SEC-016-recover-a-library-when-its-managers-are-lost.md) Recover a library when its managers are lost
 - [FILE-015](core/FILE-015-deliver-a-delete-to-another-device.md) Deliver a delete to another device and report its result
 - [LSYNC-026](core/LSYNC-026-lose-no-change-of-a-peer-during-a-catch-up.md) Lose no change of a peer during a catch-up
-- [RED-001](core/RED-001-verified-second-copy.md) Protect a single-copy file on another volume
+- [LSYNC-030](core/LSYNC-030-send-the-whole-state-of-a-library.md) Send the whole state of a library
 
 ## Close known defects (S11)
 
 [S11](sprints/S11.md) lists the smaller ones by area.
 
-- [FILE-013](core/FILE-013-report-names-that-differ-only-in-case-when-a-folder-is-copied.md) Report names that differ only in case when a folder is copied
+- [CORE-039](core/CORE-039-address-the-right-device-when-two-share-a-slug.md) Address the right device when two of them share a slug
 - [FILE-014](core/FILE-014-never-replace-a-version-nobody-saw.md) Never replace a version that nobody saw
 - [LSYNC-028](core/LSYNC-028-merge-changes-of-one-record-field-by-field.md) Merge changes of one record field by field
+- [INDEX-017](core/INDEX-017-keep-folders-and-inner-disks-right-in-the-index.md) Keep folders and inner disks right in the index
 - [CORE-036](core/CORE-036-make-a-library-on-an-smb-share-safe-or-refuse-it.md) Make a library on an SMB share safe, or refuse it
 - [VOL-010](core/VOL-010-keep-a-location-and-its-disk-together.md) Keep a location and its disk together when a path changes
-- [CORE-035](core/CORE-035-close-the-gaps-around-opening-and-deleting-a-library.md) Close the gaps around opening and deleting a library
-- [FILE-012](core/FILE-012-count-every-file-of-a-folder-from-another-device.md) Count every file of a folder that comes from another device
-- [FILE-011](core/FILE-011-replace-a-file-with-a-folder-on-another-device.md) Replace a file with a folder on another device
+- [CORE-038](core/CORE-038-stop-needless-statistics-and-protect-libraries-from-a-reset.md) Stop needless statistics and protect shared libraries from a reset
+- [FILE-018](core/FILE-018-keep-unfinished-copies-private-and-out-of-the-index.md) Keep unfinished copies private and out of the index
+- [VOL-012](core/VOL-012-accept-a-replaced-disk-and-identify-fixed-disks-on-windows.md) Accept a replaced disk and identify fixed disks on Windows
+- [CORE-040](core/CORE-040-look-up-entries-by-path-on-one-device-only.md) Look up entries by path on one device only
+- [CLI-015](core/CLI-015-finish-the-details-of-named-instances.md) Finish the details of named instances and small CLI defects
 
 The other open tasks wait in their sprint, S10 to S19. See [AUDIT.md](AUDIT.md) before updating completion counts.

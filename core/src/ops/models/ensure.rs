@@ -23,12 +23,9 @@ pub async fn ensure_whisper_model(
 	data_dir: &Path,
 ) -> JobResult<PathBuf> {
 	let manager = WhisperModelManager::new(data_dir);
-	let model_path = manager.get_model_path(&model);
-
-	// Check if already downloaded
-	if manager.is_downloaded(&model).await {
-		debug!("Model {} already downloaded", model.display_name());
-		return Ok(model_path);
+	if let Some(path) = manager.find(&model).await {
+		debug!("Model {} is at {}", model.display_name(), path.display());
+		return Ok(path);
 	}
 
 	// Model not found - need to download
@@ -63,14 +60,9 @@ pub async fn ensure_whisper_model(
 
 	ctx.log(format!("Model {} ready", model.display_name()));
 
-	// Verify model now exists
-	if !manager.is_downloaded(&model).await {
-		return Err(JobError::execution(
-			"Model download completed but file not found".to_string(),
-		));
-	}
-
-	Ok(model_path)
+	manager.find(&model).await.ok_or_else(|| {
+		JobError::execution("Model download completed but file not found".to_string())
+	})
 }
 
 /// Wait for a job to reach a terminal state (completed, failed, or cancelled)

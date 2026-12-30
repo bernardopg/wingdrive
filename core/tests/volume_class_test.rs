@@ -278,6 +278,86 @@ mod mounted {
 	}
 
 	#[tokio::test]
+	async fn the_name_given_with_track_is_shown_sent_to_clients_and_kept() -> Result<()> {
+		if !can_mount() {
+			return Ok(());
+		}
+		let disk = Disk::new()?;
+		disk.mount("loop")?;
+		let data = TempDir::new()?;
+		let (core, library) = start(&data).await;
+		let unnamed = found(&core, &library, &disk).await?;
+		assert_eq!(unnamed["display_name"], "disk", "the name of its folder");
+
+		// `track` names it "USB", as `wing volume track --name USB` does.
+		let mut events = core.events.subscribe();
+		let volume = track(&core, &library, &disk).await?;
+		assert_eq!(volume["display_name"], "USB");
+		let mut sent = Vec::new();
+		let mut names = || {
+			while let Ok(event) = events.try_recv() {
+				if let Event::ResourceChanged { resource, .. } = event {
+					if resource["mount_point"] == json!(disk.mount_point) {
+						sent.push((resource["id"].clone(), resource["display_name"].clone()));
+					}
+				}
+			}
+			std::mem::take(&mut sent)
+		};
+		assert!(
+			names().contains(&(volume["id"].clone(), json!("USB"))),
+			"clients did not hear the name"
+		);
+
+		// A tracked volume takes another name the same way, and none keeps the one it has.
+		let method = "action:volumes.track.input";
+		for (given, expected) in [
+			(json!("Film archive"), "Film archive"),
+			(Value::Null, "Film archive"),
+		] {
+			let payload = json!({ "fingerprint": volume["fingerprint"], "display_name": given });
+			let tracked = rpc(&core, &library, method, payload).await?;
+			assert_eq!(tracked["name"], expected);
+			assert_eq!(tracked["volume_id"], volume["id"]);
+			let heard = names();
+			assert!(!heard.is_empty(), "clients did not hear the change");
+			for name in heard {
+				assert_eq!(name, (volume["id"].clone(), json!(expected)));
+			}
+			let listed = found(&core, &library, &disk).await?;
+			assert_eq!(listed["display_name"], expected);
+			assert_eq!(listed["id"], volume["id"]);
+		}
+		core.shutdown().await.unwrap();
+		drop((library, core));
+
+		let (core, library) = start(&data).await;
+		let listed = found(&core, &library, &disk).await?;
+		assert_eq!(listed["display_name"], "Film archive");
+		// Somebody changes the name in the library, as the row of a restored library does.
+		let mut events = core.events.subscribe();
+		let id: uuid::Uuid = serde_json::from_value(volume["id"].clone())?;
+		volume::Entity::update_many()
+			.col_expr(
+				volume::Column::DisplayName,
+				sea_orm::sea_query::Expr::value("Restored"),
+			)
+			.filter(volume::Column::Uuid.eq(id))
+			.exec(library.db().conn())
+			.await?;
+		core.volumes.refresh_volumes().await?;
+		let mut heard = false;
+		while let Ok(event) = events.try_recv() {
+			if let Event::ResourceChanged { resource, .. } = event {
+				heard |= resource["id"] == volume["id"] && resource["display_name"] == "Restored";
+			}
+		}
+		assert!(heard, "a refresh kept the change to itself");
+		core.shutdown().await.unwrap();
+		Ok(())
+	}
+
+	#[tokio::test]
 	async fn a_read_only_volume_is_never_written_by_the_probe() -> Result<()> {
 		if !can_mount() {
 			return Ok(());

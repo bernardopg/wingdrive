@@ -91,12 +91,10 @@ export function AudioPlayer({ src, file }: AudioPlayerProps) {
 
 		const extension =
 			srtSidecar.format === "text" ? "txt" : srtSidecar.format;
-		const srtUrl = buildSidecarUrl(
-			file.content_identity.uuid,
-			srtSidecar.kind,
-			srtSidecar.variant,
-			extension,
-		);
+		const srtUrl = buildSidecarUrl(file.content_identity.uuid, {
+			...srtSidecar,
+			format: extension,
+		});
 
 		if (!srtUrl) return;
 

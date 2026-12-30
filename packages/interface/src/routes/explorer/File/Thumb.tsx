@@ -67,12 +67,7 @@ export const Thumb = memo(function Thumb({
       return null;
     }
 
-    return buildSidecarUrl(
-      file.content_identity.uuid,
-      thumbnail.kind,
-      thumbnail.variant,
-      thumbnail.format,
-    );
+    return buildSidecarUrl(file.content_identity.uuid, thumbnail);
   };
 
   // Get content kind for icon resolution

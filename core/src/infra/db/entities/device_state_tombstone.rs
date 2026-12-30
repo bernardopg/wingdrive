@@ -1,7 +1,7 @@
 //! Device state tombstone entity
 //!
 //! Tracks deletions of device-owned data (locations, entries, volumes) for sync.
-//! Uses cascading tombstones - only root UUIDs are stored, receivers cascade using entry_closure.
+//! Each deleted entry has its own. A location has one, and receivers remove its tree with it.
 
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,7 @@ pub struct Model {
 	#[sea_orm(primary_key)]
 	pub id: i32,
 	pub model_type: String, // "location", "entry", "volume"
-	pub record_uuid: Uuid,  // UUID of deleted record (root only for cascading)
+	pub record_uuid: Uuid,  // UUID of deleted record
 	pub device_id: i32,
 	pub deleted_at: crate::timestamp::Timestamp,
 }

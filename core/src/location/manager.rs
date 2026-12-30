@@ -307,13 +307,6 @@ impl LocationManager {
 			// Emit indexing started event
 			self.events.emit(Event::IndexingStarted { location_id });
 
-			// Get device_id before moving library
-			let device_id = library
-				.core_context()
-				.device_manager
-				.device_id()
-				.unwrap_or_else(|_| uuid::Uuid::nil());
-
 			match self
 				.start_indexing_with_context_and_path(
 					library,
@@ -328,13 +321,6 @@ impl LocationManager {
 						"Started indexing job {} for location '{}'",
 						job_id, display_name
 					);
-
-					// Emit job started event
-					self.events.emit(Event::JobStarted {
-						job_id: job_id.clone(),
-						job_type: "Indexing".to_string(),
-						device_id,
-					});
 
 					job_id
 				}
@@ -509,14 +495,14 @@ impl LocationManager {
 		Ok(())
 	}
 
-	/// Get device slug from device ID
+	/// What paths call the device with this ID
 	async fn get_device_slug(&self, library: &Library, device_id: i32) -> LocationResult<String> {
 		let device = entities::device::Entity::find_by_id(device_id)
 			.one(library.db().conn())
 			.await?
 			.ok_or_else(|| LocationError::Other(format!("Device {} not found", device_id)))?;
 
-		Ok(device.slug)
+		Ok(device.path_name())
 	}
 
 	/// Validate a physical filesystem path before creating a location
@@ -588,7 +574,7 @@ impl LocationManager {
 		};
 		// An outer location whose own disk is away does not scan at all.
 		if let Ok(presence) = Presence::check(library, outer.uuid, outer.path()).await {
-			if let Err(e) = presence.remember(db).await {
+			if let Err(e) = presence.remember_unread(db).await {
 				warn!("Failed to save the disks of location {}: {}", outer.uuid, e);
 			}
 		}

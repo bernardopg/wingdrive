@@ -174,7 +174,6 @@
 		"imageProcessing": "Image Processing",
 		"generateBlurhash": "Generate Blurhash",
 		"regenerateThumbnail": "Regenerate Thumbnail",
-		"extractText": "Extract Text (OCR)",
 		"videoProcessing": "Video Processing",
 		"generateThumbstrip": "Generate Thumbstrip",
 		"extractSubtitles": "Extract Subtitles",
@@ -465,8 +464,6 @@
 		"generateThumbstripsDescription": "Create video storyboard grids (5×5 grid of frames)",
 		"generateProxies": "Generate Proxies",
 		"generateProxiesDescription": "Create scrubbing proxies for videos (~8s per video)",
-		"extractText": "Extract Text (OCR)",
-		"extractTextDescription": "OCR and text extraction from images/PDFs",
 		"speechToText": "Speech to Text",
 		"speechToTextDescription": "Transcribe audio and video files"
 	},
@@ -679,6 +676,7 @@
 		"uploading_one": "Uploading {{count}} item to Google Photos ({{email}})",
 		"uploading_other": "Uploading {{count}} items to Google Photos ({{email}})",
 		"uploaded": "Uploaded to Google Photos ({{email}})",
+		"resultLost": "The upload to Google Photos ({{email}}) ended, but its result did not arrive. Some items may have failed, so check Google Photos.",
 		"failed": "Google Photos upload failed: {{error}}"
 	},
 	"cloudEdit": {

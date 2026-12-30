@@ -54,6 +54,7 @@ struct AbortAndSuspendSignalers {
 
 struct RunningTask {
 	id: TaskId,
+	worktable: Arc<TaskWorktable>,
 	kind: PendingTaskKind,
 	handle: JoinHandle<Result<(), Box<dyn Any + Send>>>,
 }
@@ -227,6 +228,14 @@ impl<E: RunError> Runner<E> {
 			return Ok(());
 		}
 
+		if let Some(current) = &self.current_task_handle {
+			if current.id == task_id {
+				trace!("Task has not returned from its pause yet, will resume it when it does");
+				current.worktable.resume_early();
+				return Ok(());
+			}
+		}
+
 		trace!("Task not found");
 		Err(SystemError::TaskNotFound(task_id))
 	}
@@ -387,10 +396,12 @@ impl<E: RunError> Runner<E> {
 		task_work_state: TaskWorkState<E>,
 	) {
 		trace!("Idle worker will process the new task");
+		let worktable = Arc::clone(&task_work_state.worktable);
 		let handle = self.spawn_task_runner(task_id, task_work_state);
 
 		self.current_task_handle = Some(RunningTask {
 			id: task_id,
+			worktable,
 			kind: task_kind,
 			handle,
 		});
@@ -836,10 +847,12 @@ impl<E: RunError> Runner<E> {
 
 			trace!(%next_task_id, ?next_task_kind, "Dispatching next task");
 
+			let worktable = Arc::clone(&task_work_state.worktable);
 			let handle = self.spawn_task_runner(next_task_id, task_work_state);
 
 			self.current_task_handle = Some(RunningTask {
 				id: next_task_id,
+				worktable,
 				kind: next_task_kind,
 				handle,
 			});
@@ -873,8 +886,23 @@ impl<E: RunError> Runner<E> {
 			}
 
 			InternalTaskExecStatus::Paused => {
-				self.paused_tasks.insert(*task_id, task_work_state);
-				trace!("Task paused");
+				let worktable = &task_work_state.worktable;
+				worktable.set_paused();
+
+				if worktable.has_canceled() {
+					// The cancel arrived while the task was busy pausing. The task does not
+					// read it any more, and whoever sent it waits for the end of the task.
+					trace!("Task was canceled while it paused");
+					self.task_kinds.remove(task_id);
+					send_cancel_task_response(task_work_state);
+				} else if worktable.take_early_resume() {
+					trace!("Task was resumed while it paused");
+					worktable.set_unpause();
+					self.tasks.push_back(task_work_state);
+				} else {
+					self.paused_tasks.insert(*task_id, task_work_state);
+					trace!("Task paused");
+				}
 			}
 
 			InternalTaskExecStatus::Canceled => {

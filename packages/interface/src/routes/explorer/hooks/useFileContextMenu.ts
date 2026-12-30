@@ -36,12 +36,13 @@ import {
 	Waveform
 } from '@phosphor-icons/react';
 import {toast} from '@wingdrive/primitives';
-import type {CloudWebLinkOutput, File} from '@wingdrive/ts-client';
+import type {CloudWebLinkOutput, File, SidecarKind} from '@wingdrive/ts-client';
 import {WIRE_METHODS, getContentKind, isVirtualFile} from '@wingdrive/ts-client';
 import {usePlatform} from '../../../contexts/PlatformContext';
 import {useLibraryMutation, useWingDriveClient} from '../../../contexts/WingDriveContext';
 import {useClipboard} from '../../../hooks/useClipboard';
 import {useContextMenu, type ContextMenuItem} from '../../../hooks/useContextMenu';
+import {useDerivatives} from '../../../hooks/useDerivatives';
 import {useOpenWith} from '../../../hooks/useOpenWith';
 import {useRefetchTagQueries} from '../../../hooks/useRefetchTagQueries';
 import {useBatchRenameDialog} from '../../../components/modals/BatchRenameModal';
@@ -70,6 +71,8 @@ import {useOpenTerminal} from './useOpenTerminal';
 import {usePasteFiles} from './usePasteFiles';
 import {revealLabel} from '../../../util/keybinds/platform';
 import {useTranslation} from '../../../i18n';
+
+const VIDEO_DERIVATIVES: SidecarKind[] = ['thumbstrip', 'thumb', 'transcript', 'proxy'];
 
 interface UseFileContextMenuProps {
 	file?: File | null;
@@ -100,7 +103,6 @@ export function useFileContextMenu({
 	const regenerateThumbnail = useLibraryMutation(
 		'media.thumbnail.regenerate'
 	);
-	const extractText = useLibraryMutation('media.ocr.extract');
 	const transcribeAudio = useLibraryMutation('media.speech.transcribe');
 	const generateThumbstrip = useLibraryMutation('media.thumbstrip.generate');
 	const generateProxy = useLibraryMutation('media.proxy.generate');
@@ -184,6 +186,8 @@ export function useFileContextMenu({
 	const capabilities = selectionCapabilities(targetFiles);
 	const hasVirtualFiles = capabilities.hasVirtual;
 	const getTargetFiles = () => capabilities.operable;
+	const {canMake} = useDerivatives();
+	const withThumbnails = () => getTargetFiles().filter((f) => canMake('thumb', f));
 
 	const localFolders = targetFiles.flatMap((f) =>
 		f.kind === 'Directory' && 'Physical' in f.wing_path
@@ -620,7 +624,8 @@ export function useFileContextMenu({
 			type: 'submenu',
 			icon: Image,
 			label: t('contextMenu.imageProcessing'),
-			condition: () => !!file && getContentKind(file) === 'image',
+			condition: () =>
+				!!file && getContentKind(file) === 'image' && canMake('thumb', file),
 			submenu: [
 				{
 					icon: Sparkle,
@@ -651,20 +656,6 @@ export function useFileContextMenu({
 							})
 						);
 					}
-				},
-				{
-					icon: TextAa,
-					label: t('contextMenu.extractText'),
-					onClick: async () => {
-						const targets = getTargetFiles();
-						await forEachTarget(targets, (f) =>
-							extractText.mutateAsync({
-								entry_uuid: f.id,
-								languages: null,
-								force: false
-							})
-						);
-					}
 				}
 			]
 		},
@@ -672,7 +663,10 @@ export function useFileContextMenu({
 			type: 'submenu',
 			icon: Video,
 			label: t('contextMenu.videoProcessing'),
-			condition: () => !!file && getContentKind(file) === 'video',
+			condition: () =>
+				!!file &&
+				getContentKind(file) === 'video' &&
+				VIDEO_DERIVATIVES.some((kind) => canMake(kind, file)),
 			submenu: [
 				{
 					icon: FilmStrip,
@@ -689,6 +683,7 @@ export function useFileContextMenu({
 					},
 					condition: () =>
 						!!file &&
+						canMake('thumbstrip', file) &&
 						!file.sidecars?.some((s) => s.kind === 'thumbstrip')
 				},
 				{
@@ -705,7 +700,9 @@ export function useFileContextMenu({
 						);
 					},
 					condition: () =>
-						!!file && !file.video_media_data?.blurhash
+						!!file &&
+						canMake('thumb', file) &&
+						!file.video_media_data?.blurhash
 				},
 				{
 					icon: Crop,
@@ -719,7 +716,8 @@ export function useFileContextMenu({
 								force: true
 							})
 						);
-					}
+					},
+					condition: () => !!file && canMake('thumb', file)
 				},
 				{
 					icon: Waveform,
@@ -733,7 +731,8 @@ export function useFileContextMenu({
 								language: null
 							})
 						);
-					}
+					},
+					condition: () => !!file && canMake('transcript', file)
 				},
 				{
 					icon: FileVideo,
@@ -748,7 +747,8 @@ export function useFileContextMenu({
 								force: false
 							})
 						);
-					}
+					},
+					condition: () => !!file && canMake('proxy', file)
 				}
 			]
 		},
@@ -756,7 +756,8 @@ export function useFileContextMenu({
 			type: 'submenu',
 			icon: Microphone,
 			label: t('contextMenu.audioProcessing'),
-			condition: () => !!file && getContentKind(file) === 'audio',
+			condition: () =>
+				!!file && getContentKind(file) === 'audio' && canMake('transcript', file),
 			submenu: [
 				{
 					icon: TextAa,
@@ -766,7 +767,7 @@ export function useFileContextMenu({
 						await forEachTarget(targets, (f) =>
 							transcribeAudio.mutateAsync({
 								entry_uuid: f.id,
-								model: 'whisper-base',
+								model: null,
 								language: null
 							})
 						);
@@ -779,24 +780,8 @@ export function useFileContextMenu({
 			icon: FileText,
 			label: t('contextMenu.documentProcessing'),
 			condition: () =>
-				!!file &&
-				file.kind === 'File' &&
-				['pdf', 'doc', 'docx'].includes(file.extension || ''),
+				!!file && getContentKind(file) === 'document' && canMake('thumb', file),
 			submenu: [
-				{
-					icon: TextAa,
-					label: t('contextMenu.extractText'),
-					onClick: async () => {
-						const targets = getTargetFiles();
-						await forEachTarget(targets, (f) =>
-							extractText.mutateAsync({
-								entry_uuid: f.id,
-								languages: null,
-								force: false
-							})
-						);
-					}
-				},
 				{
 					icon: Crop,
 					label: t('contextMenu.regenerateThumbnail'),
@@ -819,13 +804,16 @@ export function useFileContextMenu({
 			icon: Stack,
 			label: t('contextMenu.processItems', {count: selectedFiles.length}),
 			condition: () =>
-				selected && selectedFiles.length > 1 && !hasVirtualFiles,
+				selected &&
+				selectedFiles.length > 1 &&
+				!hasVirtualFiles &&
+				withThumbnails().length > 0,
 			submenu: [
 				{
 					icon: Crop,
 					label: t('contextMenu.regenerateAllThumbnails'),
 					onClick: async () => {
-						await forEachTarget(getTargetFiles(), (f) =>
+						await forEachTarget(withThumbnails(), (f) =>
 							regenerateThumbnail.mutateAsync({
 								entry_uuid: f.id,
 								variants: null,
@@ -838,7 +826,7 @@ export function useFileContextMenu({
 					icon: Sparkle,
 					label: t('contextMenu.generateBlurhashes'),
 					onClick: async () => {
-						await forEachTarget(getTargetFiles(), (f) =>
+						await forEachTarget(withThumbnails(), (f) =>
 							regenerateThumbnail.mutateAsync({
 								entry_uuid: f.id,
 								variants: null,
@@ -847,19 +835,6 @@ export function useFileContextMenu({
 						);
 					},
 					keybind: '⌘⇧B'
-				},
-				{
-					icon: TextAa,
-					label: t('contextMenu.extractText'),
-					onClick: async () => {
-						await forEachTarget(getTargetFiles(), (f) =>
-							extractText.mutateAsync({
-								entry_uuid: f.id,
-								languages: null,
-								force: false
-							})
-						);
-					}
 				}
 			]
 		},

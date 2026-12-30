@@ -37,7 +37,7 @@ const ALLOWED: Record<string, [reason: string, count: number]> = {
 	"components/GlassContextMenu.tsx": [SCRIM, 1],
 	"components/LibrarySwitcherPanel.tsx": [SCRIM, 1],
 	"components/PairingPanel.tsx": [CAMERA, 5],
-	"components/wingdrop/WingdropOfferSheet.tsx": [SCRIM, 1],
+	"components/QuestionSheet.tsx": [SCRIM, 1],
 	"screens/browse/BrowseScreen.tsx": [WING, 6],
 };
 

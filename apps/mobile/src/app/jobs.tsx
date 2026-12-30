@@ -50,7 +50,7 @@ function JobCard({ job, onPause, onResume, onCancel }: JobCardProps) {
 							{target}
 						</Text>
 					)}
-					<Text className="text-ink-dull text-sm mt-1" numberOfLines={2}>
+					<Text className="text-ink-dull text-sm mt-1" numberOfLines={isFailed ? undefined : 2}>
 						{getJobSubtext(job, t("items"))}
 					</Text>
 				</View>

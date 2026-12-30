@@ -11,6 +11,8 @@ interface ExpandableSearchButtonProps {
  onSubmit?: () => void;
 	placeholder?: string;
 	onExpandedChange?: (expanded: boolean) => void;
+	/** Opens the field, with the cursor in it, as soon as the button appears. */
+	defaultExpanded?: boolean;
 }
 
 export function ExpandableSearchButton({
@@ -20,9 +22,10 @@ export function ExpandableSearchButton({
  onSubmit,
 	placeholder,
 	onExpandedChange,
+	defaultExpanded = false,
 }: ExpandableSearchButtonProps) {
 	const { t } = useTranslation("explorer");
-	const [isExpanded, setIsExpanded] = useState(false);
+	const [isExpanded, setIsExpanded] = useState(defaultExpanded);
 	useEffect(() => onExpandedChange?.(isExpanded), [isExpanded, onExpandedChange]);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const inputRef = useRef<HTMLInputElement>(null);

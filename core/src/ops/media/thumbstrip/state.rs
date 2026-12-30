@@ -20,6 +20,10 @@ pub struct ThumbstripState {
 	pub processed: usize,
 	pub success_count: usize,
 	pub error_count: usize,
+	/// Files of which this device had no readable copy. Last, because older MessagePack
+	/// checkpoints omit it.
+	#[serde(default)]
+	pub missing_count: usize,
 }
 
 impl ThumbstripState {
@@ -30,6 +34,7 @@ impl ThumbstripState {
 			processed: 0,
 			success_count: 0,
 			error_count: 0,
+			missing_count: 0,
 		}
 	}
 }

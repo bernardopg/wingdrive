@@ -145,6 +145,8 @@ StateRequest {
 
 No version tracking needed. The owner's state is always authoritative.
 
+The owner counts a page as it reads it. A record that refers to something the owner does not have cannot be sent. It then stands in `left_out` with the reason, and does not make the page look like the last one. Both devices show it in their [sync status](#errors-in-the-sync-status), and a [reconciliation](#watermark-based-incremental-sync) keeps the copy that the receiver has.
+
 ### Log-Based Sync (Shared Resources)
 
 <Info>
@@ -173,7 +175,7 @@ A `LogPosition` has four parts:
 | --- | --- |
 | `epoch` | The run of the daemon that gave the number. Each start begins a new one |
 | `seq` | The number of the last entry that the peer has |
-| `state_seq` | What the log had dropped before the full state came. It is not missing |
+| `state_seq` | What the log had dropped when the full state began. It is not missing |
 | `deletions_after` | How far the list of deletions came, while it is not complete |
 
 The epoch covers a device that was set up again and a library that came back from a backup. Both give old numbers to new changes. The device that owns the log knows its epochs and where each of them ended:
@@ -186,17 +188,25 @@ The epoch covers a device that was set up again and a library that came back fro
 | An unknown epoch, because this log was started again | The full state and the log |
 | A position before entries that the log dropped, because the peer was put back in time after it confirmed them | The full state and the log |
 
-The full state has each record with the clock of its last change, so the receiver keeps its own version when that is newer. The rows cannot show what is gone, so a list of the deleted records follows. It has every deletion that the log dropped, over the whole life of the library, and comes in pages of the usual size. The entries of the log come after it.
+The full state has each record with the clock of its last change, so the receiver keeps its own version when that is newer. The rows cannot show what is gone, so a list of the deleted records follows. It has every deletion that the log dropped, over the whole life of the library. The entries of the log come last.
 
-Only a request without `since_hlc` gets the full state, because both sides decide from the request how large the answer may be (see [Frame limits](/docs/core/networking#frame-limits)). A peer that needs the state and sent a clock gets an empty answer with `start_over`. It then asks again with `LogCursor::Start` and no clock. This happens when the log dropped something after its position, and at the first catch-up after a device on 3.20 or older was updated.
+#### Pages of the Full State
+
+The state comes in pages of up to 10,000 records and 16 MB, one model after the other, parents before children. The rows of a model go by UUID. A record keeps that place while it changes, and every table has an index for it. `core/src/infra/sync/pages.rs` reads them in the same way for each shared model, so a new model needs no query of its own.
+
+Each answer says in `state` which models are left and which record came last. The receiver stores that with the position after each page, and its next request has both (`LogCursor::InState`). A catch-up that breaks off goes on there, also after a restart of either device.
+
+The pages are not a snapshot. While a peer reads them, the log drops nothing that it does not have, and it reads the whole log after the last page. That brings what changed or went in the meantime.
+
+A model that cannot be read fails the answer with its name and the error. The peer reports that, keeps what it has, and asks again.
+
+A device on 3.20 or older cannot ask for pages. It gets the state in one answer, up to 100,000 records of each model as before, and the sync status of the sender says what was cut. The other way round, the status says when an older device sent exactly that many.
 
 #### Size of an Answer
 
 An answer ends after the number of records that was asked for, or when its frame is full. The position is that of the last entry in the answer. `PeerLog::fill_page` measures each entry as it is sent and stops before the first one that does not fit, so no answer is cut after it got its position. `encode_answer` refuses to do that and sends an error instead.
 
-An entry that fits no answer (256 MB) would stop the log for ever. The device that has it leaves it out, logs an error with the record and its size, and goes on. The other devices keep their version of that record until the next reconciliation, whose answer has 2 GB of room for the full state, or until a smaller change.
-
-The full state is sent whole or not at all. With 100,000 full rows in each table that grows with the files, it takes 1.2 GB. A state over 2 GB is an error that names the reason, and the catch-up fails.
+An entry that fits no answer (256 MB) would stop the log for ever. The device that has it leaves it out, names it in `left_out` and goes on. The other devices keep their version of that record until a smaller change.
 
 A device moves its position only after it wrote every entry of the batch to its own disk. A change that arrives live moves the position too, if it is the next one. After a gap, the next catch-up fetches from the gap on.
 
@@ -211,6 +221,8 @@ A change that arrived but cannot be applied yet does not stop the ones after it.
 | A record it points to is missing | As soon as that record arrives, and at the next start |
 | Another error | At the next start, after a reconciliation, or after a catch-up, at most every 10 minutes |
 | Only a newer version knows the model | At the first start after the update |
+
+A row of a full state that has no clock cannot be in the log. It waits in `waiting_records`, see [Dependency Tracking](#dependency-tracking).
 
 Up to 50,000 changes and 64 MB of unknown models are kept, over all models together. Beyond that, a change is skipped and its model is marked as incomplete. The same happens when a full state has rows of an unknown model. After the update, the device then asks each peer for the full state once.
 
@@ -458,6 +470,26 @@ CREATE TABLE device_resource_watermarks (
     PRIMARY KEY (device_uuid, peer_device_uuid, resource_type)
 );
 
+-- Up to when a catch-up has fetched everything of a resource. The watermark also moves
+-- with a live change, which can be newer than one that is missing
+CREATE TABLE device_resource_progress (
+    device_uuid TEXT NOT NULL,
+    peer_device_uuid TEXT NOT NULL,
+    resource_type TEXT NOT NULL,
+    fetched_until TEXT NOT NULL,    -- RFC3339 timestamp
+    PRIMARY KEY (device_uuid, peer_device_uuid, resource_type)
+);
+
+-- Records that cannot be stored before another one arrives, and have no log here
+CREATE TABLE waiting_records (
+    model_type TEXT NOT NULL,
+    record_uuid TEXT NOT NULL,
+    missing_uuid TEXT,              -- The record it refers to
+    changed_at TEXT NOT NULL,       -- Only the latest version waits
+    change TEXT NOT NULL,           -- JSON
+    PRIMARY KEY (model_type, record_uuid)
+);
+
 -- Per-peer watermarks for shared resource incremental sync (incoming)
 -- Tracks the maximum HLC we've received from each peer, to ask a peer on 3.20 or older
 CREATE TABLE peer_received_watermarks (
@@ -481,11 +513,12 @@ CREATE TABLE backfill_checkpoints (
 );
 ```
 
-`sync.db` has no migrator. `core/src/infra/sync/log_schema.rs` upgrades it when a library opens. A log from 3.20 or older keeps its entries. Its watermarks are dropped, because they can hide changes that never came, so the first catch-up with each peer after the update fetches the full shared state once. `peer_acks` stays for a return to an older version and is not read.
+`sync.db` has no migrator. `core/src/infra/sync/log_schema.rs` upgrades it when a library opens. A log from 3.20 or older keeps its entries. Its watermarks are dropped, because they can hide changes that never came, so the first catch-up with each peer after the update fetches the full shared state and all records of the peer once. `peer_acks` stays for a return to an older version and is not read.
 
 <Note>
   The sync database stays small when every device of the library connects now and
-  then. An entry stays until each peer that ever read the log has it.
+  then. An entry stays until each peer that ever read the log has it, or was away for
+  `peer_log_max_retention_days`.
 </Note>
 
 ## Using the Sync API
@@ -746,7 +779,9 @@ This provides **O(n) targeted retry** instead of O(n²) "retry entire buffer" ap
 
 The tracker maintains a map of `missing_uuid → Vec<waiting_updates>`. When a record is successfully applied, its UUID is checked against the tracker to resolve any waiting dependents.
 
-A waiting record writes no watermark, and nothing is logged above debug level, so a dependency that never arrives is invisible: the location, and every entry under it, simply do not appear. Two rules keep that from lasting:
+The tracker lives in memory. What waits is also on disk: a shared change in the log, and a device-owned record in the `waiting_records` table of `sync.db`. The catch-up can therefore move on, and a restart loses nothing: sync tries everything that waits when it starts. The table has only the latest version of a record. A newer one that can be stored removes it first, so an old version never comes back.
+
+Nothing about a waiting record is logged above debug level, so a dependency that never arrives is invisible: the location, and every entry under it, simply do not appear. Two rules keep that from lasting:
 
 - Whoever inserts a record that another model names by UUID must sync it. `VolumeManager::ensure_volume_in_db`, which tracks a volume the first time a location on it is indexed, calls `library.sync_model` for the new volume. Until 3.9.0 it did not, so a location added on a device whose volume was not tracked yet (the usual case on Android) reached the other devices without its volume and waited there until they restarted.
 - The sync loop catches up with every connected peer once a minute, also with one that has no watermarks yet, for example a phone without locations (see [Watermark-Based Incremental Sync](#watermark-based-incremental-sync)). The catch-up asks for every device-owned record of a model without a watermark, which brings the missing record.
@@ -804,6 +839,14 @@ With its next request, Device B confirms the position. Once all peers did:
 - Log stays small
 </Step>
 </Steps>
+
+### Who Takes Part
+
+Only devices with [access](/docs/core/library-access) synchronize a library. Being listed in its `devices` table gives none. A viewer receives changes and cannot send any: records count only when they arrive over the connection of an editor or a manager, also in the answer to a request.
+
+Two devices start when both let the other one in. Each of them then asks the other for its whole state once, because it refused the changes of the time before, and the normal catch-up asks only for newer ones. A device that still waits for its user is left out, so its refusals do not hold up the others.
+
+A request about a library that the peer has no access to is answered like one about a library that is not there (`SyncMessage::Error`). Every version backs off after it.
 
 ### New Device Joins
 
@@ -961,24 +1004,24 @@ This prevents creation conflicts for system resources while allowing polymorphic
   See `core/tests/sync_realtime_test.rs` for deletion sync tests.
 </Info>
 
-**Device-owned deletions** use tombstones that sync via `StateResponse`. When you delete a location or folder with thousands of files, only the root UUID is tombstoned. Receiving devices cascade the deletion through their local tree automatically.
+**Device-owned deletions** use tombstones that sync via `StateResponse`. A location has one, and receiving devices remove its tree with it. In a deleted folder every entry has its own.
 
-A deletion also goes out in real time. `sync_model`, `sync_model_with_db` and `sync_models_batch` with `ChangeType::Delete` on a device-owned model record a tombstone and broadcast a `StateChange` whose data is `{"uuid": ..., "_deleted": true}` (`registry::deletion_state`); receivers route it to the model's `apply_deletion` instead of an upsert (`registry::apply_state`). The real-time path matters because applying a real-time change moves the per-resource watermark to its timestamp: a deletion or update that was not broadcast fell behind the watermark and no catch-up fetched it again. Updates to entries (a file that grew, new dates) are broadcast for the same reason, from the watcher and from rescans. A broadcast sends only to partners with a live connection (`PeerSync::queue_for_unreachable`); a message for a paired device that is offline goes straight to the retry queue. Each broadcast waits for its slowest partner, so waiting out the message timeout of an offline device held back every change for all the others. Backfill and catch-up pick only partners with a live connection (`reachable_sync_partners`): catch-up handles one peer per pass, and an offline peer first in the list failed every pass, never got marked as done and kept the others in backoff. A device never buffers its own changes, shared or device-owned, while it backfills or catches up: draining the buffer applies updates as if a peer sent them, and its own were dropped as duplicates of what its log already held. The retry queue hands out due messages once (`RetryQueue::get_ready`), takes failures back with backoff (`requeue`) and sends each device's messages in its own lane. When the watcher hashes a new file, it sends the new mime type and content identity before the entry that points to them, in the order the indexing job uses (`DatabaseAdapter::sync_content_link`). A receiver holds an entry whose content identity it lacks until that record arrives, so an entry sent without its content identity never applied there, and neither did any later change to it.
+A deletion also goes out in real time. `sync_model`, `sync_model_with_db` and `sync_models_batch` with `ChangeType::Delete` on a device-owned model record a tombstone and broadcast a `StateChange` whose data is `{"uuid": ..., "_deleted": true}` (`registry::deletion_state`); receivers route it to the model's `apply_deletion` instead of an upsert (`registry::apply_state`). The real-time path matters because applying a real-time change moves the progress of the resource to its timestamp while the device is caught up: a deletion or update that was not broadcast falls behind it, and no catch-up fetches it again before the next reconciliation. Updates to entries (a file that grew, new dates) are broadcast for the same reason, from the watcher and from rescans. A broadcast sends only to partners with a live connection (`PeerSync::queue_for_unreachable`); a message for a paired device that is offline goes straight to the retry queue. Each broadcast waits for its slowest partner, so waiting out the message timeout of an offline device held back every change for all the others. Backfill and catch-up pick only partners with a live connection (`reachable_sync_partners`): catch-up handles one peer per pass, and an offline peer first in the list failed every pass, never got marked as done and kept the others in backoff. A device never buffers its own changes, shared or device-owned, while it backfills or catches up: draining the buffer applies updates as if a peer sent them, and its own were dropped as duplicates of what its log already held. The retry queue hands out due messages once (`RetryQueue::get_ready`), takes failures back with backoff (`requeue`) and sends each device's messages in its own lane. When the watcher hashes a new file, it sends the new mime type and content identity before the entry that points to them, in the order the indexing job uses (`DatabaseAdapter::sync_content_link`). A receiver holds an entry whose content identity it lacks until that record arrives, so an entry sent without its content identity never applied there, and neither did any later change to it.
 
 **Shared resource deletions** use log entries with `ChangeType::Delete`. The HLC decides between a deletion and a change of the same record. `pruned_record_clocks` keeps the clock and the model of a deleted record after its entry left the log, so that a device that starts over learns about it.
 
-**Pruning:** Tombstones are removed after 7 days (`tombstone_max_retention_days`). An entry of the peer log is removed once every peer that reads the log has it. No time limit applies: a peer that stays away holds the log until it comes back or is removed from the library.
+**Pruning:** Tombstones are removed after 7 days (`tombstone_max_retention_days`). An entry of the peer log is removed once every peer that reads the log has it. The log waits for a peer that does not ask for 7 days (`peer_log_max_retention_days`), and no longer. If the peer comes back later and misses something that is gone, it gets the full state. That costs nothing extra: after 7 days without a full comparison it fetches the state anyway (`reconcile_interval_days`).
 
-The system tracks deletions in a `device_state_tombstones` table. Each tombstone contains just the root UUID of what was deleted. When syncing entries for a device, the `StateResponse` includes both updated records and a list of deleted UUIDs since your last sync.
+The system tracks deletions in a `device_state_tombstones` table. Each tombstone contains the UUID of one deleted record. When syncing entries for a device, the `StateResponse` includes both updated records and a list of deleted UUIDs since your last sync.
 
 ```rust
 StateResponse {
     records: [...],           // New and updated entries
-    deleted_uuids: [uuid1],   // Root UUID only (cascade handles children)
+    deleted_uuids: [uuid1, uuid2],   // Every entry of a deleted folder
 }
 ```
 
-Receiving devices look up each deleted UUID and call the same deletion logic used locally. For entries, this triggers `delete_subtree()` which removes all descendants via the `entry_closure` table. A folder with thousands of files requires only one tombstone and one network message.
+Receiving devices look up each deleted UUID and call `apply_deletion` of its model. For an entry this deletes that entry alone. What is in a deleted folder and has no tombstone of its own was moved out of it before the owner deleted it, and the word about that can come later. It waits without a folder until then, with its collections, sidecars and tags.
 
 **Race condition protection:** Models check tombstones before applying state changes during backfill. If a deletion arrives before the record itself, the system skips creating it. For entries, the system also checks if the parent is tombstoned to prevent orphaned children.
 
@@ -988,24 +1031,24 @@ Receiving devices look up each deleted UUID and call the same deletion logic use
   Pre-sync data backfill is tested in `core/tests/sync_backfill_test.rs`.
 </Info>
 
-Data created before enabling sync is included during backfill. When a device has no position in the log of a peer, or the log dropped something after it, the response includes a current state snapshot:
+Data created before enabling sync is included during backfill. When a device has no position in the log of a peer, or the log dropped something after it, the responses start with the current state:
 
 ```rust
 SharedChangeResponse {
     entries: [...],              // Changes from peer log
     current_state: {
-        tag: [...],              // Complete snapshot, { uuid, data, hlc } per record
+        tag: [...],              // One page of the state, { uuid, data, hlc } per record
         content_identity: [...],
-        collection: [...],
     },
     deleted: [...],              // Records that are gone, one page of them
+    left_out: [...],             // Records that cannot be sent, with the reason
     position: Some(position),    // Up to where the receiver has the log now
-    has_more: bool,              // True if deletions or entries are left
-    start_over: bool,            // Ask for the full state instead
+    state: Some(place),          // Where the state goes on, while it is not complete
+    has_more: bool,              // True if rows, deletions or entries are left
 }
 ```
 
-The receiving device applies both the incremental changes and the current state snapshot, ensuring all shared resources sync correctly even if created before sync was enabled.
+The receiving device applies both the current state and the changes of the log, ensuring all shared resources sync correctly even if created before sync was enabled.
 
 ### Watermark-Based Incremental Sync
 
@@ -1021,32 +1064,38 @@ The `device_resource_watermarks` table in sync.db tracks:
 
 - Which peer device the watermark is for
 - Which resource type (model) the watermark covers
-- The last successfully synced timestamp
+- The timestamp of the newest record that arrived
 
-This allows independent sync progress: if entries sync to timestamp T1 but locations only sync to T0, each resource type resumes from its own watermark rather than a global one.
+**Progress**: The watermark says what is newest here, not that nothing before it is missing. A device that was away can hear about a new change live before it caught up with the ones it missed. The `device_resource_progress` table therefore has a second time, `fetched_until`. Everything up to there is stored or waits on disk, and a catch-up asks for what comes after it.
 
-**Watermark Advancement**: Watermarks only advance when data is actually received. This invariant prevents a subtle data loss bug: if a catch-up request returns empty (peer has no new data), advancing the watermark anyway would permanently filter out any records that should have been returned. The system tracks the maximum timestamp from received records and uses that for the watermark update.
+- A page of a catch-up moves it to the last record of the page. The pages come in the order of time, so a catch-up that breaks off goes on there.
+- A live change moves it only while the device is caught up with the peer. That starts with a complete catch-up. It ends when the connection breaks, a change cannot be stored, the buffer has no room for one, a catch-up fails or the daemon stops.
+- An empty answer moves nothing.
+
+This allows independent sync progress: if entries sync to timestamp T1 but locations only sync to T0, each resource type resumes from its own time rather than a global one.
 
 **Shared resources**: One position per peer, see [Positions in the Log](#positions-in-the-log). The greatest HLC received from each peer is kept beside it, for a peer on 3.20 or older.
 
-**When a catch-up runs**: The sync loop catches up with a peer as soon as it is connected again, and then once a minute. It skips a peer that sent device-owned changes live within the last minute.
+**When a catch-up runs**: The sync loop catches up with a peer as soon as it is connected again, and then once a minute. No other path starts one. Versions up to 3.20 also send a `WatermarkExchangeRequest` when they connect. They send it on a one-way stream, so the answer never arrived, and it compared only what each device had received from others. Later versions do not send it and ignore it. It skips a peer that sent device-owned changes live within the last minute.
 
 **Stale Watermark Handling**: If both the oldest watermark and the last reconciliation with the peer are older than `force_full_sync_threshold_days` (default 25 days), the catch-up becomes a reconciliation (below) instead of an incremental one. This ensures consistency when tombstones for deletions may have been pruned.
 
-**Reconciliation**: watermarks and tombstones cannot recover a deletion whose tombstone sits behind the watermark or never existed, and a full `StateRequest` (`since` unset) returns records only, no tombstones. A reconciliation closes that gap. Every device-owned model is fetched without a watermark; for `location` and `entry` the receiver keeps the UUIDs the peer sent, then lists its own copies of that peer's records (the same ownership query the peer answered) and removes each one the peer did not send and that was last written locally before the pass started, through the model's `apply_deletion` (an entry takes its subtree). The time check keeps a record that arrived in real time during the pass. Volumes are left out because their sync timestamp is the owner's `last_seen_at`, not a local write time. The owner's volume monitor (`VolumeMonitorService`, on with `services.volume_monitoring_enabled`) renews `last_seen_at` and publishes the volume every hour while it is mounted, so a drive that never leaves still moves the watermark and peers see its current free space. Shared resources are requested without a position in the same pass, so the peer adds its full shared state (`current_state`): a shared record that never reached its peer log, such as a content identity the watcher created before 3.8.1, arrives that way and the entries waiting on it apply. A reconciliation runs on the first catch-up with each peer, when the state watermark and the last reconciliation are stale, and then every `reconcile_interval_days` (default 7); `device_state_reconciliations` in `sync.db` keeps the time of the last one per peer. `BackfillManager::reconcile_with_peer` runs one on demand.
+**Reconciliation**: watermarks and tombstones cannot recover a deletion whose tombstone sits behind the watermark or never existed, and a full `StateRequest` (`since` unset) returns records only, no tombstones. A reconciliation closes that gap. Every device-owned model is fetched without a watermark; for `location` and `entry` the receiver keeps the UUIDs the peer sent, then lists its own copies of that peer's records (the same ownership query the peer answered) and removes each one the peer did not send and that was last written locally before the pass started, through the model's `apply_deletion`. A location takes its tree. An entry goes alone, so the list names every entry of a folder that is gone, in any order and also a copy that this device could not send itself. An entry that the peer moved out of the folder keeps its row. The time check keeps a record that arrived in real time during the pass. Volumes are left out because their sync timestamp is the owner's `last_seen_at`, not a local write time. The owner's volume monitor (`VolumeMonitorService`, on with `services.volume_monitoring_enabled`) renews `last_seen_at` and publishes the volume every hour while it is mounted, so a drive that never leaves still moves the watermark and peers see its current free space. Shared resources are requested without a position in the same pass, so the peer adds its full shared state (`current_state`): a shared record that never reached its peer log, such as a content identity the watcher created before 3.8.1, arrives that way and the entries waiting on it apply. A reconciliation runs on the first catch-up with each peer, when the state watermark and the last reconciliation are stale, and then every `reconcile_interval_days` (default 7); `device_state_reconciliations` in `sync.db` keeps the time of the last one per peer. `BackfillManager::reconcile_with_peer` runs one on demand.
 
-**One file per name**: the owner of an entry holds one file under a name, and its states arrive one by one. After a rename, the state of a file can come while another file still has that name on the receiver: `a.txt` became `c.txt`, and `b.txt` became `a.txt`. The receiver then takes the other file out of its folder (`parent_id = NULL`) and stores the new state. The file keeps its row, and with it its collections, sidecars and tags. Its own state puts it under its new name. Its tombstone removes it, as when the owner deleted the file and created it again. If neither arrives, the next reconciliation settles it. Until then a search can list the file without its folder. A row without a UUID cannot wait like that, because nothing could name it later. It becomes the arriving file, or gives its collections and sidecars to the row that this file already has. An owner on a version that could hold a file without an extension twice sends both, so one of them stays without a folder until that device upgrades.
+**One file and one folder per name**: the owner holds one of each under a name, and its states arrive one by one. After a rename, a state can come while another entry still has that name on the receiver: `a.txt` became `c.txt`, and `b.txt` became `a.txt`. The receiver then takes the other entry out of its folder (`parent_id = NULL`) and stores the new state. The entry keeps its row, and with it its collections, sidecars and tags. Its own state puts it under its new name. Its tombstone removes it, as when the owner deleted the file or folder and created it again. If neither arrives, the next reconciliation settles it. Until then a search can list the file without its folder. A folder keeps what is in it while it waits, because after a rename the owner sends the folder alone, and a listing opens the folder that is in place. A row without a UUID cannot wait like that, because nothing could name it later. It becomes the arriving entry, or gives what belongs to it to the row that this entry already has. An owner on a version that could hold a file without an extension twice sends both, so one of them stays without a folder until that device upgrades.
 
-During catch-up, the device sends a `StateRequest` with the `since` parameter set to its watermark. The peer responds with only records modified after that timestamp. This is a **pull request**, not a broadcast.
+**A file that changed** arrives with its new size and time and without a content identity, and gets the new one after its owner hashed it. A receiver on version 3.0.0 or later drops the old link with the first of the two. An owner on 3.20.0 or earlier can send the new size and time with the old content identity, after an edit that its watcher saw. A receiver cannot tell that from a file that was only touched, and keeps the link until the owner upgrades and the file is hashed again.
+
+During catch-up, the device sends a `StateRequest` with the `since` parameter set to its progress. The peer responds with only records modified after that timestamp. This is a **pull request**, not a broadcast.
 
 Example flow when Device B reconnects:
 
 ```
-1. Device B checks entry watermark for Device A: 2025-10-20 14:30:00
+1. Device B checks its entry progress for Device A: 2025-10-20 14:30:00
 2. Device B sends StateRequest(model_types: ["entry"], since: 2025-10-20 14:30:00) to Device A
 3. Device A queries: SELECT * FROM entries WHERE updated_at >= '2025-10-20 14:30:00'
 4. Device A responds with StateResponse containing 3 new entries
-5. Device B applies changes and updates entry watermark for Device A
+5. Device B applies changes and updates its entry progress for Device A
 ```
 
 This syncs only changed records instead of re-syncing the entire dataset.
@@ -1107,9 +1156,8 @@ The sync protocol uses JSON-serialized messages over Iroh/QUIC streams:
 | `SharedChangeResponse` | Response | Shared changes + state snapshot |
 | `AckSharedChanges` | One peer | Acknowledge the whole log by clock to a peer on 3.20 or older |
 | `Heartbeat` | Broadcast | Peer status with watermarks |
-| `WatermarkExchangeRequest` | Request | Request peer's sync progress |
-| `WatermarkExchangeResponse` | Response | Peer's watermarks for catch-up |
-| `Error` | Response | Error message |
+| `WatermarkExchangeRequest` | One peer | Sent by 3.20 and older, ignored |
+| `Error` | Response | Why a request has no other answer |
 
 ### Message Structures
 
@@ -1149,8 +1197,9 @@ StateResponse {
     device_id: Uuid,
     records: Vec<StateRecord>,
     deleted_uuids: Vec<Uuid>,   // Tombstones
-    checkpoint: Option<String>, // Next page cursor
+    checkpoint: Option<String>, // The last record that was read, also on the last page
     has_more: bool,
+    left_out: Vec<LeftOut>,     // Records that cannot be sent: model, UUID, reason
 }
 
 // Shared resource change (HLC-ordered)
@@ -1175,23 +1224,6 @@ Heartbeat {
     timestamp: DateTime<Utc>,
     state_watermark: Option<DateTime>,  // Last state sync
     shared_watermark: Option<HLC>,      // Last shared change
-}
-
-// Watermark exchange for reconnection
-WatermarkExchangeRequest {
-    library_id: Uuid,
-    device_id: Uuid,
-    my_state_watermark: Option<DateTime>,
-    my_shared_watermark: Option<HLC>,
-}
-
-WatermarkExchangeResponse {
-    library_id: Uuid,
-    device_id: Uuid,
-    state_watermark: Option<DateTime>,
-    shared_watermark: Option<HLC>,
-    needs_state_catchup: bool,
-    needs_shared_catchup: bool,
 }
 ```
 
@@ -1363,7 +1395,7 @@ wing sync status
 RUST_LOG=wing_core::sync=debug cargo run
 ```
 
-`wing sync metrics` shows the state of the sync service for the current library (`Ready`, `Backfilling`, `CatchingUp`, `Paused`, `Uninitialized`) with the counts of what was sent and applied, and `wing sync partners` lists the devices it syncs with. `wing library info` says how many other devices share the library.
+`wing sync metrics` shows the state of the sync service for the current library (`Ready`, `Backfilling`, `CatchingUp`, `Paused`, `Uninitialized`) with the counts of what was sent and applied and the [last errors](#errors-in-the-sync-status), and `wing sync partners` lists the devices it syncs with. `wing library info` says how many other devices share the library.
 
 The loop also catches up with each connected peer once a minute to repair gaps that real-time messages left. Those runs log at debug level (`RUST_LOG=wing_core::service::sync=debug`).
 
@@ -1373,7 +1405,7 @@ The loop also catches up with each connected peer once a minute to repair gaps t
 
 **A device is listed but its files are not**: the device was never online at the same time as this one. See the warning under [Transitive Sync](#transitive-sync).
 
-**Large sync.db**: A peer that read the log before does not confirm it any more. `sqlite3 sync.db "SELECT * FROM peer_log_receipts"` shows how far each one got. Connect that device, or remove it from the library if it is gone for good. The log lets go of a removed device within an hour.
+**Large sync.db**: A peer that read the log before does not confirm it any more. `sqlite3 sync.db "SELECT * FROM peer_log_receipts"` shows how far each one got. The log lets go of it after 7 days. Remove the device from the library if it is gone for good: the log then lets go of it within an hour.
 
 **Missing data**: Verify dependency order. Parents must sync before children.
 
@@ -1497,6 +1529,19 @@ The sync system collects metrics for monitoring and debugging.
 - `recent_errors` - Last N errors with details
 - `conflicts_detected` - Concurrent modification conflicts
 - `conflicts_resolved_by_hlc` - Conflicts resolved via HLC
+
+### Errors in the Sync Status
+
+Two devices never differ for good without an error in `recent_errors`, which `sync.metrics` and `wing sync metrics` show, and in `total_errors`, which `sync.activity` shows. Each error names the other device.
+
+| `error_type` | When |
+| --- | --- |
+| `catch_up` | A catch-up or a backfill failed. The loop tries again after 20 seconds, and later each time up to 5 minutes |
+| `database` | This device could not answer another one, for example because a table cannot be read. Both devices report it |
+| `incomplete` | A device has records that it cannot send, or an older version cut the state. Both devices name the model, the count and the first record |
+| `apply` | A received change could not be stored |
+
+A record that cannot be sent is reported once for each peer and run of the daemon.
 
 ### Histogram Metrics
 
@@ -1695,7 +1740,7 @@ Each model excludes certain fields from sync (local-only data):
 
 All models sync automatically during creation, updates, and deletions. File indexing uses batch sync for both device-owned entries (`StateBatch`) and shared content identities (`SharedChangeBatch`) to reduce network overhead.
 
-**Deletion sync:** Device-owned models (locations, entries, volumes) use cascading tombstones. The `device_state_tombstones` table tracks root UUIDs of deleted trees. Shared models use standard `ChangeType::Delete` in the peer log. Both mechanisms prune automatically once all devices have synced.
+**Deletion sync:** Device-owned models (locations, entries, volumes) use tombstones in the `device_state_tombstones` table: one for each entry and volume, and one for a location with its tree. Shared models use standard `ChangeType::Delete` in the peer log. Both mechanisms prune automatically once all devices have synced.
 
 ## Extension Sync
 
@@ -1735,14 +1780,13 @@ SyncConfig {
         backfill_batch_size: 10_000,           // Records per backfill request
         state_broadcast_batch_size: 1_000,     // Device-owned records per broadcast
         shared_broadcast_batch_size: 100,      // Shared records per broadcast
-        max_snapshot_size: 100_000,            // Max records in state snapshot
         realtime_batch_max_entries: 100,       // Max entries before flush
         realtime_batch_flush_interval_ms: 50,  // Auto-flush interval (ms)
     },
     retention: RetentionConfig {
         strategy: AcknowledgmentBased,
         tombstone_max_retention_days: 7,       // Hard limit for tombstone pruning
-        peer_log_max_retention_days: 7,        // Not used: the log waits for its peers
+        peer_log_max_retention_days: 7,        // How long the log waits for an absent peer
         force_full_sync_threshold_days: 25,    // Force full sync if watermark older
     },
     network: NetworkConfig {
@@ -1761,7 +1805,7 @@ SyncConfig {
 
 **Batching** controls how many records are processed at once. Larger batches improve throughput but increase memory usage. Real-time batching collects changes for a short interval before flushing to reduce network overhead during rapid operations.
 
-**Retention** controls how long sync coordination data is kept. Tombstones are pruned after `tombstone_max_retention_days`, 7 by default. Peer log entries are pruned as soon as every peer that reads the log has them, without a time limit.
+**Retention** controls how long sync coordination data is kept. Tombstones are pruned after `tombstone_max_retention_days`, 7 by default. Peer log entries are pruned as soon as every peer that reads the log has them. A peer that did not ask for `peer_log_max_retention_days`, 7 by default, is not waited for.
 
 **Network** controls timeouts and polling intervals. Shorter intervals provide faster sync but increase network traffic and CPU usage.
 

@@ -13,6 +13,8 @@ use uuid::Uuid;
 pub struct ThumbnailProcessor {
 	library: Arc<Library>,
 	pub variants: Vec<ThumbnailVariantConfig>,
+	/// Whether the variants say what quality they want. The library decides otherwise.
+	has_quality: bool,
 	regenerate: bool,
 }
 
@@ -21,6 +23,7 @@ impl ThumbnailProcessor {
 		Self {
 			library,
 			variants: ThumbnailVariants::defaults(),
+			has_quality: false,
 			regenerate: false,
 		}
 	}
@@ -63,6 +66,7 @@ impl ThumbnailProcessor {
 			for variant in &mut self.variants {
 				variant.quality = quality as u8;
 			}
+			self.has_quality = true;
 		}
 
 		// Parse regenerate flag
@@ -124,12 +128,17 @@ impl ThumbnailProcessor {
 
 		debug!("→ Generating thumbnails for: {}", entry.path.display());
 
+		let mut variants = self.variants.clone();
+		if !self.has_quality {
+			variants = self.library.thumbnail_variants(variants).await;
+		}
+
 		let count = super::generate_thumbnail_variants(
 			&self.library,
 			&content_uuid,
 			&entry.path,
 			mime_type,
-			&self.variants,
+			&variants,
 			self.regenerate,
 		)
 		.await

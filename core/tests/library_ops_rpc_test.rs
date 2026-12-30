@@ -183,7 +183,7 @@ async fn redundancy_summary_separates_at_risk_and_replicated_content() -> Result
 		)
 	};
 	let (first_id, second_id) = (volume_id(first).await?, volume_id(second).await?);
-	for (uuid, disk) in [(first, "disk-a"), (second, "disk-b")] {
+	for (uuid, disk) in [(first, "v2:sdisk-a"), (second, "v2:sdisk-b")] {
 		entities::volume::Entity::update_many()
 			.col_expr(
 				entities::volume::Column::PhysicalDisk,
@@ -2014,10 +2014,10 @@ async fn locations_are_suggested_indexed_on_demand_and_exported_with_media() -> 
 	let error = rpc_error(
 		&harness,
 		"action:locations.triggerJob.input",
-		trigger("ocr", false),
+		trigger("ocr", true),
 	)
 	.await;
-	assert!(error.contains("OCR is disabled"), "{error}");
+	assert!(error.contains("OCR has no engine"), "{error}");
 	let error = rpc_error(
 		&harness,
 		"action:locations.triggerJob.input",

@@ -55,7 +55,10 @@ pub trait ChangeHandler: Send + Sync {
 	async fn create(&mut self, metadata: &DirEntry, parent_path: &Path) -> Result<EntryRef>;
 
 	/// Update an existing entry's metadata.
-	async fn update(&mut self, entry: &EntryRef, metadata: &DirEntry) -> Result<()>;
+	///
+	/// Returns whether the size or the time is another one. The entry then has no content identity
+	/// until [`Self::run_processors`] hashes the file again.
+	async fn update(&mut self, entry: &EntryRef, metadata: &DirEntry) -> Result<bool>;
 
 	/// Move an entry from old path to new path.
 	async fn move_entry(
@@ -374,6 +377,30 @@ async fn find_move_source<H: ChangeHandler>(
 	Ok(Some(existing))
 }
 
+/// Moves an entry to the path where its file is now.
+///
+/// An edit just before the move was reported under the old name, where no file is any more, so the
+/// size and time are looked at here.
+async fn move_to<H: ChangeHandler>(
+	handler: &mut H,
+	entry: EntryRef,
+	path: &Path,
+	metadata: &DirEntry,
+) -> Result<()> {
+	let folder = path.parent().unwrap_or(Path::new("/"));
+	handler
+		.move_entry(&entry, &entry.path, path, folder)
+		.await?;
+	let moved = EntryRef {
+		path: path.to_path_buf(),
+		..entry.clone()
+	};
+	if !moved.is_directory() && handler.update(&moved, metadata).await? {
+		handler.run_processors(&moved, false).await?;
+	}
+	handler.emit_move_event(&moved, &entry.path).await
+}
+
 /// Handle a create event.
 pub async fn handle_create<H: ChangeHandler>(
 	handler: &mut H,
@@ -436,21 +463,7 @@ pub async fn handle_create<H: ChangeHandler>(
 			existing.path.display(),
 			path.display()
 		);
-		let old_path = existing.path.clone();
-		handler
-			.move_entry(
-				&existing,
-				&old_path,
-				path,
-				path.parent().unwrap_or(Path::new("/")),
-			)
-			.await?;
-		let moved = EntryRef {
-			path: path.to_path_buf(),
-			..existing
-		};
-		handler.emit_move_event(&moved, &old_path).await?;
-		return Ok(());
+		return move_to(handler, existing, path, &metadata).await;
 	}
 
 	let parent_path = path.parent().unwrap_or(Path::new("/"));
@@ -545,21 +558,7 @@ pub async fn handle_modify<H: ChangeHandler>(
 				existing.path.display(),
 				path.display()
 			);
-			let old_path = existing.path.clone();
-			handler
-				.move_entry(
-					&existing,
-					&old_path,
-					path,
-					path.parent().unwrap_or(Path::new("/")),
-				)
-				.await?;
-			let moved = EntryRef {
-				path: path.to_path_buf(),
-				..existing
-			};
-			handler.emit_move_event(&moved, &old_path).await?;
-			return Ok(());
+			return move_to(handler, existing, path, &metadata).await;
 		}
 	}
 
@@ -669,15 +668,24 @@ pub async fn handle_rename<H: ChangeHandler>(
 		handler.find_by_path(from).await?
 	};
 	if let Some(entry) = source {
-		handler
-			.move_entry(&entry, from, to, to.parent().unwrap_or(Path::new("/")))
-			.await?;
-		// The event describes the entry where it now lives; the old path is gone.
-		let moved = EntryRef {
-			path: to.to_path_buf(),
-			..entry
-		};
-		handler.emit_move_event(&moved, from).await?;
+		// A new version took the place of a file, as when an editor saves or a download ends. The
+		// entry that has the name keeps it, as in a scan, with its tags and collections.
+		let replaced = handler.find_by_path(to).await?;
+		if !entry.is_directory()
+			&& replaced.is_some_and(|old| old.uuid != entry.uuid && !old.is_directory())
+		{
+			// A swap can put another file at the source before the watcher reads the batch.
+			match path_exists_safe(from, config.volume_backend).await {
+				Ok(false) => handle_remove(handler, from, config).await?,
+				Ok(true) => handle_modify(handler, from, config).await?,
+				Err(error) => {
+					tracing::warn!(?from, %error, "Keeping the inaccessible source entry")
+				}
+			}
+			return handle_modify(handler, to, config).await;
+		}
+		let metadata = build_dir_entry(to, config.volume_backend).await?;
+		move_to(handler, entry, to, &metadata).await?;
 		tracing::debug!("Moved entry {} -> {}", from.display(), to.display());
 	} else {
 		// The source was never indexed, e.g. a temp folder created and renamed
@@ -743,8 +751,8 @@ mod tests {
 		async fn create(&mut self, _metadata: &DirEntry, parent_path: &Path) -> Result<EntryRef> {
 			Err(ParentNotIndexed(parent_path.to_path_buf()).into())
 		}
-		async fn update(&mut self, _entry: &EntryRef, _metadata: &DirEntry) -> Result<()> {
-			Ok(())
+		async fn update(&mut self, _entry: &EntryRef, _metadata: &DirEntry) -> Result<bool> {
+			Ok(false)
 		}
 		async fn move_entry(
 			&mut self,
@@ -813,9 +821,9 @@ mod tests {
 		async fn create(&mut self, _metadata: &DirEntry, parent_path: &Path) -> Result<EntryRef> {
 			Err(ParentNotIndexed(parent_path.to_path_buf()).into())
 		}
-		async fn update(&mut self, _entry: &EntryRef, _metadata: &DirEntry) -> Result<()> {
+		async fn update(&mut self, _entry: &EntryRef, _metadata: &DirEntry) -> Result<bool> {
 			self.updated = true;
-			Ok(())
+			Ok(false)
 		}
 		async fn move_entry(
 			&mut self,
@@ -909,8 +917,8 @@ mod tests {
 			self.created.push(metadata.path.clone());
 			Ok(entry_at(&metadata.path))
 		}
-		async fn update(&mut self, _entry: &EntryRef, _metadata: &DirEntry) -> Result<()> {
-			Ok(())
+		async fn update(&mut self, _entry: &EntryRef, _metadata: &DirEntry) -> Result<bool> {
+			Ok(false)
 		}
 		async fn move_entry(
 			&mut self,

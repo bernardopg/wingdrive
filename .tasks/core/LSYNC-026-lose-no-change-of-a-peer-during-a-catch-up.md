@@ -9,7 +9,7 @@ milestone: M7
 sprint: S10
 tags: [sync, network, bug]
 related_tasks: [LSYNC-009, LSYNC-024, SHARE-002, SHARE-003]
-last_updated: 2026-12-26
+last_updated: 2026-12-28
 ---
 
 ## Description
@@ -22,13 +22,23 @@ SHARE-002 read the sync code and found three defects. All three were confirmed i
 
 ## Implementation Steps
 
-- [ ] Skip an entry of an unknown model, keep it for a later version, and go on with the rest
-- [ ] Ask each peer for what this device has not received from that peer
-- [ ] Never give a clock value that is not greater than the last one
+- [x] Skip an entry of an unknown model, keep it for a later version, and go on with the rest
+- [x] Ask each peer for what this device has not received from that peer
+- [x] Never give a clock value that is not greater than the last one
 
 ## Acceptance Criteria
 
-- [ ] A device that does not know a model still receives every other change of the same batch, and gets the skipped ones after an update
-- [ ] With three devices, a change made offline arrives at the next connection, also when another peer already sent newer changes
-- [ ] A change made after the clock went back wins over the older change of the same record
+- [x] A device that does not know a model still receives every other change of the same batch, and gets the skipped ones after an update
+- [x] With three devices, a change made offline arrives at the next connection, also when another peer already sent newer changes
+- [x] A change made after the clock went back wins over the older change of the same record
 - [ ] The first item is in a published release before a release can create a public share
+
+## Evidence
+
+#851, merged on 2026-12-28 as `b34972a7b`. Each device numbers its log in the order in which entries arrive, and a peer asks from the number where it stopped. A clock never goes back and follows a peer at most 24 hours ahead.
+
+- `core/tests/sync_catch_up_test.rs` holds one case for each defect. Each failed on the code before: the unknown model, the change made offline while another peer sent a newer one, the change that waits for a missing record, the library that came back from a backup, and the peer in a wrong year.
+- An unknown change stays in the log, up to 50,000 changes and 64 MB. Beyond that the model is marked, and after the update the device asks each peer once for the full state.
+- Together with the limits of #850 no answer that carries a position is cut. The review found that a plain merge of the two would have lost changes.
+
+Open: the release. Test the new version against a running 3.20.0 before it. The size of the full state and the waiting records are [LSYNC-030](LSYNC-030-send-the-whole-state-of-a-library.md).

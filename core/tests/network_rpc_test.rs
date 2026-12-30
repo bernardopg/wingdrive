@@ -9,7 +9,17 @@
 //! cargo test -p wing-core --test network_rpc_test -- --test-threads=1
 //! ```
 
-use std::{sync::Arc, time::Duration};
+#[macro_use]
+#[path = "helpers/erased_job.rs"]
+mod erased_job;
+
+use std::{
+	sync::{
+		atomic::{AtomicUsize, Ordering},
+		Arc,
+	},
+	time::Duration,
+};
 
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
@@ -17,7 +27,17 @@ use tempfile::TempDir;
 use uuid::Uuid;
 use wing_core::{
 	domain::addressing::WingPath,
-	infra::{daemon::rpc::RpcServer, sync::NetworkTransport},
+	infra::{
+		daemon::rpc::RpcServer,
+		job::{
+			context::JobContext,
+			error::JobResult,
+			output::JobOutput,
+			traits::{DynJob, Job, JobHandler},
+			types::JobStatus,
+		},
+		sync::NetworkTransport,
+	},
 	library::SharingPolicy,
 	ops::files::delete::{strategy::FileDeleteMessage, DeleteMode},
 	service::network::{
@@ -435,15 +455,29 @@ async fn two_cores_pair_discover_libraries_and_revoke() -> Result<()> {
 	assert_eq!(vouched["success"], true);
 	assert_eq!(vouched["pending_count"], 0);
 
-	let discovered = tokio::time::timeout(
-		Duration::from_secs(30),
-		rpc(
-			&bob.core,
-			"query:network.sync_setup.discover",
-			json!({ "deviceId": alice_id }),
-		),
+	let discover = || async {
+		tokio::time::timeout(
+			Duration::from_secs(30),
+			rpc(
+				&bob.core,
+				"query:network.sync_setup.discover",
+				json!({ "deviceId": alice_id }),
+			),
+		)
+		.await?
+	};
+	// Being paired shows nothing. Alice says what Bob may see.
+	assert_eq!(discover().await?["libraries"], json!([]));
+	rpc(
+		&alice.core,
+		"action:access.set_device.input",
+		json!({
+			"device_id": bob_id,
+			"choice": { "type": "everything", "role": "editor" },
+		}),
 	)
-	.await??;
+	.await?;
+	let discovered = discover().await?;
 	assert_eq!(discovered["deviceId"], json!(alice_id));
 	assert_eq!(discovered["deviceName"], "Alice");
 	assert_eq!(discovered["isOnline"], true);
@@ -664,18 +698,53 @@ async fn library_messages_are_answered_from_the_core() -> Result<()> {
 	);
 	handler.set_context(core.context.clone());
 	let peer = Uuid::new_v4();
+	let info = DeviceInfo {
+		device_id: peer,
+		device_name: "Bob".into(),
+		device_slug: "bob".into(),
+		device_type: DeviceType::Mobile,
+		os_version: "14".into(),
+		app_version: "3".into(),
+		network_fingerprint: NetworkFingerprint {
+			node_id: iroh::SecretKey::generate().public().to_string(),
+			public_key_hash: String::new(),
+		},
+		last_seen: wing_core::timestamp::Timestamp::now(),
+	};
+	let keys = SessionKeys::from_shared_secret(vec![7; 32]);
+	net.device_registry()
+		.write()
+		.await
+		.complete_pairing(peer, info, keys, None, PairingType::Direct, None, None)
+		.await?;
 
 	let library = core
 		.libraries
 		.create_library("Photos".to_string(), None, core.context.clone())
 		.await?;
 
-	let discovered = library_request(
-		&handler,
-		peer,
-		json!({ "type": "discovery_request", "request_id": Uuid::new_v4() }),
+	let discover = || {
+		library_request(
+			&handler,
+			peer,
+			json!({ "type": "discovery_request", "request_id": Uuid::new_v4() }),
+		)
+	};
+	// Paired, and nobody said what it may see.
+	let discovered = discover().await?;
+	assert_eq!(discovered["type"], "discovery_response");
+	assert_eq!(discovered["libraries"], json!([]));
+	let libraries = json!([{ "library_id": library.id(), "role": "viewer" }]);
+	rpc(
+		core,
+		"action:access.set_device.input",
+		json!({
+			"device_id": peer,
+			"choice": { "type": "libraries", "libraries": libraries },
+		}),
 	)
 	.await?;
+	let discovered = discover().await?;
 	assert_eq!(discovered["type"], "discovery_response");
 	let libraries = discovered["libraries"].as_array().unwrap();
 	let photos = libraries
@@ -727,9 +796,9 @@ async fn library_messages_are_answered_from_the_core() -> Result<()> {
 	assert!(slugs.contains(&"bobs-phone".to_string()), "{slugs:?}");
 	assert_eq!(state["device_count"], slugs.len());
 
-	// Unknown libraries are errors for the state and registration requests.
+	// Unknown libraries have no state, and nobody can register in them.
 	let unknown = Uuid::new_v4();
-	assert!(library_request(
+	let state = library_request(
 		&handler,
 		peer,
 		json!({
@@ -738,9 +807,9 @@ async fn library_messages_are_answered_from_the_core() -> Result<()> {
 			"library_id": unknown,
 		}),
 	)
-	.await
-	.is_err());
-	assert!(library_request(
+	.await?;
+	assert!(state.is_null());
+	let registered = library_request(
 		&handler,
 		peer,
 		json!({
@@ -753,8 +822,9 @@ async fn library_messages_are_answered_from_the_core() -> Result<()> {
 			"os_name": "Linux",
 		}),
 	)
-	.await
-	.is_err());
+	.await?;
+	assert_eq!(registered["success"], false);
+	assert_eq!(registered["message"], "Access denied");
 
 	// A shared library is created with the requested ID, and asking again succeeds.
 	let shared = Uuid::new_v4();
@@ -1314,16 +1384,19 @@ fn delete_results(reply: &[u8]) -> Result<Vec<(bool, u64, Option<String>)>> {
 }
 
 #[tokio::test]
-async fn file_delete_requests_remove_only_files_in_allowed_places() -> Result<()> {
+async fn file_delete_requests_remove_only_files_of_a_shared_library() -> Result<()> {
+	// The device that started last is the current one of this process.
+	let bob = node("Bob").await?;
 	let alice = node("Alice").await?;
 	let core = &alice.core;
+	pair(&bob, &alice).await?;
 	let library = core
 		.libraries
 		.create_library("Deletes".to_string(), None, core.context.clone())
 		.await?;
 	let located = TempDir::new()?;
-	let in_location = located.path().join("in-location.txt");
-	std::fs::write(&in_location, "location")?;
+	let doomed = located.path().join("doomed.txt");
+	std::fs::write(&doomed, "12345")?;
 	RpcServer::execute_json_operation(
 		"action:locations.add.input",
 		Some(library.id()),
@@ -1337,84 +1410,80 @@ async fn file_delete_requests_remove_only_files_in_allowed_places() -> Result<()
 	)
 	.await
 	.map_err(anyhow::Error::msg)?;
-
-	let allowed = TempDir::new()?;
 	let outside = TempDir::new()?;
-	let doomed = allowed.path().join("doomed.txt");
 	let kept = outside.path().join("kept.txt");
-	std::fs::write(&doomed, "12345")?;
 	std::fs::write(&kept, "keep me")?;
+	let bob_id = bob.core.device.device_id()?;
+	let bob_node = bob.core.networking().unwrap().node_id();
 
 	// Without a core the handler refuses everything.
 	let bare = FileDeleteProtocolHandler::new();
 	assert_eq!(bare.protocol_name(), "file_delete");
 	assert!(bare
-		.handle_request(Uuid::nil(), delete_request(vec![WingPath::local(&doomed)])?)
+		.handle_request(bob_id, delete_request(vec![WingPath::local(&doomed)])?)
 		.await
 		.is_err());
 
 	let handler = FileDeleteProtocolHandler::with_context(core.context.clone());
-	handler.set_allowed_paths(vec![allowed.path().to_path_buf()]);
-	let reply = handler
-		.handle_request(
-			Uuid::nil(),
-			delete_request(vec![
-				WingPath::local(&doomed),
-				WingPath::local(&in_location),
-				WingPath::local(&kept),
-				WingPath::local(allowed.path().join("missing.txt")),
-			])?,
-		)
-		.await?;
-	let results = delete_results(&reply)?;
-	assert_eq!(results[0], (true, 5, None));
-	assert_eq!(
-		results[1],
-		(true, 8, None),
-		"files in a library location may go"
-	);
-	let refused = Some("Path not within allowed locations".to_string());
-	assert_eq!(results[2], (false, 0, refused.clone()));
-	assert_eq!(results[3], (false, 0, refused));
-	assert!(!doomed.exists() && !in_location.exists());
-	assert!(kept.exists());
-
-	// Paths on another device fail the whole request; replies and junk are refused.
 	let remote = WingPath::Physical {
 		device_slug: "someone-else".to_string(),
 		path: kept.clone(),
 	};
-	let results = delete_results(
-		&handler
-			.handle_request(Uuid::nil(), delete_request(vec![remote])?)
-			.await?,
-	)?;
-	assert!(!results[0].0);
-	assert!(results[0]
-		.2
-		.as_deref()
-		.unwrap()
-		.contains("Strategy execution failed"));
+	let refused = (false, 0, Some("Access denied".to_string()));
+	let ask = async |device: Uuid, paths: Vec<WingPath>| {
+		let reply = handler
+			.handle_request(device, delete_request(paths)?)
+			.await?;
+		delete_results(&reply)
+	};
+	// Paired without access, and not paired at all.
+	for device in [bob_id, Uuid::nil()] {
+		let results = ask(device, vec![WingPath::local(&doomed)]).await?;
+		assert_eq!(results, std::slice::from_ref(&refused));
+	}
+	assert!(doomed.exists());
+
+	rpc(
+		core,
+		"action:access.set_device.input",
+		json!({
+			"device_id": bob_id,
+			"choice": {"type": "libraries", "libraries": [
+				{"library_id": library.id(), "role": "editor"},
+			]},
+		}),
+	)
+	.await?;
+	let results = ask(
+		bob_id,
+		vec![
+			WingPath::local(&doomed),
+			WingPath::local(&kept),
+			WingPath::local(outside.path().join("missing.txt")),
+			remote,
+		],
+	)
+	.await?;
+	assert_eq!(results[0], (true, 5, None));
+	assert_eq!(results[1..], [refused.clone(), refused.clone(), refused]);
+	assert!(!doomed.exists());
+	assert!(kept.exists());
+
+	// Replies and junk are refused.
 	let reply_message = rmp_serde::to_vec(&FileDeleteMessage::Response {
 		request_id: Uuid::new_v4(),
 		results: vec![],
 	})?;
-	assert!(handler
-		.handle_request(Uuid::nil(), reply_message.clone())
-		.await
-		.is_err());
-	assert!(handler
-		.handle_request(Uuid::nil(), vec![1, 2, 3])
-		.await
-		.is_err());
-	let node_id = iroh::SecretKey::generate().public();
+	for junk in [reply_message.clone(), vec![1, 2, 3]] {
+		assert!(handler.handle_request(bob_id, junk).await.is_err());
+	}
 	handler
-		.handle_response(Uuid::nil(), node_id, reply_message.clone())
+		.handle_response(bob_id, bob_node, reply_message.clone())
 		.await?;
 
 	// Over a stream: each request gets a length-prefixed reply until the peer stops.
 	use tokio::io::{AsyncReadExt, AsyncWriteExt};
-	let again = allowed.path().join("again.txt");
+	let again = located.path().join("again.txt");
 	std::fs::write(&again, "xy")?;
 	let (client, server) = tokio::io::duplex(1 << 16);
 	let (server_read, server_write) = tokio::io::split(server);
@@ -1432,7 +1501,7 @@ async fn file_delete_requests_remove_only_files_in_allowed_places() -> Result<()
 	client_write.write_all(b"bad").await?;
 	client_write.shutdown().await?;
 	handler
-		.handle_stream(Box::new(server_write), Box::new(server_read), node_id)
+		.handle_stream(Box::new(server_write), Box::new(server_read), bob_node)
 		.await;
 	let mut len = [0u8; 4];
 	client_read.read_exact(&mut len).await?;
@@ -2032,6 +2101,166 @@ async fn a_paused_drop_refuses_a_file_that_changed() -> Result<()> {
 			"the partial file stays"
 		);
 		tokio::time::sleep(Duration::from_millis(20)).await;
+	}
+	Ok(())
+}
+
+/// Keeps a worker busy until it is cancelled or paused.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct BusyJob;
+
+/// How many workers run a `BusyJob`.
+static BUSY: AtomicUsize = AtomicUsize::new(0);
+
+impl Job for BusyJob {
+	const NAME: &'static str = "test_busy_job";
+}
+
+impl DynJob for BusyJob {
+	fn job_name(&self) -> &'static str {
+		Self::NAME
+	}
+}
+
+#[async_trait::async_trait]
+impl JobHandler for BusyJob {
+	type Output = JobOutput;
+
+	async fn run(&mut self, ctx: JobContext<'_>) -> JobResult<JobOutput> {
+		BUSY.fetch_add(1, Ordering::SeqCst);
+		loop {
+			ctx.check_interrupt().await?;
+			tokio::time::sleep(Duration::from_millis(10)).await;
+		}
+	}
+}
+
+erased_job!(BusyJob);
+
+/// Nothing of a job runs while it waits for a worker, so nothing of it could tell the receiver
+/// that it was cancelled.
+#[tokio::test]
+async fn the_receiver_hears_of_the_cancel_of_a_resumed_drop_that_waits() -> Result<()> {
+	let drops = drops().await?;
+	let library = drops
+		.alice
+		.core
+		.libraries
+		.get_library(drops.library)
+		.await
+		.unwrap();
+	let control = |request: &'static str, job: Value| {
+		RpcServer::execute_json_operation(
+			match request {
+				"pause" => "action:jobs.pause.input",
+				"resume" => "action:jobs.resume.input",
+				_ => "action:jobs.cancel.input",
+			},
+			Some(drops.library),
+			json!({ "job_id": job }),
+			&drops.alice.core,
+		)
+	};
+	let file = drops.outbox.path().join("halfway.bin");
+	std::fs::File::create(&file)?.set_len(2 << 30)?;
+	let id = drops.send_until(&file, 1 << 20).await?;
+	let sent = outgoing_in_state(&drops.alice.core, "sending").await?;
+	assert_eq!(sent["drop_id"], id);
+	let job = sent["job_id"].clone();
+	let answer = control("pause", job.clone())
+		.await
+		.map_err(anyhow::Error::msg)?;
+	assert_eq!(answer["success"], true);
+	outgoing_in_state(&drops.alice.core, "paused").await?;
+
+	// Every worker gets one of these, however many jobs went before.
+	let workers = std::thread::available_parallelism()?.get().div_ceil(2);
+	for _ in 0..2 * workers {
+		library.jobs().dispatch(BusyJob).await?;
+	}
+	let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+	while BUSY.load(Ordering::SeqCst) < (std::thread::available_parallelism()?.get() / 2).max(1) {
+		anyhow::ensure!(tokio::time::Instant::now() < deadline, "a worker is free");
+		tokio::time::sleep(Duration::from_millis(10)).await;
+	}
+
+	let answer = control("resume", job.clone())
+		.await
+		.map_err(anyhow::Error::msg)?;
+	assert_eq!(answer["success"], true);
+	let info = library
+		.jobs()
+		.get_job_info(serde_json::from_value(job.clone())?)
+		.await?
+		.unwrap();
+	assert_eq!(serde_json::to_value(info.status)?, "queued");
+	let answer = control("cancel", job).await.map_err(anyhow::Error::msg)?;
+	assert_eq!(answer["success"], true);
+	let sent = outgoing_in_state(&drops.alice.core, "cancelled").await?;
+	assert_eq!(
+		(&sent["drop_id"], &sent["cause"]),
+		(&id, &json!("sender_cancelled"))
+	);
+	let received = incoming_in_state(&drops.bob.core, "cancelled", "halfway.bin").await?;
+	assert_eq!(received["offer"]["id"], id);
+	assert_eq!(received["cause"], "sender_cancelled");
+
+	// A drop that no worker took yet has offered nothing, so there is nobody to tell.
+	let small = drops.outbox.path().join("small.txt");
+	std::fs::write(&small, "small")?;
+	let job = send_drop(&drops.alice, drops.library, drops.bob_id, &small).await?;
+	let answer = control("cancel", job["id"].clone())
+		.await
+		.map_err(anyhow::Error::msg)?;
+	assert_eq!(answer["success"], true);
+	let known = |drops: Value| drops.as_array().map_or(0, Vec::len);
+	let query = "query:network.wingdrop.outgoing";
+	assert_eq!(known(rpc(&drops.alice.core, query, Value::Null).await?), 1);
+	let query = "query:network.wingdrop.incoming";
+	assert_eq!(known(rpc(&drops.bob.core, query, Value::Null).await?), 1);
+	Ok(())
+}
+
+/// The cancel comes while the job stops for its pause. Either the job ends its drop, or the job
+/// manager does it afterwards.
+#[tokio::test]
+async fn a_drop_that_is_cancelled_with_its_pause_ends_once() -> Result<()> {
+	let drops = drops().await?;
+	let library = drops
+		.alice
+		.core
+		.libraries
+		.get_library(drops.library)
+		.await
+		.unwrap();
+	let file = drops.outbox.path().join("halfway.bin");
+	std::fs::File::create(&file)?.set_len(2 << 30)?;
+	let id = drops.send_until(&file, 1 << 20).await?;
+	let sent = outgoing_in_state(&drops.alice.core, "sending").await?;
+	let job = serde_json::from_value(sent["job_id"].clone())?;
+
+	let jobs = library.jobs();
+	let handle = jobs.get_job(job).await.unwrap();
+	let cancel = async {
+		while handle.status() != JobStatus::Paused {
+			tokio::task::yield_now().await;
+		}
+		jobs.cancel_job(job).await
+	};
+	let (_, cancelled) = tokio::join!(jobs.pause_job(job), cancel);
+	cancelled?;
+
+	let sent = outgoing_in_state(&drops.alice.core, "cancelled").await?;
+	assert_eq!(
+		(&sent["drop_id"], &sent["cause"]),
+		(&id, &json!("sender_cancelled"))
+	);
+	let received = incoming_in_state(&drops.bob.core, "cancelled", "halfway.bin").await?;
+	assert_eq!(received["offer"]["id"], id);
+	assert_eq!(received["cause"], "sender_cancelled");
+	for core in [&drops.alice.core, &drops.bob.core] {
+		let ended = history(core).await?;
+		assert_eq!(ended.len(), 1, "{ended:?}");
 	}
 	Ok(())
 }

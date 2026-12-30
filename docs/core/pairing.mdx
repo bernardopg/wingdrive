@@ -3,7 +3,11 @@ title: Device Pairing
 sidebarTitle: Device Pairing
 ---
 
-Device pairing establishes trust between WingDrive instances using cryptographic signatures and user-friendly codes. Once paired, devices can communicate securely and share data directly.
+Device pairing establishes trust between WingDrive instances using cryptographic signatures and user-friendly codes. Once paired, devices can communicate securely.
+
+<Note>
+  Pairing proves which device is speaking. It gives no access to your files or libraries. You choose that separately, see [Library Access](/docs/core/library-access).
+</Note>
 
 ## How Pairing Works
 
@@ -392,6 +396,8 @@ Relay servers only forward encrypted QUIC traffic. They cannot decrypt your data
 
 ### Challenge-Response Authentication
 
+A joiner signs a challenge only when it has exactly 32 bytes. The same key signs the [access records](/docs/core/library-access) of a library, which are longer, so no challenge can be one.
+
 The challenge-response prevents replay attacks and verifies device identity:
 
 ```rust
@@ -671,6 +677,10 @@ Fixed after 3.8.0. A device that already had connections to other peers (a paire
 sent its pairing request to whichever came first instead of the device that showed the code, and
 waited for an answer forever. The request now goes to the device found through the code, and the
 join fails after 120 seconds without an answer.
+
+### A Device Is Paired but Shows No Libraries
+
+Nobody chose yet what this device may see there. Open WingDrive on the other device and answer **What may this device see?**. The question waits under **Waiting for your answer** in the sidebar. On a device without a screen, `wing access list` shows it and `wing access grant` answers it.
 
 ### A Device Is Listed but Refuses Files
 

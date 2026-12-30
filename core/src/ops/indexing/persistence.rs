@@ -17,7 +17,24 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use super::{ephemeral::EphemeralIndex, state::DirEntry};
+use super::{
+	ephemeral::EphemeralIndex,
+	state::{DirEntry, EntryKind},
+};
+
+/// What the index has about a path, for change detection.
+#[derive(Debug, Clone)]
+pub struct ExistingEntry {
+	pub id: i32,
+	pub kind: EntryKind,
+	pub inode: Option<u64>,
+	pub modified: Option<std::time::SystemTime>,
+	pub size: u64,
+	/// The birth time, or the time of the last change where the system had none.
+	pub created: crate::timestamp::Timestamp,
+	/// When the entry was written.
+	pub indexed: Option<crate::timestamp::Timestamp>,
+}
 
 /// Unified storage interface for persistent and ephemeral indexing.
 ///
@@ -52,16 +69,13 @@ pub trait IndexPersistence: Send + Sync {
 
 	/// Retrieves existing entries under a path for change detection.
 	///
-	/// Returns a map of path -> (entry_id, inode, modified_time, size) for all entries
-	/// under the indexing path. Change detection compares this snapshot against the
+	/// Returns a map of path -> entry for all entries under the indexing path. Change detection compares this snapshot against the
 	/// current filesystem to identify additions, modifications, and deletions. Ephemeral
 	/// persistence returns an empty map since it doesn't support incremental indexing.
 	async fn get_existing_entries(
 		&self,
 		indexing_path: &Path,
-	) -> JobResult<
-		HashMap<std::path::PathBuf, (i32, Option<u64>, Option<std::time::SystemTime>, u64)>,
-	>;
+	) -> JobResult<HashMap<PathBuf, ExistingEntry>>;
 
 	async fn update_entry(&self, entry_id: i32, entry: &DirEntry) -> JobResult<()>;
 

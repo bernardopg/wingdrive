@@ -13,6 +13,9 @@
 //! that both logs share. If there is none, or if entries after it are pruned, the peer
 //! gets the full state.
 //!
+//! The full state comes in pages, then the deletions that the log forgot, then the log. The
+//! cursor says how far each of them came, so a catch-up that breaks off goes on there.
+//!
 //! A position is also the acknowledgement. A device moves it only after it wrote every
 //! entry up to there to its own disk, so the owner of the log can drop them. It must
 //! therefore never be ahead of what was sent. [`PeerLog::fill_page`] reads entries only as
@@ -26,12 +29,30 @@ use uuid::Uuid;
 
 use super::{
 	peer_log::{read_entries, ENTRY_COLUMNS},
-	PeerLog, PeerLogError, SharedChangeEntry, HLC,
+	LeftOut, PeerLog, PeerLogError, SharedChangeEntry, HLC,
 };
-use crate::service::network::protocol::frame::{Fit, Room};
+use crate::{
+	service::network::protocol::frame::{Fit, Room},
+	timestamp::Timestamp,
+};
+
+/// In place of the clock that a peer on 3.20 or older acknowledged, when the log does not wait
+/// for it any more. Sorts after every clock.
+const GIVEN_UP: &str = "g";
 
 /// Changes of a page that are in memory at once before they are measured
 const READ_AT_ONCE: usize = 8 * 1024 * 1024;
+
+/// Where the full state goes on
+#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq)]
+pub struct StatePlace {
+	/// The models that are not complete yet, parents before children. They are named here,
+	/// because the next version of the device can have others or another order.
+	pub models: Vec<String>,
+	/// The last record of the first of them that came
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub after: Option<Uuid>,
+}
 
 /// A place in the log of one device
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Eq, PartialEq)]
@@ -40,8 +61,8 @@ pub struct LogPosition {
 	pub epoch: Uuid,
 	/// Counts up in the order in which the device logged its entries
 	pub seq: i64,
-	/// The full state came, and the log had dropped entries up to here before. They are
-	/// not missing.
+	/// When the full state began, the log had dropped the entries up to here. They are not
+	/// missing.
 	#[serde(default)]
 	pub state_seq: i64,
 	/// The list of deletions that belongs to the full state came up to this record, and
@@ -51,21 +72,40 @@ pub struct LogPosition {
 }
 
 /// Where a peer wants to go on reading
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Eq, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq)]
 pub enum LogCursor {
 	/// It has nothing of this log yet, or wants to compare everything
 	Start,
 	/// It has everything up to here
 	After(LogPosition),
+	/// It has the full state up to `place`. The rest of the state comes next, and then what
+	/// is after `position`.
+	InState {
+		position: LogPosition,
+		place: StatePlace,
+	},
+}
+
+impl LogCursor {
+	/// The cursor after an answer that ended here.
+	pub fn next(position: LogPosition, state: Option<StatePlace>) -> Self {
+		match state {
+			Some(place) => Self::InState { position, place },
+			None => Self::After(position),
+		}
+	}
 }
 
 /// Where an answer to a [`LogCursor`] starts
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct PageStart {
 	after: LogPosition,
+	/// Where the full state goes on, if it is not complete
+	pub state: Option<StatePlace>,
 	/// Where the log ends. What is logged later is not in this answer.
 	last_seq: i64,
-	/// The log alone does not have everything the peer misses
+	/// The log alone does not have everything the peer misses, so the full state has to
+	/// come from its beginning
 	pub needs_state: bool,
 }
 
@@ -73,6 +113,8 @@ pub(crate) struct PageStart {
 #[derive(Debug, Clone)]
 pub(crate) struct LogPage {
 	pub deleted: Vec<DeletedRecord>,
+	/// Records with a change that no answer has room for
+	pub left_out: Vec<LeftOut>,
 	/// In the order of arrival
 	pub entries: Vec<SharedChangeEntry>,
 	/// The peer has everything up to here once it wrote this page down
@@ -122,7 +164,7 @@ fn to_json(part: &impl Serialize) -> Result<Vec<u8>, PeerLogError> {
 }
 
 fn now() -> String {
-	crate::timestamp::Timestamp::now().to_rfc3339()
+	Timestamp::now().to_rfc3339()
 }
 
 impl PeerLog {
@@ -238,9 +280,14 @@ impl PeerLog {
 		peer: Uuid,
 		cursor: LogCursor,
 	) -> Result<PageStart, PeerLogError> {
-		let shared = match cursor {
-			LogCursor::Start => None,
-			LogCursor::After(position) => self.shared_history(position).await?,
+		let (position, state) = match cursor {
+			LogCursor::Start => (None, None),
+			LogCursor::After(position) => (Some(position), None),
+			LogCursor::InState { position, place } => (Some(position), Some(place)),
+		};
+		let shared = match position {
+			Some(position) => self.shared_history(position).await?,
+			None => None,
 		};
 		// First of all, so that no other peer lets the log drop what this one still needs.
 		self.set_receipt(peer, shared.map_or(0, |position| position.seq))
@@ -252,6 +299,7 @@ impl PeerLog {
 		if let Some(after) = shared.filter(|p| p.seq.max(p.state_seq) >= pruned_seq) {
 			return Ok(PageStart {
 				after,
+				state,
 				last_seq,
 				needs_state: false,
 			});
@@ -264,6 +312,7 @@ impl PeerLog {
 				state_seq: pruned_seq,
 				deletions_after: Some(Uuid::nil()),
 			},
+			state: None,
 			last_seq,
 			needs_state: true,
 		})
@@ -272,8 +321,8 @@ impl PeerLog {
 	/// Reads up to `limit` deletions or entries for a peer, as long as they fit in `room`.
 	///
 	/// An entry that no answer has room for would stop the log for ever. It is left out and
-	/// reported here, and the position moves over it. The peer gets that version of the
-	/// record with the next reconciliation, whose answer can be larger, or a newer version.
+	/// named in the page, and the position moves over it. The peer keeps its version of the
+	/// record until a smaller change.
 	pub(crate) async fn fill_page(
 		&self,
 		start: PageStart,
@@ -282,6 +331,7 @@ impl PeerLog {
 	) -> Result<LogPage, PeerLogError> {
 		let mut page = LogPage {
 			deleted: Vec::new(),
+			left_out: Vec::new(),
 			entries: Vec::new(),
 			position: start.after,
 			has_more: false,
@@ -313,6 +363,17 @@ impl PeerLog {
 		Ok(page)
 	}
 
+	/// The position of an answer that has no room for more than a part of the full state.
+	pub(crate) async fn unfinished(&self, start: PageStart) -> Result<LogPage, PeerLogError> {
+		Ok(LogPage {
+			deleted: Vec::new(),
+			left_out: Vec::new(),
+			entries: Vec::new(),
+			position: self.position_after(start.after).await?,
+			has_more: true,
+		})
+	}
+
 	async fn fill_entries(
 		&self,
 		page: &mut LogPage,
@@ -341,7 +402,7 @@ impl PeerLog {
 		let mut rest = sizes.as_slice();
 		while let Some((first, size)) = rest.first().copied() {
 			if room.never_fits(size) {
-				self.report_left_out(first, size).await?;
+				page.left_out.extend(self.left_out(first, size).await?);
 				page.position.seq = first;
 				rest = &rest[1..];
 				continue;
@@ -367,7 +428,8 @@ impl PeerLog {
 				)
 				.await?;
 			let entries = read_entries(&rows)?;
-			// Nothing after the receipt of this peer is dropped, so both reads agree.
+			// Nothing after the receipt of this peer is dropped, so both reads agree, unless
+			// it asks again after it was given up.
 			if entries.len() != count {
 				return Err(query_error("the log changed while it was read"));
 			}
@@ -375,7 +437,11 @@ impl PeerLog {
 				let json = to_json(&entry)?;
 				match room.take(&json) {
 					Fit::Taken => page.entries.push(entry),
-					Fit::Never => self.report_left_out(*seq, json.len()).await?,
+					Fit::Never => page.left_out.push(LeftOut::too_large(
+						entry.model_type,
+						entry.record_uuid,
+						json.len(),
+					)),
 					Fit::Full => {
 						page.has_more = true;
 						return Ok(());
@@ -391,24 +457,21 @@ impl PeerLog {
 		Ok(())
 	}
 
-	async fn report_left_out(&self, seq: i64, size: usize) -> Result<(), PeerLogError> {
+	/// The record of an entry that is not even read, because of its size.
+	async fn left_out(&self, seq: i64, size: usize) -> Result<Option<LeftOut>, PeerLogError> {
 		let row = self
 			.one(
-				"SELECT model_type, record_uuid, hlc FROM shared_changes WHERE seq = ?",
+				"SELECT model_type, record_uuid FROM shared_changes WHERE seq = ?",
 				[seq.into()],
 			)
 			.await?;
-		if let Some(row) = row {
-			let text = |column| row.try_get::<String>("", column).unwrap_or_default();
-			tracing::error!(
-				model_type = %text("model_type"),
-				record_uuid = %text("record_uuid"),
-				hlc = %text("hlc"),
-				size,
-				"A change is too large for a sync message, so the other devices do not get it from the log"
-			);
-		}
-		Ok(())
+		let Some(row) = row else { return Ok(None) };
+		let record_uuid: String = row.try_get("", "record_uuid").map_err(query_error)?;
+		Ok(Some(LeftOut::too_large(
+			row.try_get("", "model_type").map_err(query_error)?,
+			parse_uuid(&record_uuid)?,
+			size,
+		)))
 	}
 
 	/// The same place with the epoch that the peer has to name for it.
@@ -445,6 +508,49 @@ impl PeerLog {
 		.map(|_| ())
 	}
 
+	/// Notes that a peer without positions still asks, and returns whether the log gave up
+	/// on it before. Then something after its clock can be gone, and it cannot know that.
+	pub async fn asked_by_clock(
+		&self,
+		peer: Uuid,
+		since: Option<HLC>,
+	) -> Result<bool, PeerLogError> {
+		let returned = self
+			.run(
+				"UPDATE peer_log_receipts SET up_to_hlc = ?
+				WHERE peer_device_id = ? AND up_to_hlc = ?",
+				[
+					since.unwrap_or(HLC::ZERO).to_string().into(),
+					peer.to_string().into(),
+					GIVEN_UP.into(),
+				],
+			)
+			.await?;
+		self.run(
+			"UPDATE peer_log_receipts SET updated_at = ? WHERE peer_device_id = ?",
+			[now().into(), peer.to_string().into()],
+		)
+		.await?;
+		Ok(returned > 0)
+	}
+
+	/// Stops holding the log for peers that did not ask since `since`.
+	///
+	/// One device that stays away would otherwise keep every change of the others for ever.
+	/// It gets the full state when it comes back: its position is then before the last entry
+	/// that was dropped, and a peer without positions is marked.
+	pub async fn give_up_waiting(&self, since: Timestamp) -> Result<(), PeerLogError> {
+		self.run(
+			"UPDATE peer_log_receipts SET
+				seq = (SELECT last_seq FROM sync_log_state),
+				up_to_hlc = CASE WHEN up_to_hlc IS NULL THEN NULL ELSE ? END
+			WHERE updated_at < ?",
+			[GIVEN_UP.into(), since.to_rfc3339().into()],
+		)
+		.await
+		.map(|_| ())
+	}
+
 	/// Forgets every peer that is not in `members`: a device that left the library never
 	/// confirms anything again and would hold the log forever.
 	pub async fn retain_receipts(&self, members: &[Uuid]) -> Result<usize, PeerLogError> {
@@ -470,16 +576,26 @@ impl PeerLog {
 
 	/// How far this device got in the log of `peer`.
 	pub async fn cursor(&self, peer: Uuid) -> Result<Option<LogPosition>, PeerLogError> {
+		Ok(match self.next_request(peer).await? {
+			LogCursor::Start => None,
+			LogCursor::After(position) | LogCursor::InState { position, .. } => Some(position),
+		})
+	}
+
+	/// What this device asks `peer` for next: the rest of a full state, or the rest of the log.
+	pub async fn next_request(&self, peer: Uuid) -> Result<LogCursor, PeerLogError> {
 		let row = self
 			.one(
-				"SELECT epoch, seq, state_seq, deletions_after FROM peer_log_cursors
+				"SELECT epoch, seq, state_seq, state, deletions_after FROM peer_log_cursors
 				WHERE device_uuid = ? AND peer_device_uuid = ?",
 				[self.device_id().to_string().into(), peer.to_string().into()],
 			)
 			.await?;
-		let Some(row) = row else { return Ok(None) };
+		let Some(row) = row else {
+			return Ok(LogCursor::Start);
+		};
 		let epoch: String = row.try_get("", "epoch").map_err(query_error)?;
-		Ok(Some(LogPosition {
+		let position = LogPosition {
 			epoch: parse_uuid(&epoch)?,
 			seq: row.try_get("", "seq").map_err(query_error)?,
 			state_seq: row.try_get("", "state_seq").map_err(query_error)?,
@@ -488,21 +604,46 @@ impl PeerLog {
 				.map_err(query_error)?
 				.map(|uuid| parse_uuid(&uuid))
 				.transpose()?,
-		}))
+		};
+		let state: Option<String> = row.try_get("", "state").map_err(query_error)?;
+		let state = state.map(|place| serde_json::from_str(&place)).transpose();
+		let state = state.map_err(|e| PeerLogError::ParseError(e.to_string()))?;
+		Ok(LogCursor::next(position, state))
 	}
 
 	/// Records that this device has everything of the log of `peer` up to `position`.
 	pub async fn set_cursor(&self, peer: Uuid, position: LogPosition) -> Result<(), PeerLogError> {
+		self.set_next_request(peer, &LogCursor::After(position))
+			.await
+	}
+
+	/// Records how far this device got with `peer`, also within a full state.
+	pub async fn set_next_request(
+		&self,
+		peer: Uuid,
+		cursor: &LogCursor,
+	) -> Result<(), PeerLogError> {
+		let (position, state) = match cursor {
+			LogCursor::Start => return self.forget_cursor(peer).await,
+			LogCursor::After(position) => (position, None),
+			LogCursor::InState { position, place } => (position, Some(place)),
+		};
+		let state = state
+			.map(serde_json::to_string)
+			.transpose()
+			.map_err(|e| PeerLogError::SerializationError(e.to_string()))?;
 		self.run(
 			"INSERT OR REPLACE INTO peer_log_cursors
-			(device_uuid, peer_device_uuid, epoch, seq, state_seq, deletions_after, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?)",
+			(device_uuid, peer_device_uuid, epoch, seq, state_seq, state, deletions_after,
+				updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
 			[
 				self.device_id().to_string().into(),
 				peer.to_string().into(),
 				position.epoch.to_string().into(),
 				position.seq.into(),
 				position.state_seq.into(),
+				state.into(),
 				position.deletions_after.map(|uuid| uuid.to_string()).into(),
 				now().into(),
 			],
@@ -546,15 +687,20 @@ impl PeerLog {
 		.map(|_| ())
 	}
 
-	/// The clock of the last change of each record that this device applied.
-	pub async fn record_clocks(&self) -> Result<HashMap<Uuid, HLC>, PeerLogError> {
+	/// The clock of the last change of each of `records` that this device applied.
+	pub async fn clocks_of(&self, records: &[Uuid]) -> Result<HashMap<Uuid, HLC>, PeerLogError> {
+		let records = serde_json::to_string(records)
+			.map_err(|e| PeerLogError::SerializationError(e.to_string()))?;
 		let rows = self
 			.all(
-				"SELECT record_uuid, MAX(hlc) AS hlc FROM (
-					SELECT record_uuid, hlc FROM shared_changes WHERE pending = 0
-					UNION ALL SELECT record_uuid, hlc FROM pruned_record_clocks
+				"WITH wanted AS (SELECT value AS uuid FROM json_each(?))
+				SELECT record_uuid, MAX(hlc) AS hlc FROM (
+					SELECT record_uuid, hlc FROM wanted
+						JOIN shared_changes ON record_uuid = uuid WHERE pending = 0
+					UNION ALL SELECT record_uuid, hlc FROM wanted
+						JOIN pruned_record_clocks ON record_uuid = uuid
 				) GROUP BY record_uuid",
-				[],
+				[records.into()],
 			)
 			.await?;
 		rows.iter()
@@ -664,8 +810,9 @@ mod tests {
 	async fn page(log: &PeerLog, peer: Uuid, cursor: LogCursor, limit: usize) -> (LogPage, bool) {
 		let start = log.start_page(peer, cursor).await.unwrap();
 		let room = Room::new(1024 * 1024);
+		let needs_state = start.needs_state;
 		let page = log.fill_page(start, limit, room).await.unwrap();
-		(page, start.needs_state)
+		(page, needs_state)
 	}
 
 	/// Reads everything for a peer, `limit` entries at a time.
@@ -867,8 +1014,9 @@ mod tests {
 		assert_eq!(log.prune_acked().await.unwrap(), 2);
 		let (first, _) = page(&log, peer, LogCursor::Start, 10).await;
 		assert_eq!(first.deleted, [deletion]);
-		let clocks = log.record_clocks().await.unwrap();
-		assert_eq!(clocks[&edited.record_uuid], edited.hlc);
+		let unknown = Uuid::new_v4();
+		let clocks = log.clocks_of(&[edited.record_uuid, unknown]).await.unwrap();
+		assert_eq!(clocks, HashMap::from([(edited.record_uuid, edited.hlc)]));
 		assert!(
 			log.record_clock(gone.record_uuid)
 				.await
@@ -1016,5 +1164,94 @@ mod tests {
 		assert_eq!((seen, states), (vec![1, 2, 5], 1));
 		let (seen, states, _) = read(&log, carol, LogCursor::After(end), 1).await;
 		assert_eq!((seen, states), (vec![], 0));
+	}
+
+	#[tokio::test]
+	async fn a_state_that_broke_off_goes_on_where_it_was() {
+		let dir = TempDir::new().unwrap();
+		let (bob, carol) = (Uuid::new_v4(), Uuid::new_v4());
+		let log = open(dir.path()).await;
+		for at in [1, 2] {
+			log.append(change(at)).await.unwrap();
+		}
+		let (_, _, end) = read(&log, bob, LogCursor::Start, 10).await;
+		read(&log, bob, LogCursor::After(end), 10).await;
+		assert_eq!(log.prune_acked().await.unwrap(), 2);
+
+		// Carol has a part of the rows, and stores where they end.
+		let mut start = log.start_page(carol, LogCursor::Start).await.unwrap();
+		assert!(start.needs_state);
+		let place = StatePlace {
+			models: vec!["tag".into(), "collection".into()],
+			after: Some(Uuid::from_u128(7)),
+		};
+		assert_eq!(start.state, None, "the caller knows the models");
+		start.state = Some(place.clone());
+		let page = log.unfinished(start).await.unwrap();
+		assert!(page.has_more && page.entries.is_empty());
+		let next = LogCursor::next(page.position, Some(place.clone()));
+		log.set_next_request(carol, &next).await.unwrap();
+
+		// Meanwhile Bob reads a new change. The log keeps it for her, also over a restart.
+		log.append(change(3)).await.unwrap();
+		let (_, _, end) = read(&log, bob, LogCursor::Start, 10).await;
+		read(&log, bob, LogCursor::After(end), 10).await;
+		assert_eq!(log.prune_acked().await.unwrap(), 0);
+		let log = open(dir.path()).await;
+		let stored = log.next_request(carol).await.unwrap();
+		assert_eq!(stored, next);
+		let start = log.start_page(carol, stored).await.unwrap();
+		assert!(!start.needs_state, "she does not start over");
+		assert_eq!(start.state, Some(place));
+		let page = log.fill_page(start, 10, Room::new(1024 * 1024)).await;
+		let page = page.unwrap();
+		assert_eq!(times(&page), [3]);
+		log.set_cursor(carol, page.position).await.unwrap();
+		let stored = log.next_request(carol).await.unwrap();
+		assert_eq!(stored, LogCursor::After(page.position));
+	}
+
+	#[tokio::test]
+	async fn the_log_gives_up_on_a_peer_that_stays_away() {
+		let dir = TempDir::new().unwrap();
+		let log = open(dir.path()).await;
+		let (here, away, old) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+		log.append(change(1)).await.unwrap();
+		let (_, _, place) = read(&log, away, LogCursor::Start, 10).await;
+		read(&log, away, LogCursor::After(place), 10).await;
+		log.record_ack(old, change(1).hlc).await.unwrap();
+		log.append(change(2)).await.unwrap();
+		let (_, _, end) = read(&log, here, LogCursor::Start, 10).await;
+		read(&log, here, LogCursor::After(end), 10).await;
+		assert_eq!(log.prune_acked().await.unwrap(), 1);
+
+		// Everybody asked just now.
+		let now = Timestamp::now();
+		let ago = |minutes| now - ::time::Duration::minutes(minutes);
+		log.give_up_waiting(ago(1)).await.unwrap();
+		assert_eq!(log.prune_acked().await.unwrap(), 0);
+		log.conn()
+			.execute_unprepared(&format!(
+				"UPDATE peer_log_receipts SET updated_at = '{}' WHERE peer_device_id <> '{here}'",
+				ago(3).to_rfc3339()
+			))
+			.await
+			.unwrap();
+		// A peer without positions says that it is there with each request.
+		let clock = Some(change(1).hlc);
+		assert!(!log.asked_by_clock(old, clock).await.unwrap());
+		log.give_up_waiting(ago(2)).await.unwrap();
+		assert_eq!(log.prune_acked().await.unwrap(), 0);
+		log.give_up_waiting(ago(-2)).await.unwrap();
+		assert_eq!(log.prune_acked().await.unwrap(), 1);
+		assert!(log.asked_by_clock(old, clock).await.unwrap());
+		assert!(!log.asked_by_clock(old, clock).await.unwrap(), "only once");
+
+		// It comes back: what it misses is gone, so it gets the state.
+		log.append(change(3)).await.unwrap();
+		let (page, state) = page(&log, away, LogCursor::After(place), 10).await;
+		assert!(state);
+		assert_eq!(times(&page), [3]);
+		assert_eq!(log.prune_acked().await.unwrap(), 0, "it counts again");
 	}
 }

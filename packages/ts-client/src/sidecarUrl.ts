@@ -9,6 +9,13 @@ export interface SidecarAddress {
 	kind: string;
 	variant: SidecarVariant;
 	format: string;
+	/**
+	 * `updated_at` of the `Sidecar` record, which changes each time the file is made again.
+	 *
+	 * With it, a browser keeps the file for good and the address changes with the file.
+	 * Without it, the server is asked each time whether the file is still the same.
+	 */
+	updatedAt?: string;
 }
 
 // `@` is legal in a path segment and part of the usual variant names.
@@ -25,7 +32,7 @@ const segment = (value: string) =>
 export function sidecarUrl(
 	serverUrl: string | null,
 	libraryId: string | null,
-	{ contentId, kind, variant, format }: SidecarAddress,
+	{ contentId, kind, variant, format, updatedAt }: SidecarAddress,
 	token?: string | null,
 ): string | null {
 	if (!serverUrl || !libraryId || !contentId || !kind || !variant || !format) {
@@ -34,6 +41,9 @@ export function sidecarUrl(
 	const path = [libraryId, contentId, kind, `${variant}.${format}`]
 		.map(segment)
 		.join("/");
-	const url = `${serverUrl}/sidecar/${path}`;
-	return token ? `${url}?token=${encodeURIComponent(token)}` : url;
+	const query = new URLSearchParams();
+	if (updatedAt) query.set("v", updatedAt.replace(/\W/g, ""));
+	if (token) query.set("token", token);
+	const parameters = query.toString();
+	return `${serverUrl}/sidecar/${path}${parameters && `?${parameters}`}`;
 }

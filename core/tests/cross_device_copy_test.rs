@@ -9,7 +9,7 @@ use tokio::time::timeout;
 use wing_core::{
 	domain::addressing::{WingPath, WingPathBatch},
 	ops::files::copy::{action::FileCopyAction, CopyOptions},
-	testing::CargoTestRunner,
+	testing::{integration_utils::share_folder, CargoTestRunner},
 	Core,
 };
 
@@ -328,32 +328,15 @@ async fn bob_cross_device_copy_scenario() {
 	// Set up allowed paths for file transfers BEFORE pairing
 	let received_dir = std::path::Path::new("/tmp/received_files");
 	std::fs::create_dir_all(received_dir).unwrap();
-	println!(
-		"Bob: Adding {} to allowed file transfer paths...",
-		received_dir.display()
-	);
-	if let Some(networking) = core.networking() {
-		let protocol_registry = networking.protocol_registry();
-		let registry_guard = protocol_registry.read().await;
-		if let Some(file_transfer_handler) = registry_guard.get_handler("file_transfer") {
-			if let Some(handler) =
-				file_transfer_handler
-					.as_any()
-					.downcast_ref::<wing_core::service::network::protocol::FileTransferProtocolHandler>(
-				) {
-				handler.add_allowed_path(received_dir.to_path_buf());
-				println!("Bob: Added {} to allowed paths", received_dir.display());
-			}
-		}
-	}
 
 	// Create a library for job dispatch
 	println!("Bob: Creating library for copy operations...");
-	let _library = core
+	let library = core
 		.libraries
 		.create_library("Bob Copy Library", None, core.context.clone())
 		.await
 		.unwrap();
+	share_folder(&library, received_dir).await;
 	println!("Bob: Library created successfully");
 
 	// Wait for Alice to create pairing code

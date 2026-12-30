@@ -99,7 +99,6 @@
 	},
 	"sync": {
 		"title": "Sync Monitor",
-		"openFull": "Open full sync monitor",
 		"onlinePeers_one": "{{count}} peer online",
 		"onlinePeers_other": "{{count}} peers online",
 		"showPeers": "Show peers",
@@ -149,6 +148,7 @@
 		"acceptAutomatically": "Accept its files automatically…",
 		"askBeforeAccepting": "Ask before accepting its files",
 		"browse": "Browse files",
+		"access": "What may this device see?",
 		"settings": "Wingdrop settings…",
 		"settingsFailed": "Could not open the settings: {{error}}",
 		"unpairTitle": "Unpair {{name}}?",
@@ -258,7 +258,8 @@
 				"SilentDisk": "The disk does not report a rotation speed",
 				"SpansDisks": "The volume uses several disks",
 				"NoMetadata": "The system reports nothing about the disk",
-				"Probe": "Measured: {{read_us}} µs for a random read, {{write_us}} µs for a flushed write"
+				"Probe": "Measured: {{read_us}} µs for a random read in a new file, {{write_us}} µs for a flushed write",
+				"ProbeSpread": "Measured: {{read_us}} µs for a random read all over the disk, {{write_us}} µs for a flushed write"
 			},
 			"measure": "Measure the disk",
 			"measuring": "Measuring...",

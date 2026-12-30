@@ -20,6 +20,7 @@ describe('useMutation hooks', () => {
 	it('useCoreMutation executes wire method', async () => {
 		const calls: any[] = [];
 		const client = {
+			subscribeFiltered: async () => () => {},
 			getCurrentLibraryId: () => null,
 			execute: async (method: string, input: any) => {
 				calls.push({method, input});
@@ -41,6 +42,7 @@ describe('useMutation hooks', () => {
 
 	it('useLibraryMutation throws when no library is selected', async () => {
 		const client = {
+			subscribeFiltered: async () => () => {},
 			getCurrentLibraryId: () => null,
 			execute: async () => ({ok: true}),
 		};
@@ -57,6 +59,7 @@ describe('useMutation hooks', () => {
 	it('useLibraryMutation executes when library is selected', async () => {
 		const calls: any[] = [];
 		const client = {
+			subscribeFiltered: async () => () => {},
 			getCurrentLibraryId: () => 'lib-1',
 			execute: async (method: string, input: any) => {
 				calls.push({method, input});

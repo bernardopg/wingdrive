@@ -325,11 +325,8 @@ impl Default for ServiceConfig {
 /// Configuration for job-specific logging
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JobLoggingConfig {
-	/// Whether job logging is enabled
+	/// Whether jobs write a log file. A change counts for jobs that start after it.
 	pub enabled: bool,
-
-	/// Directory for job logs (relative to data_dir)
-	pub log_directory: String,
 
 	/// Maximum log file size in bytes (0 = unlimited)
 	pub max_file_size: u64,
@@ -346,7 +343,6 @@ impl Default for JobLoggingConfig {
 	fn default() -> Self {
 		Self {
 			enabled: true,
-			log_directory: "job_logs".to_string(),
 			max_file_size: 10 * 1024 * 1024, // 10MB default
 			include_debug: false,
 			log_ephemeral_jobs: false,
@@ -511,7 +507,10 @@ impl AppConfig {
 		fs::create_dir_all(&self.data_dir)?;
 
 		let config_path = self.data_dir.join("wingdrive.json");
-		let json = serde_json::to_string_pretty(self)?;
+		let mut json = serde_json::to_value(self)?;
+		// Nothing ever read this one, but versions up to 3.20 do not start without it.
+		json["job_logging"]["log_directory"] = "job_logs".into();
+		let json = serde_json::to_string_pretty(&json)?;
 		let mut staging = tempfile::NamedTempFile::new_in(&self.data_dir)?;
 		std::io::Write::write_all(&mut staging, json.as_bytes())?;
 		staging.as_file().sync_all()?;
@@ -576,7 +575,7 @@ impl Migrate for AppConfig {
 	}
 
 	fn target_version() -> u32 {
-		7 // Renamed legacy log filter targets
+		8 // Job logs can be turned off
 	}
 
 	fn migrate(&mut self) -> Result<()> {
@@ -625,9 +624,16 @@ impl Migrate for AppConfig {
 					.replace("sd_core=", "wing_core=")
 					.replace("spacedrive=", "wingdrive=");
 				self.version = 7;
+				self.migrate()
+			}
+			7 => {
+				// Migration from v7 to v8: every start turned job logs on again, so a stored
+				// "off" never meant anything, and an update must not make the logs disappear.
+				self.job_logging.enabled = true;
+				self.version = 8;
 				Ok(())
 			}
-			7 => Ok(()), // Already at target version
+			8 => Ok(()), // Already at target version
 			v => Err(anyhow!("Unknown config version: {}", v)),
 		}
 	}
@@ -654,6 +660,33 @@ mod tests {
 
 		let mode = std::fs::metadata(&data_dir).unwrap().permissions().mode() & 0o777;
 		assert_eq!(mode, 0o700);
+	}
+
+	#[test]
+	fn job_logs_stay_off_once_turned_off() {
+		let root = tempfile::tempdir().unwrap();
+		let dir = root.path().to_path_buf();
+		let path = dir.join("wingdrive.json");
+		let stored = || -> serde_json::Value {
+			serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap()
+		};
+
+		// Up to 3.20 a stored "off" had no effect, so the update does not start to obey it.
+		AppConfig::default_with_dir(dir.clone()).save().unwrap();
+		let mut old = stored();
+		old["version"] = 7.into();
+		old["job_logging"]["enabled"] = false.into();
+		std::fs::write(&path, old.to_string()).unwrap();
+		let mut config = AppConfig::load_from(&dir).unwrap();
+		assert_eq!(config.version, 8);
+		assert!(config.job_logging.enabled);
+
+		config.job_logging.enabled = false;
+		config.save().unwrap();
+		assert!(!AppConfig::load_from(&dir).unwrap().job_logging.enabled);
+
+		// An older version still finds what it asks for.
+		assert_eq!(stored()["job_logging"]["log_directory"], "job_logs");
 	}
 
 	#[test]
@@ -778,7 +811,7 @@ mod tests {
 
 		config.migrate().unwrap();
 
-		assert_eq!(config.version, 7);
+		assert_eq!(config.version, 8);
 		assert_eq!(
 			config.logging.main_filter,
 			"wing_core=info,wingdrive=info,iroh=warn"

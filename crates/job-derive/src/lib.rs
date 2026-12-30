@@ -63,40 +63,9 @@ pub fn derive_job(input: TokenStream) -> TokenStream {
 		impl crate::infra::job::types::ErasedJob for #name {
 			fn create_executor(
 				self: Box<Self>,
-				job_id: crate::infra::job::types::JobId,
-				job_name: String,
-				library: std::sync::Arc<crate::library::Library>,
-				job_db: std::sync::Arc<crate::infra::job::database::JobDb>,
-				status_tx: tokio::sync::watch::Sender<crate::infra::job::types::JobStatus>,
-				progress_tx: tokio::sync::mpsc::UnboundedSender<crate::infra::job::progress::Progress>,
-				broadcast_tx: tokio::sync::broadcast::Sender<crate::infra::job::progress::Progress>,
-				checkpoint_handler: std::sync::Arc<dyn crate::infra::job::context::CheckpointHandler>,
-				output_handle: std::sync::Arc<tokio::sync::Mutex<Option<Result<crate::infra::job::output::JobOutput, crate::infra::job::error::JobError>>>>,
-				networking: Option<std::sync::Arc<crate::service::network::NetworkingService>>,
-				volume_manager: Option<std::sync::Arc<crate::volume::VolumeManager>>,
-				job_logging_config: Option<crate::config::JobLoggingConfig>,
-				job_logs_dir: Option<std::path::PathBuf>,
-				persistence_complete_tx: Option<tokio::sync::oneshot::Sender<()>>,
-				should_persist: bool,
+				state: crate::infra::job::executor::JobExecutorState,
 			) -> Box<dyn wing_task_system::Task<crate::infra::job::error::JobError>> {
-				Box::new(crate::infra::job::executor::JobExecutor::new(
-					*self,
-					job_id,
-					job_name,
-					library,
-					job_db,
-					status_tx,
-					progress_tx,
-					broadcast_tx,
-					checkpoint_handler,
-					output_handle,
-					networking,
-					volume_manager,
-					job_logging_config,
-					job_logs_dir,
-					persistence_complete_tx,
-					should_persist,
-				))
+				Box::new(crate::infra::job::executor::JobExecutor::new(*self, state))
 			}
 
 			fn serialize_state(&self) -> Result<Vec<u8>, crate::infra::job::error::JobError> {

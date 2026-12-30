@@ -93,6 +93,7 @@ if [ "$(uname -s)" = Linux ]; then
 		delete_strategy_test
 		copy_failure_test
 		cloud_copy_test
+		unfinished_copy_test
 		# Mounts images of disks that ignore case, with sudo when the runner is not root.
 		folder_copy_test
 		file_ops_safety_test
@@ -112,6 +113,7 @@ if [ "$(uname -s)" = Linux ]; then
 		file_sync_mirror_e2e_test
 		sync_backfill_race_test
 		sync_catch_up_test
+		sync_full_state_test
 		folder_rename_test
 		copy_progress_test
 		config_persistence_test
@@ -127,7 +129,9 @@ if [ "$(uname -s)" = Linux ]; then
 		typescript_search_bridge_test
 		own_data_location_test
 		normalized_cache_fixtures_test
+		content_change_test
 		indexing_responder_reindex_test
+		reused_inode_test
 		indexing_database_reconciliation_test
 		proxy_pairing_protocol_test
 		analyze_events
@@ -144,10 +148,12 @@ if [ "$(uname -s)" = Linux ]; then
 		file_structure_test
 		resource_events_test
 		live_update_routing_test
+		shared_device_slug_test
 		phase_snapshot_test
 		job_lifecycle_test
 		job_resumption_integration_test
 		job_manager_test
+		job_transitions_test
 		library_manager_test
 		daemon_rpc_test
 		daemon_instances_test
@@ -187,6 +193,8 @@ if [ "$(uname -s)" = Linux ]; then
 		file_transfer_with_restart_test
 		sync_setup_test
 		transitive_sync_backfill_test
+		library_access_entries_test
+		library_access_test
 	)
 fi
 
@@ -196,6 +204,9 @@ fi
 # One name per line, so that parallel branches do not conflict.
 core_serial_tests=(
 	cloud_copy_test
+	content_change_test
+	copy_failure_test
+	directory_listing_first_response_test
 	file_move_test
 	file_queries_test
 	file_undo_test
@@ -205,6 +216,8 @@ core_serial_tests=(
 	google_integration_test
 	indexing_database_reconciliation_test
 	indexing_test
+	job_transitions_test
+	library_access_entries_test
 	library_encryption_test
 	library_lifecycle_rpc_test
 	library_lock_test
@@ -223,13 +236,18 @@ core_serial_tests=(
 	public_share_test
 	redundancy_protect_test
 	redundancy_test
+	reused_inode_test
+	shared_device_slug_test
 	sidecar_address_contract_test
 	sidecar_generation_test
 	source_related_test
 	source_search_test
 	storage_class_test
+	sync_backfill_race_test
 	sync_catch_up_test
+	sync_full_state_test
 	typescript_bridge_test
+	unfinished_copy_test
 	volume_class_test
 	volume_cloud_add_test
 	wasm_bridge_test
@@ -261,6 +279,14 @@ non_linux_lib_tests=(
 	volume::backend::cloud::tests::a_joined_path_finds_the_file
 	domain::content_identity::tests
 	library::lock::tests
+	# Replaces a file that was open a moment before, which each platform does in its own way.
+	infra::job::logger::tests
+	# One disk has one name on every system. The answers of each are recorded in the tests.
+	volume::physical_disk::tests
+	volume::platform::macos_disk::tests
+	volume::platform::windows_disk::tests
+	volume::classification::tests
+	volume::medium::tests
 	library::folder::tests
 	library::manager::
 	recipe::
@@ -324,6 +350,8 @@ run_full_tests() {
 	step "Test core and developer tool units"
 	if [ "$(uname -s)" = Linux ]; then
 		cargo_test --lib
+		# Pause, resume and cancel of tasks, which every job goes through.
+		cargo test --locked -p wing-task-system --test integration_test
 	else
 		cargo_test --lib -- "${non_linux_lib_tests[@]}"
 	fi

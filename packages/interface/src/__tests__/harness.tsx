@@ -17,7 +17,7 @@ const bunTest: string = 'bun:test';
 const {mock} = (await import(bunTest)) as {mock: {module(specifier: string, factory: () => unknown): void}};
 mock.module('@wingdrive/assets/svgs/ext/Extras/urls', () => ({beardedIconUrls: {}}));
 
-import type {File, WingDriveClient} from '@wingdrive/ts-client';
+import type {File, MediaFormatsOutput, WingDriveClient} from '@wingdrive/ts-client';
 import type {ReactElement, ReactNode} from 'react';
 import type {Platform} from '../contexts/PlatformContext';
 import type {ServerContextValue} from '../contexts/ServerContext';
@@ -30,6 +30,7 @@ delete (Element.prototype as {animate?: unknown}).animate;
 
 const {act} = await import('react');
 const {createRoot} = await import('react-dom/client');
+const {SubscriptionManager} = await import('@wingdrive/ts-client');
 const {WingDriveProvider, queryClient} = await import('@wingdrive/ts-client/hooks');
 const {PlatformProvider} = await import('../contexts/PlatformContext');
 const {ServerContext} = await import('../contexts/ServerContext');
@@ -54,7 +55,7 @@ export interface FakeDaemon {
 	callsTo(method: string): unknown[];
 	/** Replace or add an answer after creation. */
 	answer(method: string, answer: Answer): void;
-	/** Deliver an event to every `subscribeFiltered` listener. */
+	/** Deliver an event as the browser gets it: the real filter decides which listeners see it. */
 	emit(event: unknown): void;
 	/** Fire a client event such as `library-changed`. */
 	fire(name: string, ...args: unknown[]): void;
@@ -70,6 +71,11 @@ export function fakeDaemon(answers: Record<string, Answer> = {}, libraryId: stri
 	const calls: Call[] = [];
 	const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
 	const subscribers = new Set<(event: unknown) => void>();
+	const subscribe = async (callback: (event: any) => void) => {
+		subscribers.add(callback);
+		return () => void subscribers.delete(callback);
+	};
+	const subscriptions = new SubscriptionManager({sendRequest: async () => ({}), subscribe});
 	let currentLibrary = libraryId;
 
 	const client = {
@@ -97,14 +103,8 @@ export function fakeDaemon(answers: Record<string, Answer> = {}, libraryId: stri
 		off: (name: string, listener: (...args: unknown[]) => void) => {
 			listeners.get(name)?.delete(listener);
 		},
-		subscribe: async (callback: (event: unknown) => void) => {
-			subscribers.add(callback);
-			return () => subscribers.delete(callback);
-		},
-		subscribeFiltered: async (_filter: unknown, callback: (event: unknown) => void) => {
-			subscribers.add(callback);
-			return () => subscribers.delete(callback);
-		}
+		subscribe,
+		subscribeFiltered: subscriptions.subscribe.bind(subscriptions)
 	};
 
 	return {
@@ -133,7 +133,7 @@ export const fakeServer: ServerContextValue = {
 	serverUrl: 'http://127.0.0.1:9420',
 	libraryId: 'library-1',
 	isReady: true,
-	buildSidecarUrl: (contentUuid, kind, variant, format) =>
+	buildSidecarUrl: (contentUuid, {kind, variant, format}) =>
 		`http://127.0.0.1:9420/sidecar/library-1/${contentUuid}/${kind}/${variant}.${format}`,
 	buildThumbUrl: (physicalPath, size) =>
 		`http://127.0.0.1:9420/thumb?path=${encodeURIComponent(physicalPath)}&size=${size}`
@@ -320,6 +320,17 @@ export async function press(target: Element | Document | Window, key: string, in
 	});
 	await settle(1);
 }
+
+/** What `media.formats` answers in a build that has everything. */
+export const everyFormat: MediaFormatsOutput = {
+	derivatives: [
+		{kind: 'thumb', extensions: ['jpg', 'png', 'heic', 'pdf'], content_kinds: ['video'], max_bytes: null},
+		{kind: 'thumbstrip', extensions: [], content_kinds: ['video'], max_bytes: null},
+		{kind: 'proxy', extensions: [], content_kinds: ['video'], max_bytes: 5 * 1024 ** 3},
+		{kind: 'transcript', extensions: [], content_kinds: ['audio', 'video'], max_bytes: null},
+		{kind: 'gaussian_splat', extensions: ['jpg', 'png'], content_kinds: [], max_bytes: null}
+	]
+};
 
 let nextFile = 0;
 

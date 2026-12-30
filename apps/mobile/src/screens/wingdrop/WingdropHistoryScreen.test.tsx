@@ -62,13 +62,29 @@ describe("Wingdrop history screen", () => {
 	});
 
 	test("opens the folder of what is still there", async () => {
-		queries.set("core.status", { data: { device_info: { slug: "my-phone" } } });
+		queries.set("core.status", { data: { device_info: { slug: "phone" } } });
+		queries.set("devices.list", { data: [
+			{ id: "other", slug: "phone", is_current: false },
+			{ id: "mine", slug: "my-phone", is_current: true },
+		] });
 		await show(endedDrop("a", { direction: "received" }));
 		await screen.press("Show: trip and 1 more");
 		expect(router.push).toHaveBeenCalledWith({
 			pathname: "/explorer",
 			params: { type: "path", path: JSON.stringify({ Physical: { device_slug: "my-phone", path: "/data" } }) },
 		});
+	});
+
+	test("lists the drops without a library, and has no button to a folder", async () => {
+		queries.set("core.status", { data: { device_info: { slug: "phone" } } });
+		queries.set("network.wingdrop.history_files", { data: { files: [], total: 0, unlisted: 0 } });
+		await show(endedDrop("a", { direction: "received" }));
+		expect(screen.text()).toContain("From Desk");
+		expect(() => screen.button("Show: trip and 1 more")).toThrow();
+		await screen.press("Show files: trip and 1 more");
+		await screen.press("Remove from history");
+		expect(mutateAsync).toHaveBeenLastCalledWith("network.wingdrop.clear_history", { drop_id: "a" });
+		expect(router.push).not.toHaveBeenCalled();
 	});
 
 	test("clears only after a confirmation, and removes one entry at once", async () => {

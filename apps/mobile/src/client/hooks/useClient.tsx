@@ -2,6 +2,7 @@ import { LocalizedText as Text } from "../../i18n/LocalizedText";
 import React, { useContext, useEffect, useState, ReactNode } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import {
+  LostEvents,
   WingDriveClientContext,
   queryClient,
 } from "@wingdrive/ts-client/src/hooks/useClient";
@@ -115,6 +116,7 @@ export function WingDriveProvider({
   return (
     <QueryClientProvider client={queryClient}>
       <WingDriveClientContext.Provider value={client as unknown as SharedClient}>
+        <LostEvents />
         {children}
       </WingDriveClientContext.Provider>
     </QueryClientProvider>

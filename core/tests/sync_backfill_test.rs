@@ -2142,3 +2142,83 @@ async fn a_full_comparison_settles_files_that_took_each_others_names() -> anyhow
 	}
 	Ok(())
 }
+
+/// INDEX-017: Alice took a file out of a folder, deleted the folder, created it again and put the
+/// file back. The folder has another UUID, and the file kept its own. The new folder has the name
+/// of the old one, which stopped everything that Bob still had to receive.
+#[tokio::test]
+async fn a_folder_that_was_created_again_does_not_stop_a_peer() -> anyhow::Result<()> {
+	use sea_orm::{ConnectionTrait, DbBackend, Statement};
+
+	let harness = helpers::TwoDeviceHarnessBuilder::new("folder_created_again")
+		.await?
+		.build()
+		.await?;
+	let files = tempfile::tempdir()?;
+	let docs = files.path().join("docs");
+	std::fs::create_dir_all(docs.join("work"))?;
+	std::fs::write(docs.join("work").join("plan.txt"), "plan")?;
+	std::fs::write(docs.join("later.txt"), "later")?;
+	harness
+		.add_and_index_location_alice(docs.to_str().unwrap(), "again")
+		.await?;
+	harness.wait_for_sync(Duration::from_secs(120)).await?;
+	let alice = harness.library_alice.db().conn();
+	let bob = harness.library_bob.db().conn();
+	let now = wing_core::timestamp::Timestamp::now();
+	bob.execute_raw(Statement::from_sql_and_values(
+		DbBackend::Sqlite,
+		"INSERT INTO collection (uuid, name, created_at, updated_at) VALUES (?, 'plans', ?, ?)",
+		[Uuid::new_v4().into(), now.into(), now.into()],
+	))
+	.await?;
+	bob.execute_raw(Statement::from_sql_and_values(
+		DbBackend::Sqlite,
+		"INSERT INTO collection_entry (collection_id, entry_id, uuid, version, added_at, updated_at)
+		 SELECT c.id, e.id, ?, 1, ?, ? FROM collection c, entries e
+		 WHERE c.name = 'plans' AND e.name = 'plan'",
+		[Uuid::new_v4().into(), now.into(), now.into()],
+	))
+	.await?;
+
+	// Nothing of this reaches Bob until the comparison. "later" comes after the folder.
+	for (change, value) in [
+		(
+			"UPDATE entries SET uuid = ? WHERE name = 'work'",
+			Uuid::new_v4().into(),
+		),
+		(
+			"UPDATE entries SET size = 99, indexed_at = ? WHERE name = 'later'",
+			now.into(),
+		),
+	] {
+		let change = Statement::from_sql_and_values(DbBackend::Sqlite, change, [value]);
+		alice.execute_raw(change).await?;
+	}
+	let comparison = harness
+		.library_bob
+		.sync_service()
+		.unwrap()
+		.backfill_manager();
+	tokio::time::timeout(
+		Duration::from_secs(60),
+		comparison.reconcile_with_peer(harness.device_alice_id),
+	)
+	.await??;
+
+	assert_eq!(collected(bob).await?, ["docs/later", "work/plan in plans"]);
+	let entry = async |db: &sea_orm::DatabaseConnection, name: &str| -> anyhow::Result<_> {
+		let mut found = entities::entry::Entity::find()
+			.filter(entities::entry::Column::Name.eq(name))
+			.all(db)
+			.await?;
+		anyhow::ensure!(found.len() == 1, "{name}: {found:?}");
+		Ok(found.remove(0))
+	};
+	assert_eq!(
+		entry(bob, "work").await?.uuid,
+		entry(alice, "work").await?.uuid
+	);
+	assert_eq!(entry(bob, "later").await?.size, 99);
+	Ok(())
+}

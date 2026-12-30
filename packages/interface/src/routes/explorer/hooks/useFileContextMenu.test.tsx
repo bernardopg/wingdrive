@@ -4,6 +4,7 @@ import {
 	act,
 	captureMenus,
 	cleanup,
+	everyFormat,
 	fakeDaemon,
 	fakePlatform,
 	fileFixture,
@@ -42,7 +43,7 @@ interface Setup {
 /** Open the context menu on `file` (or on empty space) and return what it showed. */
 async function openMenu({file, files, selected, platform, answers, path}: Setup) {
 	const menus = captureMenus();
-	const daemon = fakeDaemon({'query:jobs.list': {jobs: []}, ...answers});
+	const daemon = fakeDaemon({'query:jobs.list': {jobs: []}, 'query:media.formats': everyFormat, ...answers});
 	const view = await mountExplorer(<Probe file={file} />, {
 		daemon,
 		platform: fakePlatform(platform),
@@ -86,8 +87,7 @@ describe('what the menu offers', () => {
 		]);
 		expect(menus.item('Image Processing').submenu?.map(item => item.label)).toEqual([
 			'Generate Blurhash',
-			'Regenerate Thumbnail',
-			'Extract Text (OCR)'
+			'Regenerate Thumbnail'
 		]);
 	});
 
@@ -225,21 +225,17 @@ describe('what the items do', () => {
 		]);
 	});
 
-	test('image processing asks for a forced thumbnail or for OCR of the clicked file', async () => {
+	test('image processing asks for a forced thumbnail of the clicked file', async () => {
 		const file = image();
 		const {menus, daemon} = await openMenu({
 			file,
-			answers: {'action:media.thumbnail.regenerate.input': {}, 'action:media.ocr.extract.input': {}}
+			answers: {'action:media.thumbnail.regenerate.input': {}}
 		});
 		await menus.choose('Regenerate Thumbnail');
 		await menus.choose('Generate Blurhash');
 		expect(daemon.callsTo('action:media.thumbnail.regenerate.input')).toEqual([
 			{entry_uuid: file.id, variants: null, force: true},
 			{entry_uuid: file.id, variants: null, force: false}
-		]);
-		await menus.choose('Extract Text (OCR)');
-		expect(daemon.callsTo('action:media.ocr.extract.input')).toEqual([
-			{entry_uuid: file.id, languages: null, force: false}
 		]);
 	});
 
@@ -261,6 +257,36 @@ describe('what the items do', () => {
 		expect(daemon.callsTo('action:media.thumbnail.regenerate.input')).toEqual([
 			{entry_uuid: first.id, variants: null, force: true},
 			{entry_uuid: second.id, variants: null, force: true}
+		]);
+	});
+
+	test('files that the daemon cannot make thumbnails of are left out', async () => {
+		const picture = image();
+		const text = fileFixture({name: 'notes', extension: 'txt', content_kind: 'text'});
+		const both = {files: [picture, text], selected: [picture, text]};
+		const {menus, daemon} = await openMenu({
+			file: picture,
+			...both,
+			answers: {'action:media.thumbnail.regenerate.input': {}}
+		});
+		await menus.choose('Regenerate All Thumbnails');
+		expect(daemon.callsTo('action:media.thumbnail.regenerate.input')).toEqual([
+			{entry_uuid: picture.id, variants: null, force: true}
+		]);
+		cleanup();
+
+		// A build without the image decoder offers nothing.
+		const none = await openMenu({file: picture, ...both, answers: {'query:media.formats': {derivatives: []}}});
+		expect(none.menus.labels()).not.toContain('Image Processing');
+		expect(none.menus.labels()).not.toContain('Process 2 Items');
+	});
+
+	test('a transcript is asked for with the default model', async () => {
+		const file = fileFixture({name: 'talk', extension: 'mp3', content_kind: 'audio'});
+		const {menus, daemon} = await openMenu({file, answers: {'action:media.speech.transcribe.input': {}}});
+		await menus.choose('Transcribe Audio');
+		expect(daemon.callsTo('action:media.speech.transcribe.input')).toEqual([
+			{entry_uuid: file.id, model: null, language: null}
 		]);
 	});
 

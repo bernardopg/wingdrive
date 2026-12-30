@@ -6,7 +6,8 @@ afterEach(cleanup);
 
 function Preview({contentUuid, variant}: {contentUuid: string; variant: string}) {
 	const {buildSidecarUrl} = useServer();
-	return <p>{buildSidecarUrl(contentUuid, 'ocr', variant, 'json') ?? 'no url'}</p>;
+	const sidecar = {kind: 'ocr', variant, format: 'json', updated_at: '2026-12-29T10:00:00.5Z'};
+	return <p>{buildSidecarUrl(contentUuid, sidecar) ?? 'no url'}</p>;
 }
 
 const host = (server_token?: string) =>
@@ -31,14 +32,14 @@ const show = (variant: string, contentUuid: string, token?: string) =>
 test('a variant with URL characters stays inside the path', async () => {
 	const view = await show('50% #1?', 'content-1', 'session');
 	expect(view.host.textContent).toBe(
-		'http://127.0.0.1:9420/sidecar/library-1/content-1/ocr/50%25%20%231%3F.json?token=session'
+		'http://127.0.0.1:9420/sidecar/library-1/content-1/ocr/50%25%20%231%3F.json?v=20261229T1000005Z&token=session'
 	);
 });
 
 test('the web host gets no token, and a file without content gets no URL', async () => {
 	const web = await show('default', 'content-1');
 	expect(web.host.textContent).toBe(
-		'http://127.0.0.1:9420/sidecar/library-1/content-1/ocr/default.json'
+		'http://127.0.0.1:9420/sidecar/library-1/content-1/ocr/default.json?v=20261229T1000005Z'
 	);
 	const unidentified = await show('default', '');
 	expect(unidentified.host.textContent).toBe('no url');

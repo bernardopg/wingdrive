@@ -44,10 +44,11 @@ impl GaussianSplatProcessor {
 			return false;
 		}
 
-		entry
-			.mime_type
-			.as_ref()
-			.map_or(false, |m| super::is_splat_supported(m))
+		crate::ops::media::formats::cover_type(
+			&SidecarKind::GaussianSplat,
+			entry.mime_type.as_deref(),
+			entry.size,
+		)
 	}
 
 	pub async fn process(

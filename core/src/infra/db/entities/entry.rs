@@ -200,11 +200,15 @@ impl crate::infra::sync::Syncable for Model {
 		cursor: Option<(crate::timestamp::Timestamp, Uuid)>,
 		batch_size: usize,
 		db: &DatabaseConnection,
-	) -> Result<Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)>, sea_orm::DbErr> {
+	) -> Result<crate::infra::sync::SyncPage, sea_orm::DbErr> {
 		use crate::infra::sync::Syncable;
 		use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 
-		let mut query = Entity::find();
+		// A row without a UUID or a time has no place in a page, so it must not take one. The
+		// scan gives both to every row it completes.
+		let mut query = Entity::find()
+			.filter(Column::Uuid.is_not_null())
+			.filter(Column::IndexedAt.is_not_null());
 
 		// Filter by device ownership if specified (critical for device-owned data sync)
 		// Entries reference volumes, which reference devices - join through the chain
@@ -220,23 +224,6 @@ impl crate::infra::sync::Syncable for Model {
 			query = query
 				.join(JoinType::InnerJoin, super::entry::Relation::Volume.def())
 				.filter(super::volume::Column::DeviceId.eq(owner_device_uuid));
-
-			// Check how many entries match for debugging
-			let count_with_device = query.clone().count(db).await?;
-
-			tracing::debug!(
-				entries_with_device = count_with_device,
-				"Entries matching device ownership through volume"
-			);
-
-			if count_with_device == 0 {
-				// A device without locations owns no entries; that is a normal answer.
-				tracing::debug!(
-					device_uuid = %owner_device_uuid,
-					"No entries found for device, returning empty"
-				);
-				return Ok(Vec::new());
-			}
 		}
 
 		// Filter by watermark timestamp if specified
@@ -293,108 +280,20 @@ impl crate::infra::sync::Syncable for Model {
 				std::collections::HashMap::new()
 			};
 
-		// Serialize each row to JSON with its UUID and timestamp.
-		let mut staged: Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)> =
-			Vec::with_capacity(results.len());
-
+		let mut found = Vec::with_capacity(results.len());
 		for entry in results {
-			let uuid = match entry.uuid {
-				Some(u) => u,
-				None => continue,
+			let (Some(uuid), Some(indexed_at)) = (entry.uuid, entry.indexed_at) else {
+				continue;
 			};
-
-			// The sync cursor filters/orders on `indexed_at`, so a row with a
-			// NULL `indexed_at` would emit a cursor the next query predicate
-			// doesn't represent. Skip them — the indexed_at backfill migration
-			// populated every existing row, so this should be unreachable.
-			let indexed_at = match entry.indexed_at {
-				Some(ts) => ts,
-				None => {
-					tracing::warn!(
-						uuid = %uuid,
-						"Entry has NULL indexed_at; skipping sync until it's populated"
-					);
-					continue;
-				}
-			};
-
-			let mut json = match entry.to_sync_json() {
-				Ok(j) => j,
-				Err(e) => {
-					tracing::warn!(error = %e, uuid = %uuid, "Failed to serialize entry for sync");
-					continue;
-				}
-			};
-
+			let mut json = entry.to_sync_json();
 			// For directories, include the absolute path from directory_paths
 			// so receiving devices get identical paths for universal addressing.
-			if entry.kind == 1 {
-				if let Some(path) = directory_paths_map.get(&entry.id) {
-					if let Some(obj) = json.as_object_mut() {
-						obj.insert(
-							"directory_path".to_string(),
-							serde_json::Value::String(path.clone()),
-						);
-					}
-				}
+			if let (Ok(json), Some(path)) = (&mut json, directory_paths_map.get(&entry.id)) {
+				json["directory_path"] = path.clone().into();
 			}
-
-			staged.push((uuid, json, indexed_at));
+			found.push((uuid, indexed_at, json));
 		}
-
-		// Batch-convert FK integer IDs to UUIDs one FK type at a time across
-		// the whole batch — single DB round trip per FK, not per record × FK.
-		// Any record that fails resolution (missing target, bad value) is
-		// dropped before we return so peers never see a sender-local int.
-		let fk_mappings = <Model as Syncable>::foreign_key_mappings();
-		if !fk_mappings.is_empty() && !staged.is_empty() {
-			let mut payloads: Vec<serde_json::Value> =
-				staged.iter().map(|(_, json, _)| json.clone()).collect();
-			let mut failed_indices: std::collections::HashSet<usize> =
-				std::collections::HashSet::new();
-
-			for fk in &fk_mappings {
-				match crate::infra::sync::fk_mapper::convert_fks_to_uuids_batch(
-					&mut payloads,
-					fk,
-					db,
-				)
-				.await
-				{
-					Ok(failed) => failed_indices.extend(failed),
-					Err(e) => {
-						tracing::warn!(
-							error = %e,
-							fk_field = fk.local_field,
-							"Batch FK conversion failed for entries"
-						);
-						return Err(sea_orm::DbErr::Custom(format!(
-							"Entry FK batch conversion failed: {}",
-							e
-						)));
-					}
-				}
-			}
-
-			staged = staged
-				.into_iter()
-				.zip(payloads.into_iter())
-				.enumerate()
-				.filter_map(|(idx, ((uuid, _, ts), resolved))| {
-					if failed_indices.contains(&idx) {
-						tracing::warn!(
-							uuid = %uuid,
-							"Dropping entry with unresolved FK from sync batch"
-						);
-						None
-					} else {
-						Some((uuid, resolved, ts))
-					}
-				})
-				.collect();
-		}
-
-		Ok(staged)
+		crate::infra::sync::pages::page_of::<Self>(found, batch_size, db).await
 	}
 
 	/// Apply state change - already implemented in Model impl block below
@@ -405,19 +304,19 @@ impl crate::infra::sync::Syncable for Model {
 		Model::apply_state_change(data, db).await
 	}
 
-	/// Apply deletion by UUID (cascades to entry subtree)
+	/// Deletes the entry that its owner deleted, and only that one.
+	///
+	/// The owner sends a deletion for each entry. One without its own is still there: it was moved
+	/// out of the folder before, and the word about that can come later than this one.
 	async fn apply_deletion(uuid: Uuid, db: &DatabaseConnection) -> Result<(), sea_orm::DbErr> {
-		// Find entry by UUID
 		let entry = match Entity::find().filter(Column::Uuid.eq(uuid)).one(db).await? {
 			Some(e) => e,
 			None => return Ok(()), // Already deleted, idempotent
 		};
 
-		// Use delete_subtree_internal to cascade delete entire subtree
-		// This avoids creating tombstones (we're applying a tombstone)
-		crate::ops::indexing::DatabaseStorage::delete_subtree(entry.id, db).await?;
-
-		Ok(())
+		let txn = crate::infra::db::begin_write(db).await?;
+		crate::location::nesting::remove_entry(&txn, entry.id).await?;
+		txn.commit().await
 	}
 }
 
@@ -542,13 +441,7 @@ impl Model {
 			return Ok(());
 		}
 
-		// Check if entry already exists by UUID
 		use sea_orm::{ActiveValue::NotSet, ColumnTrait, EntityTrait, QueryFilter, Set};
-
-		let existing = Entity::find()
-			.filter(Column::Uuid.eq(Some(entry_uuid)))
-			.one(db)
-			.await?;
 
 		// Extract all fields needed for upsert
 		let name: String =
@@ -604,12 +497,25 @@ impl Model {
 			}
 		}
 
-		// A row without a UUID is the file that the owner has under this name. Nothing else could
-		// ever name that row, so a file that is new here takes it over.
-		let holder = match (EntryKind::from(kind), parent_id) {
-			(EntryKind::File, Some(parent_id)) => {
-				Self::name_holder(entry_uuid, parent_id, &name, extension.as_deref())
-					.one(db)
+		// The row and its place in the tree are one write. A live change and a catch-up can store
+		// two entries at the same time, and each copies its place from the folder above it: from a
+		// folder that has none for a moment it would copy nothing.
+		let txn = crate::infra::db::begin_write(db).await?;
+
+		// Check if entry already exists by UUID
+		let existing = Entity::find()
+			.filter(Column::Uuid.eq(Some(entry_uuid)))
+			.one(&txn)
+			.await?;
+
+		// A row without a UUID is the entry that the owner has under this name. Nothing else could
+		// ever name that row, so an entry that is new here takes it over.
+		let entry_kind = EntryKind::from(kind);
+		let holder = match (&entry_kind, parent_id) {
+			(EntryKind::File | EntryKind::Directory, Some(parent_id)) => {
+				let extension = extension.as_deref();
+				Self::name_holder(entry_uuid, parent_id, &entry_kind, &name, extension)
+					.one(&txn)
 					.await?
 			}
 			_ => None,
@@ -653,21 +559,15 @@ impl Model {
 			parent_id: Set(parent_id),
 			volume_id: Set(volume_id),
 		};
-		let entry_id = match holder {
-			None => active.save(db).await?.id.unwrap(),
-			Some(holder) => {
-				let txn = crate::infra::db::begin_write(db).await?;
-				match &active.id {
-					Set(entry_id) if holder.uuid.is_none() => {
-						Self::absorb(holder.id, *entry_id, &txn).await?
-					}
-					_ => Self::set_aside(holder.id, &txn).await?,
+		if let Some(holder) = holder {
+			match &active.id {
+				Set(entry_id) if holder.uuid.is_none() => {
+					Self::absorb(holder.id, *entry_id, &txn).await?
 				}
-				let entry_id = active.save(&txn).await?.id.unwrap();
-				txn.commit().await?;
-				entry_id
+				_ => Self::set_aside(holder.id, &txn).await?,
 			}
-		};
+		}
+		let entry_id = active.save(&txn).await?.id.unwrap();
 
 		// Rebuild entry_closure for this synced entry, unless we're inside a
 		// backfill apply loop — in that case the post_backfill_rebuild hook
@@ -676,16 +576,15 @@ impl Model {
 			if moved {
 				// The rows below came with the old parent; they move along, or a location
 				// joined to an outer one would still look empty from there.
-				let txn = crate::infra::db::begin_write(db).await?;
 				crate::location::nesting::relink(&txn, entry_id, parent_id).await?;
-				txn.commit().await?;
 			} else {
-				Self::rebuild_entry_closure(entry_id, parent_id, db).await?;
+				Self::rebuild_entry_closure(entry_id, parent_id, &txn).await?;
 			}
 		}
+		txn.commit().await?;
 
 		// If this is a directory, create or update its entry in the directory_paths table
-		if EntryKind::from(kind) == EntryKind::Directory {
+		if entry_kind == EntryKind::Directory {
 			// Check if path was included in sync data (preferred - ensures identical paths)
 			let path_applied = if let Some(path_value) = data.get("directory_path") {
 				if let Some(path_str) = path_value.as_str() {
@@ -730,35 +629,49 @@ impl Model {
 		Ok(())
 	}
 
-	/// The row other than `uuid` that has this name in a folder. The unique indexes allow one.
+	/// The row other than `uuid` that has this name in a folder. The unique indexes allow one file
+	/// and one folder.
 	fn name_holder(
 		uuid: Uuid,
 		parent_id: i32,
+		kind: &EntryKind,
 		name: &str,
 		extension: Option<&str>,
 	) -> Select<Entity> {
-		let extension = match extension {
-			Some(extension) => Column::Extension.eq(extension),
-			None => Column::Extension.is_null(),
-		};
-		Entity::find()
+		let found = Entity::find()
 			.filter(Column::ParentId.eq(parent_id))
 			.filter(Column::Name.eq(name))
-			.filter(Column::Kind.eq(i32::from(EntryKind::File)))
-			.filter(extension)
+			.filter(Column::Kind.eq(i32::from(kind.clone())))
 			// `uuid <> ?` alone leaves out the rows without one.
 			.filter(
 				sea_orm::Condition::any()
 					.add(Column::Uuid.is_null())
 					.add(Column::Uuid.ne(uuid)),
-			)
+			);
+		match (kind, extension) {
+			// The name of a folder is whole, whatever dots are in it.
+			(EntryKind::Directory, _) => found,
+			(_, Some(extension)) => found.filter(Column::Extension.eq(extension)),
+			(_, None) => found.filter(Column::Extension.is_null()),
+		}
 	}
 
-	/// Moves what belongs to the row of a file to another row of the same file, and deletes it.
+	/// Moves what belongs to the row of a file or folder to another row of the same one, and
+	/// deletes it. What is in a folder moves too, except a name that the other row has already.
 	async fn absorb<C: ConnectionTrait>(from: i32, to: i32, db: &C) -> Result<(), sea_orm::DbErr> {
+		use sea_orm::QuerySelect;
+
+		let inside: Vec<i32> = Entity::find()
+			.select_only()
+			.column(Column::Id)
+			.filter(Column::ParentId.eq(from))
+			.into_tuple()
+			.all(db)
+			.await?;
 		for statement in [
 			"UPDATE OR IGNORE collection_entry SET entry_id = ? WHERE entry_id = ?",
 			"UPDATE sidecar SET source_entry_id = ? WHERE source_entry_id = ?",
+			"UPDATE OR IGNORE entries SET parent_id = ? WHERE parent_id = ?",
 		] {
 			db.execute_raw(Statement::from_sql_and_values(
 				DbBackend::Sqlite,
@@ -767,17 +680,29 @@ impl Model {
 			))
 			.await?;
 		}
+		for id in inside {
+			let moved = Entity::find_by_id(id)
+				.filter(Column::ParentId.eq(to))
+				.one(db)
+				.await?;
+			match moved {
+				Some(_) => crate::location::nesting::relink(db, id, Some(to)).await?,
+				None => Self::set_aside(id, db).await?,
+			}
+		}
 		crate::ops::indexing::DatabaseStorage::delete_entries_by_id(&[from], db).await
 	}
 
-	/// Takes a file out of its folder, so that another one can have its name.
+	/// Takes a file or a folder out of the folder it is in, so that another one can have its name.
 	///
-	/// The owner holds one file under a name, so this one was renamed, moved or deleted there,
-	/// and the word about it comes after the state of the other file. Deleting it here would take
-	/// its collections along, and giving its row to the other file would move them there. The row
+	/// The owner holds one of each under a name, so this one was renamed, moved or deleted there,
+	/// and the word about it comes after the state of the other one. Deleting it here would take
+	/// its collections along, and giving its row to the other one would move them there. The row
 	/// waits without a folder: its own state puts it in place, its deletion removes it, and the
 	/// next full comparison settles what neither of them did. `indexed_at` stays, because that
 	/// comparison leaves out what changed while it ran.
+	///
+	/// A folder keeps what is in it. After a rename the owner sends the folder alone.
 	async fn set_aside<C: ConnectionTrait>(id: i32, db: &C) -> Result<(), sea_orm::DbErr> {
 		ActiveModel {
 			id: sea_orm::Set(id),
@@ -794,12 +719,12 @@ impl Model {
 	/// This is critical for maintaining the closure table when entries are synced.
 	/// Without this, synced entries only have self-references and cannot be queried
 	/// for descendants, which breaks subtree operations and location scoping.
-	async fn rebuild_entry_closure(
+	async fn rebuild_entry_closure<C: ConnectionTrait>(
 		entry_id: i32,
 		parent_id: Option<i32>,
-		db: &DatabaseConnection,
+		db: &C,
 	) -> Result<(), sea_orm::DbErr> {
-		use sea_orm::{ConnectionTrait, Set};
+		use sea_orm::Set;
 
 		// Delete existing closure records for this entry (as descendant)
 		// This ensures we don't have stale relationships if parent changed
@@ -983,7 +908,7 @@ mod tests {
 	use super::*;
 	use sea_orm::QueryTrait;
 
-	/// Every file that arrives from a peer asks for its name, also in a folder of a million files.
+	/// Every entry that arrives from a peer asks for its name, also in a folder of a million files.
 	#[tokio::test]
 	async fn the_holder_of_a_name_is_found_through_its_index() {
 		let dir = tempfile::tempdir().unwrap();
@@ -991,9 +916,13 @@ mod tests {
 			.await
 			.unwrap();
 		database.migrate().await.unwrap();
-		for extension in [Some("txt"), None] {
+		for (kind, extension) in [
+			(EntryKind::File, Some("txt")),
+			(EntryKind::File, None),
+			(EntryKind::Directory, None),
+		] {
 			let mut query =
-				Model::name_holder(Uuid::nil(), 1, "a", extension).build(DbBackend::Sqlite);
+				Model::name_holder(Uuid::nil(), 1, &kind, "a", extension).build(DbBackend::Sqlite);
 			query.sql = format!("EXPLAIN QUERY PLAN {}", query.sql);
 			let plan = database.conn().query_all_raw(query).await.unwrap();
 			let plan: Vec<String> = plan

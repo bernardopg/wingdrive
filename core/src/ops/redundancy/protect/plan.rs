@@ -151,12 +151,13 @@ async fn conditions(
 	})
 }
 
-/// Physical disks of the selected files that only one disk holds. None stands for an unknown one.
+/// Physical disks of the selected files that only one disk holds, by their number in the index.
+/// None stands for an unknown one.
 pub(super) async fn source_disks(
 	library: &Library,
 	copies: &CopyIndex,
 	selection: &ProtectSelection,
-) -> Result<HashSet<Option<String>>, QueryError> {
+) -> Result<HashSet<Option<usize>>, QueryError> {
 	#[derive(FromQueryResult)]
 	struct Row {
 		volume_id: Option<i32>,
@@ -170,14 +171,10 @@ pub(super) async fn source_disks(
 		))
 		.all(db)
 		.await?;
-		disks.extend(rows.iter().filter_map(|row| {
-			Some(
-				volume_of(copies, row.volume_id)?
-					.model
-					.physical_disk
-					.clone(),
-			)
-		}));
+		disks.extend(
+			rows.iter()
+				.filter_map(|row| Some(volume_of(copies, row.volume_id)?.disk)),
+		);
 	}
 	Ok(disks)
 }
@@ -577,10 +574,12 @@ pub(super) fn blocked_by_index(
 	if !volume.is_reachable {
 		return Some(ProtectProblem::SourceOffline);
 	}
-	match volume.model.physical_disk.as_deref() {
-		None => Some(ProtectProblem::SourceDiskUnknown),
-		Some(disk) if disk == target.disk => Some(ProtectProblem::SameDisk),
-		Some(_) => None,
+	// One disk can have two names, so only the index knows which volumes share it.
+	let target_disk = volume_of(copies, Some(target.volume_id)).and_then(|volume| volume.disk);
+	match (volume.disk, target_disk) {
+		(None, _) => Some(ProtectProblem::SourceDiskUnknown),
+		(Some(source), Some(target)) if source != target => None,
+		_ => Some(ProtectProblem::SameDisk),
 	}
 }
 
@@ -679,8 +678,8 @@ impl<'a> TargetRules<'a> {
 mod tests {
 	use super::*;
 	use crate::{
-		infra::db::Database,
-		ops::redundancy::copies::{tests::volume, CopyVolume},
+		infra::db::{entities::volume, Database},
+		ops::redundancy::copies::tests::volume,
 	};
 
 	fn location(name: &str, path: &str) -> LocationRoot {
@@ -743,12 +742,13 @@ mod tests {
 	}
 
 	/// The disk `disk-a` has two partitions, and the second one is not mounted. The target is on
-	/// `disk-b`.
+	/// `disk-b`, which has another partition whose reader knew one more name of the disk.
 	const SOURCE: i32 = 1;
 	const TARGET: i32 = 2;
 	const PEER: i32 = 3;
 	const AWAY: i32 = 4;
 	const UNMOUNTED: i32 = 5;
+	const BESIDE_TARGET: i32 = 6;
 
 	impl Index {
 		async fn new() -> Self {
@@ -759,11 +759,12 @@ mod tests {
 			db.migrate().await.unwrap();
 			let (here, peer) = (Uuid::from_u128(6), Uuid::from_u128(7));
 			let volumes = [
-				(SOURCE, here, "disk-a", true),
-				(TARGET, here, "disk-b", true),
-				(PEER, peer, "disk-c", true),
-				(AWAY, here, "disk-d", false),
-				(UNMOUNTED, here, "disk-a", false),
+				(SOURCE, here, "v2:sdisk-a", true),
+				(TARGET, here, "v2:sdisk-b", true),
+				(PEER, peer, "v2:sdisk-c", true),
+				(AWAY, here, "v2:sdisk-d", false),
+				(UNMOUNTED, here, "v2:sdisk-a", false),
+				(BESIDE_TARGET, here, "v2:wnaa.sdisk-b", true),
 			];
 			for (id, ..) in volumes {
 				let folder = format!(
@@ -775,19 +776,12 @@ mod tests {
 				);
 				db.conn().execute_unprepared(&folder).await.unwrap();
 			}
-			let copies = CopyIndex {
-				volumes: volumes
-					.into_iter()
-					.map(|(id, device, disk, is_reachable)| {
-						let mut model = volume(id, device, None);
-						model.physical_disk = Some(disk.into());
-						CopyVolume {
-							model,
-							is_reachable,
-						}
-					})
-					.collect(),
-			};
+			let models = volumes.map(|(id, device, disk, is_reachable)| volume::Model {
+				physical_disk: Some(disk.into()),
+				is_online: is_reachable,
+				..volume(id, device, None)
+			});
+			let copies = CopyIndex::new(models.into(), here, |_| true);
 			Self {
 				db,
 				copies,
@@ -889,6 +883,20 @@ mod tests {
 		let on_target = ProtectSelection::Volume(index.copies.volumes[1].model.uuid);
 		let plan = index.plan(&on_target, 3, 2).await;
 		assert_eq!(plan.target.unwrap_err(), TargetProblem::SameDisk);
+	}
+
+	/// Two texts can name one disk. A copy beside the original would look like a second one.
+	#[tokio::test]
+	async fn a_disk_with_two_names_gets_no_copy_of_its_own_files() {
+		let mut index = Index::new().await;
+		index
+			.add(Some(1), BESIDE_TARGET, "on the target disk")
+			.await;
+		index.add(Some(2), SOURCE, "elsewhere").await;
+		let plan = index.plan(&ProtectSelection::AtRisk, 3, 2).await;
+		let (files, blocked) = summary(&plan);
+		assert_eq!(files, ["elsewhere"]);
+		assert_eq!(blocked, [(ProtectProblem::SameDisk, 1)]);
 	}
 
 	/// The size of a page decides only how much is in memory. The paths of a content can be on

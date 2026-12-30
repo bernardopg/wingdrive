@@ -377,7 +377,7 @@ A query with `refetchOnResourceChange` does not merge events and is not part of 
 "Refresh";
 ```
 
-Triggers `queryClient.invalidateQueries()` to refetch all data.
+The daemon sends it when it lost events. `WingDriveProvider` listens for it once and marks every query as out of date. The queries on the screen are read again at once, the others when a component needs them. See [Lost events](/react/ui/hooks#lost-events) for state that is not a query.
 
 ## Deep Merge Behavior
 

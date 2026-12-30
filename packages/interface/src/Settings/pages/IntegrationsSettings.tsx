@@ -19,6 +19,7 @@ import {
 } from "@wingdrive/ts-client";
 import { usePlatform } from "../../contexts/PlatformContext";
 import { useLibraryMutation, useLibraryQuery, useWingDriveClient } from "../../contexts/WingDriveContext";
+import { useEvent } from "../../hooks/useEvent";
 import { INTEGRATION_QUERY_KEYS, useIntegrationConnect } from "../../hooks/useIntegrationConnect";
 import { useRefetchFileListings } from "../../hooks/useRefetchFileListings";
 import { i18n, uiLocale, useTranslation } from "../../i18n";
@@ -108,36 +109,10 @@ export function IntegrationsSettings() {
 		{ type: "integrations.microsoft.client", input: {} },
 		{ enabled: !!libraryId }
 	);
-	useEffect(() => {
-		if (!libraryId) return;
-		let cancelled = false;
-		let unsubscribe: (() => void) | undefined;
-		void client
-			.subscribeFiltered({ event_types: ["IntegrationAccountChanged"] }, (event) => {
-				if (
-					typeof event === "object" &&
-					event !== null &&
-					"IntegrationAccountChanged" in event
-				) {
-					const changed = (
-						event as { IntegrationAccountChanged: { library_id: string } }
-					).IntegrationAccountChanged;
-					if (changed.library_id === libraryId) {
-						void queryClient.invalidateQueries({
-							queryKey: ["integrations.accounts.list"],
-						});
-					}
-				}
-			})
-			.then((unsub) => {
-				if (cancelled) unsub();
-				else unsubscribe = unsub;
-			});
-		return () => {
-			cancelled = true;
-			unsubscribe?.();
-		};
-	}, [client, libraryId, queryClient]);
+	useEvent("IntegrationAccountChanged", ({ IntegrationAccountChanged: { library_id } }) => {
+		if (library_id !== libraryId) return;
+		void queryClient.invalidateQueries({ queryKey: ["integrations.accounts.list"] });
+	});
 	const [selected, setSelected] = useState<string | null>(null);
 	const [upgradeAccount, setUpgradeAccount] = useState<IntegrationAccountInfo | null>(null);
 	const upgradeDrive = (account: IntegrationAccountInfo) => {

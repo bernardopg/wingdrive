@@ -70,6 +70,20 @@ pub(super) struct Aside {
 	pub copied: usize,
 	pub bytes: u64,
 	pub failures: usize,
+	/// Whether it is the source, on its way to another spelling of its own name
+	pub is_source: bool,
+}
+
+/// The selected item at work.
+#[derive(Default)]
+pub(super) struct Selected {
+	/// Its bytes, when they are known already
+	pub size: Option<u64>,
+	/// The item, when it is somewhere in what is at the destination. A folder that joins that
+	/// one can then come back to where it is.
+	pub inside: Option<Endpoint>,
+	/// Its path
+	pub path: String,
 }
 
 /// What is settled once for a whole job, and would look different to a later run.
@@ -144,6 +158,11 @@ pub struct TransferJournal<'a> {
 	pub(super) source: usize,
 	/// See [`Position::closes`], for the item at work
 	pub(super) closes: usize,
+	pub(super) selected: Selected,
+	/// The bytes of the selected items, as far as this run asked for them
+	pub(super) sizes: Vec<Option<u64>>,
+	/// Whether the job has to stop at the next item. It is told only once.
+	stops: bool,
 	at: Option<Position>,
 	pub(super) aside: Option<Aside>,
 	pub(super) places: Places,
@@ -185,6 +204,9 @@ impl<'a> TransferJournal<'a> {
 			passed: false,
 			source: 0,
 			closes: 0,
+			selected: Selected::default(),
+			sizes: Vec::new(),
+			stops: false,
 			at: None,
 			aside: None,
 			places: Places::default(),
@@ -222,14 +244,35 @@ impl<'a> TransferJournal<'a> {
 
 	/// Waits for something that a pause or a cancel of the job may cut short.
 	pub(super) async fn wait<T>(&self, wait: impl Future<Output = T>) -> Result<T, VolumeError> {
+		if self.stops {
+			return Err(interrupted().into());
+		}
 		match self.keeper {
 			Keeper::Job(ctx) => Ok(unless_interrupted(ctx, wait).await?),
 			_ => Ok(wait.await),
 		}
 	}
 
+	/// Asks for the size of an item that is done. When the job has to stop meanwhile, it does so
+	/// at the next item, as this one still has to be counted.
+	pub(super) async fn measure(
+		&mut self,
+		size: impl Future<Output = Result<u64, VolumeError>>,
+	) -> u64 {
+		match self.wait(size).await {
+			Ok(size) => size.unwrap_or(0),
+			Err(_) => {
+				self.stops = true;
+				0
+			}
+		}
+	}
+
 	/// Fails when the job has to stop.
 	async fn check(&self) -> Result<(), VolumeError> {
+		if self.stops {
+			return Err(interrupted().into());
+		}
 		if let Keeper::Job(ctx) = self.keeper {
 			ctx.check_interrupt().await.map_err(|_| interrupted())?;
 		}
@@ -238,7 +281,7 @@ impl<'a> TransferJournal<'a> {
 
 	/// Whether a stopped job goes on later. Otherwise it was cancelled.
 	pub(super) fn is_paused(&self) -> bool {
-		matches!(self.keeper, Keeper::Job(ctx) if *ctx.status().borrow() == JobStatus::Paused)
+		matches!(self.keeper, Keeper::Job(ctx) if ctx.interruption() == Some(Interruption::Pause))
 	}
 
 	/// What the earlier run did with `source`.
@@ -407,6 +450,25 @@ impl<'a> TransferJournal<'a> {
 		way.is_some_and(|(at, way)| way.components().count() <= at.closes)
 	}
 
+	/// Whether the earlier run got past the selected item at work. The totals have what came of it.
+	pub(super) fn is_past(&self) -> bool {
+		let earlier = self.earlier.as_ref();
+		earlier.is_some_and(|at| self.source < at.source)
+	}
+
+	/// Whether the earlier run moved all of the selected item at work, by the record alone.
+	/// `depth` is how deep the place of a selected item is.
+	pub(super) fn has_moved_all(&self, depth: usize) -> bool {
+		let at = self.earlier.as_ref().filter(|_| self.passed);
+		at.is_some_and(|at| {
+			let below = Path::new(&at.place)
+				.components()
+				.count()
+				.saturating_sub(depth);
+			at.source == self.source && below <= at.closes
+		})
+	}
+
 	/// The name in `folder` of the item that the earlier run stopped at or in.
 	pub(super) fn stopped_in(&self, folder: &Endpoint) -> Option<String> {
 		let (_, way) = self.way_from(folder)?;
@@ -417,6 +479,45 @@ impl<'a> TransferJournal<'a> {
 	/// The item that waits to come back when the new one at `place` does not arrive.
 	pub(super) fn aside_of(&self, place: &str) -> Option<Aside> {
 		self.aside.clone().filter(|aside| aside.place == place)
+	}
+
+	/// The same for `place` and everything below it.
+	pub(super) fn aside_in(&self, place: &Endpoint) -> Option<Aside> {
+		let is_in = |aside: &Aside| Path::new(&aside.place).starts_with(place.path());
+		self.aside.clone().filter(is_in)
+	}
+
+	/// The new item did not arrive, and what it was to replace gets its name back next. A run
+	/// that is killed in between has to begin with this item again. Otherwise the next one would
+	/// miss the old item under its other name, and take it for one that was let go.
+	pub(super) async fn start_over(&mut self, old: &Aside, totals: &TransferTotals) {
+		let Some(at) = &self.at else {
+			return;
+		};
+		let Ok(way) = Path::new(&at.place).strip_prefix(&old.place) else {
+			return;
+		};
+		// Both sides are as deep.
+		let depth = way.components().count();
+		let Some(path) = Path::new(&at.path).ancestors().nth(depth) else {
+			return;
+		};
+		let at = Position {
+			source: at.source,
+			path: path.to_string_lossy().into_owned(),
+			place: old.place.clone(),
+			begun: true,
+			renames: false,
+			closes: at.closes.saturating_sub(depth),
+			arrived: false,
+			adds: (0, 0),
+		};
+		self.at = Some(at);
+		self.aside = Some(Aside {
+			is_moved: false,
+			..old.clone()
+		});
+		self.save(totals.before(old).brief(BRIEF)).await;
 	}
 
 	/// Whether the run of an older version was writing the file at `destination`.
