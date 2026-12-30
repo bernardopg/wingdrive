@@ -11,7 +11,10 @@ use sea_orm::{prelude::*, Condition, ConnectionTrait, QuerySelect, Statement};
 
 use crate::{
 	domain::addressing::WingPath,
-	infra::db::entities::{device, directory_paths, entry, location, DirectoryPaths, Entry},
+	infra::db::entities::{
+		device, directory_paths, entry, location, volume, DirectoryPaths, Entry,
+	},
+	location::nesting,
 };
 
 pub struct PathResolver;
@@ -261,6 +264,50 @@ impl PathResolver {
 		Ok(named_so > 0)
 	}
 
+	/// The device of this library that the slug in a path names.
+	pub(crate) async fn find_device<C: ConnectionTrait>(
+		db: &C,
+		slug: &str,
+	) -> Result<Option<device::Model>, DbErr> {
+		// The `local` placeholder and the device UUID name this device too
+		let named = match WingPath::physical(slug.to_string(), "").is_local() {
+			true => device::Column::Uuid.eq(crate::device::get_current_device_id()),
+			false => device::Column::Slug.eq(slug),
+		};
+		device::Entity::find().filter(named).one(db).await
+	}
+
+	/// The indexed folder at `path`, on the device that it names.
+	///
+	/// Two devices can have the same path, so that device has the folder or nobody has. The path
+	/// of a cloud volume names no device, and a tab from before a rename names one that the library
+	/// no longer knows. Then the path is all there is to go by.
+	pub(crate) async fn find_folder<C: ConnectionTrait>(
+		db: &C,
+		path: &WingPath,
+	) -> Result<Option<directory_paths::Model>, DbErr> {
+		let (text, device) = match path {
+			WingPath::Physical { device_slug, path } => (
+				path.to_string_lossy().into_owned(),
+				Self::find_device(db, device_slug).await?,
+			),
+			WingPath::Cloud { path, .. } => (path.clone(), None),
+			WingPath::Content { .. } | WingPath::Sidecar { .. } => return Ok(None),
+		};
+		let folders = DirectoryPaths::at(&text);
+		let Some(device) = device else {
+			return folders.one(db).await;
+		};
+		if let Some(folder) = nesting::folder_entry(db, device.id, &text).await? {
+			return DirectoryPaths::find_by_id(folder.id).one(db).await;
+		}
+		// No location has a folder that waits for more word from its owner, but it has a volume.
+		folders
+			.filter(entry::Column::VolumeId.in_subquery(volume::Entity::ids_of(device.uuid)))
+			.one(db)
+			.await
+	}
+
 	/// Resolve an WingPath to its entry in the database (reverse lookup)
 	/// Returns the entry with full metadata (size, file_count, aggregate_size, etc.)
 	pub async fn resolve_to_entry<C: ConnectionTrait>(
@@ -271,24 +318,10 @@ impl PathResolver {
 			WingPath::Physical {
 				device_slug,
 				path: local_path,
-			} => {
-				// The `local` placeholder and the device UUID name this device too
-				let device = if path.is_local() {
-					device::Entity::find()
-						.filter(device::Column::Uuid.eq(crate::device::get_current_device_id()))
-						.one(db)
-						.await?
-				} else {
-					device::Entity::find()
-						.filter(device::Column::Slug.eq(device_slug.as_str()))
-						.one(db)
-						.await?
-				};
-				match device {
-					Some(device) => Self::resolve_physical_to_entry(db, &device, local_path).await,
-					None => Ok(None),
-				}
-			}
+			} => match Self::find_device(db, device_slug).await? {
+				Some(device) => Self::resolve_physical_to_entry(db, &device, local_path).await,
+				None => Ok(None),
+			},
 			WingPath::Cloud { .. } => {
 				// TODO: Implement cloud path resolution
 				Ok(None)

@@ -4,7 +4,9 @@
 mod helpers;
 
 use helpers::*;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use sea_orm::{
+	ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, NotSet, QueryFilter, Set,
+};
 use std::{
 	path::{Path, PathBuf},
 	sync::Arc,
@@ -15,16 +17,22 @@ use wing_core::{
 	infra::{
 		action::LibraryAction,
 		api::SessionContext,
-		db::entities::entry,
+		db::entities::{device, directory_paths, entry, location, volume},
 		query::{LibraryQuery, QueryError},
 	},
 	location::IndexMode,
 	ops::{
 		files::query::{
 			alternate_instances::{AlternateInstancesInput, AlternateInstancesQuery},
+			directory_listing::DirectoryListingQuery,
 			file_by_id::FileByIdQuery,
 			file_by_path::FileByPathQuery,
 			media_listing::{MediaListingQuery, MediaSortBy},
+		},
+		search::{
+			input::{FileSearchInput, SearchScope},
+			query::FileSearchQuery,
+			IndexType,
 		},
 		tags::{
 			apply::{action::ApplyTagsAction, input::ApplyTagsInput},
@@ -541,6 +549,195 @@ async fn an_address_of_this_device_answers_like_its_path() -> anyhow::Result<()>
 	assert_eq!(json(lookup(address("renamed-here")).await?), expected);
 
 	harness.shutdown().await
+}
+
+/// A second device in the library, with the rows that sync brings of its files.
+struct Peer<'a> {
+	db: &'a sea_orm::DatabaseConnection,
+	folder: entry::Model,
+	photo: entry::Model,
+	volume: i32,
+}
+
+impl Peer<'_> {
+	const SLUG: &'static str = "peer";
+
+	async fn entry(
+		&self,
+		like: &entry::Model,
+		name: &str,
+		parent: Option<i32>,
+	) -> anyhow::Result<i32> {
+		let mut row = entry::ActiveModel::from(like.clone()).reset_all();
+		row.id = NotSet;
+		row.uuid = Set(Some(Uuid::new_v4()));
+		row.name = Set(name.to_string());
+		row.parent_id = Set(parent);
+		row.volume_id = Set(Some(self.volume));
+		let id = row.insert(self.db).await?.id;
+		self.db
+			.execute_unprepared(&format!(
+				"INSERT INTO entry_closure (ancestor_id, descendant_id, depth)
+				 SELECT {id}, {id}, 0 UNION ALL
+				 SELECT ancestor_id, {id}, depth + 1 FROM entry_closure WHERE descendant_id = {}",
+				parent.unwrap_or(0)
+			))
+			.await?;
+		Ok(id)
+	}
+
+	/// A folder with one photo in it.
+	async fn folder(&self, path: &Path, parent: Option<i32>, photo: &str) -> anyhow::Result<i32> {
+		let name = path.file_name().unwrap().to_str().unwrap();
+		let id = self.entry(&self.folder, name, parent).await?;
+		let path = path.to_str().unwrap().to_string();
+		directory_paths::Entity::insert(directory_paths::ActiveModel {
+			entry_id: Set(id),
+			path: Set(path),
+		})
+		.exec(self.db)
+		.await?;
+		self.entry(&self.photo, photo, Some(id)).await?;
+		Ok(id)
+	}
+}
+
+/// Two devices of one person often have the same user name, and with it the same paths. Each may
+/// have a location at the folder, or one further out.
+#[tokio::test]
+async fn a_path_leads_to_the_folder_of_the_device_that_it_names() -> anyhow::Result<()> {
+	let mut wrong = Vec::new();
+	for (case, own_root, peer_root) in [
+		("location here, inner folder there", "home/docs", "home"),
+		("inner folder here, location there", "home", "home/docs"),
+		("inner folder on both", "home", "home"),
+		("location on both", "home/docs", "home/docs"),
+	] {
+		let harness = IndexingHarnessBuilder::new("same_path_on_two_devices")
+			.disable_watcher()
+			.build()
+			.await?;
+		let at = |relative: &str| harness.temp_path().join(relative);
+		let docs = at("home/docs");
+		write(&docs, "photo-ours.png", PNG);
+		write(&docs, "sub/photo-ours-below.png", &png_with_padding(8));
+		harness
+			.add_and_index_location(at(own_root), "Ours", IndexMode::Deep)
+			.await?;
+
+		let db = harness.library.db().conn();
+		let own_device = device::Entity::find().one(db).await?.unwrap();
+		let mut row = device::ActiveModel::from(own_device).reset_all();
+		row.id = NotSet;
+		row.uuid = Set(Uuid::new_v4());
+		row.slug = Set(Peer::SLUG.to_string());
+		let device = row.insert(db).await?;
+		let photo = entry_by_name(&harness, "photo-ours").await;
+		let own_volume = volume::Entity::find_by_id(photo.volume_id.unwrap());
+		let mut row = volume::ActiveModel::from(own_volume.one(db).await?.unwrap()).reset_all();
+		row.id = NotSet;
+		row.uuid = Set(Uuid::new_v4());
+		row.device_id = Set(device.uuid);
+		let peer = Peer {
+			db,
+			folder: entry_by_name(&harness, "sub").await,
+			photo,
+			volume: row.insert(db).await?.id,
+		};
+		// Two folders that wait for more word from their owner: one has the path of the folder
+		// that took its place, one is all that there is at its path.
+		peer.folder(&docs, None, "waiting").await?;
+		peer.folder(&at("home/gone"), None, "waiting").await?;
+		let home = match peer_root {
+			"home" => Some(peer.folder(&at("home"), None, "photo-of-home").await?),
+			_ => None,
+		};
+		let folder = peer.folder(&docs, home, "photo-theirs").await?;
+		peer.folder(&docs.join("sub"), Some(folder), "photo-theirs-below")
+			.await?;
+		let own_location = location::Entity::find().one(db).await?.unwrap();
+		let mut row = location::ActiveModel::from(own_location).reset_all();
+		row.id = NotSet;
+		row.uuid = Set(Uuid::new_v4());
+		row.device_id = Set(device.id);
+		row.volume_id = Set(Some(peer.volume));
+		row.entry_id = Set(Some(home.unwrap_or(folder)));
+		row.insert(db).await?;
+
+		let found = async |what: &str, slug: &str, path: &Path| -> anyhow::Result<Vec<String>> {
+			let path = WingPath::physical(slug.to_string(), path);
+			let mut files = match what {
+				"listing" => {
+					let query = DirectoryListingQuery::new(path);
+					run(&harness, query).await?.files
+				}
+				"media" | "media below" => {
+					let mut query = MediaListingQuery::new(path);
+					query.input.include_descendants = Some(what == "media below");
+					run(&harness, query).await?.files
+				}
+				"search" => {
+					let input = FileSearchInput {
+						query: "photo".to_string(),
+						scope: SearchScope::Path { path },
+						mode: Default::default(),
+						filters: Default::default(),
+						sort: Default::default(),
+						pagination: Default::default(),
+					};
+					let output = run(&harness, FileSearchQuery::new(input)).await?;
+					anyhow::ensure!(output.index_type == IndexType::Persistent, "not indexed");
+					output.results.into_iter().map(|r| r.file).collect()
+				}
+				_ => unreachable!(),
+			};
+			files.retain(|file| file.name != "sub");
+			let mut names = names(&files);
+			names.sort();
+			Ok(names)
+		};
+		let own_slug = wing_core::device::get_current_device_slug();
+		for (slug, whose) in [
+			("local", "ours"),
+			(&own_slug, "ours"),
+			(Peer::SLUG, "theirs"),
+		] {
+			let direct = vec![format!("photo-{whose}")];
+			let all = vec![direct[0].clone(), format!("photo-{whose}-below")];
+			for (what, expected) in [
+				("listing", &direct),
+				("media", &direct),
+				("media below", &all),
+				("search", &all),
+			] {
+				let names = found(what, slug, &docs).await;
+				if !matches!(&names, Ok(names) if names == expected) {
+					wrong.push(format!("{case}: {what} in {slug}: {names:?}"));
+				}
+			}
+		}
+
+		let names = found("media", Peer::SLUG, &at("home/gone")).await?;
+		assert_eq!(names, ["waiting"], "{case}");
+		// What only the other device has is not a folder of this one.
+		for (slug, path) in [
+			("local", "home/gone"),
+			("local", "home"),
+			(Peer::SLUG, "home"),
+		] {
+			let has_it = match slug {
+				Peer::SLUG => peer_root == "home",
+				_ => path == own_root,
+			};
+			let names = found("media", slug, &at(path)).await;
+			if names.is_ok() != has_it {
+				wrong.push(format!("{case}: media in {slug} at {path}: {names:?}"));
+			}
+		}
+		harness.shutdown().await?;
+	}
+	assert!(wrong.is_empty(), "{wrong:#?}");
+	Ok(())
 }
 
 #[tokio::test]

@@ -13,9 +13,10 @@ use crate::{
 	domain::{addressing::WingPath, File},
 	infra::db::entities::{
 		content_identity, directory_paths, entry, entry_closure, location, sidecar, tag,
-		user_metadata, user_metadata_tag,
+		user_metadata, user_metadata_tag, volume,
 	},
 	infra::query::LibraryQuery,
+	ops::indexing::PathResolver,
 };
 
 use sea_orm::{
@@ -697,12 +698,27 @@ impl FileSearchQuery {
 			.volumes(&filters.volumes)
 			.on_volumes(&filters.on_volumes)
 			.not_on_volumes(&filters.not_on_volumes);
-		Ok(if filters.counts_copies() {
+		let condition = if filters.counts_copies() {
 			let copies = crate::ops::redundancy::copies::CopyIndex::load(db).await?;
 			builder.copies(filters, &copies).build()
 		} else {
 			builder.build()
-		})
+		};
+		// A folder scope goes by the path, and another device can have the same one.
+		let device = match &self.input.scope {
+			SearchScope::Path {
+				path: WingPath::Physical { device_slug, .. },
+			} => PathResolver::find_device(db, device_slug).await?,
+			_ => None,
+		};
+		let Some(device) = device else {
+			return Ok(condition);
+		};
+		Ok(condition.add(
+			Condition::any()
+				.add(entry::Column::VolumeId.is_null())
+				.add(entry::Column::VolumeId.in_subquery(volume::Entity::ids_of(device.uuid))),
+		))
 	}
 
 	/// Root entry of the location a `Location` scope names, `None` for other scopes.
@@ -1662,12 +1678,8 @@ impl FileSearchQuery {
 		db: &DatabaseConnection,
 	) -> QueryResult<entry::Model> {
 		match path {
-			WingPath::Physical { path, .. } => {
-				// Get the directory path string
-				let path_str = path.to_string_lossy().to_string();
-
-				// Look up in directory_paths table
-				let dir_path = directory_paths::Entity::at(&path_str).one(db).await?;
+			WingPath::Physical { .. } => {
+				let dir_path = PathResolver::find_folder(db, path).await?;
 
 				if let Some(dir_path) = dir_path {
 					// Get the entry

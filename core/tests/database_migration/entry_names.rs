@@ -478,7 +478,7 @@ async fn a_folder_created_again_replaces_the_deleted_one_in_any_order() {
 }
 
 /// Until the word about the old folder arrives, both have the same stored path. A listing opens the
-/// one that is there.
+/// one that is there, also when it is the root of a location, which has no folder either.
 #[tokio::test]
 async fn a_path_leads_to_the_folder_that_is_in_place() {
 	let dir = TempDir::new().unwrap();
@@ -492,17 +492,37 @@ async fn a_path_leads_to_the_folder_that_is_in_place() {
 		"(no folder) /docs/work 40 0",
 		"the old folder still waits"
 	);
-	let at_path = directory_paths::Entity::at("/docs/work")
-		.one(db.conn())
-		.await
-		.unwrap()
-		.unwrap();
-	let folder = entry::Entity::find_by_id(at_path.entry_id)
-		.one(db.conn())
-		.await
-		.unwrap()
-		.unwrap();
-	assert_eq!(folder.uuid, Some(Uuid::from_u128(AGAIN)));
+	for root_of_a_location in [false, true] {
+		if root_of_a_location {
+			db.conn()
+				.execute_unprepared(&format!(
+					"UPDATE entries SET parent_id = NULL WHERE uuid = {again};
+					 INSERT INTO locations (uuid, device_id, entry_id, index_mode, scan_state,
+					  total_file_count, total_byte_size, created_at, updated_at)
+					 SELECT {}, 1, id, 'deep', 'completed', 0, 0, '{THEN}', '{THEN}'
+					 FROM entries WHERE uuid = {again};",
+					id(0xa1),
+					again = id(AGAIN),
+				))
+				.await
+				.unwrap();
+		}
+		let at_path = directory_paths::Entity::at("/docs/work")
+			.one(db.conn())
+			.await
+			.unwrap()
+			.unwrap();
+		let folder = entry::Entity::find_by_id(at_path.entry_id)
+			.one(db.conn())
+			.await
+			.unwrap()
+			.unwrap();
+		assert_eq!(
+			folder.uuid,
+			Some(Uuid::from_u128(AGAIN)),
+			"root of a location: {root_of_a_location}"
+		);
+	}
 }
 
 /// The owner renamed folders, and one has the name that the other had. It sends the two folders

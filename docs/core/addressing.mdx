@@ -438,6 +438,8 @@ The cache updates automatically when:
 
 This means `local://` URIs can reference any device in the library, not just the current device.
 
+Two devices can have the same path, such as `/home/ana/Documents`. The slug says which folder is meant: a listing, a media listing and a search in a folder show what that device has there, and never the folder of another one. With a slug that no device of the library has, only the path is left to go by.
+
 ### Cloud Volume Lookup
 
 Cloud volumes use an O(1) mount point cache for fast lookups. The cache maps mount point strings (e.g., `"s3://my-bucket"`) to volume fingerprints. For volumes added before the cache was implemented, a linear scan serves as a fallback.

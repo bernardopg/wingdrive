@@ -8,12 +8,11 @@ use crate::{
 	context::CoreContext,
 	domain::{addressing::WingPath, content_identity::ContentIdentity, file::File, tag::Tag},
 	infra::db::entities::{
-		content_identity, directory_paths, entry, sidecar, tag, user_metadata, user_metadata_tag,
-		video_media_data,
+		content_identity, entry, sidecar, tag, user_metadata, user_metadata_tag, video_media_data,
 	},
 	infra::query::LibraryQuery,
 	location::nesting,
-	ops::search::input::SortDirection,
+	ops::{indexing::PathResolver, search::input::SortDirection},
 };
 use sea_orm::ExprTrait;
 use sea_orm::{
@@ -1250,7 +1249,7 @@ impl DirectoryListingQuery {
 
 				// Find directory entry by path
 				tracing::debug!(" Querying directory_paths table...");
-				let directory_path = directory_paths::Entity::at(&path_str).one(db).await?;
+				let directory_path = PathResolver::find_folder(db, &self.input.path).await?;
 				tracing::debug!(" Directory path query result: {:?}", directory_path);
 
 				match directory_path {
@@ -1296,7 +1295,7 @@ impl DirectoryListingQuery {
 				// Find directory entry by path in directory_paths table
 				// Cloud paths are stored the same way as physical paths
 				tracing::debug!(" Querying directory_paths table...");
-				let directory_path = directory_paths::Entity::at(path).one(db).await?;
+				let directory_path = PathResolver::find_folder(db, &self.input.path).await?;
 				tracing::debug!(" Directory path query result: {:?}", directory_path);
 
 				match directory_path {

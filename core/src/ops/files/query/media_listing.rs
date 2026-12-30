@@ -9,10 +9,10 @@ use crate::{
 	context::CoreContext,
 	domain::{addressing::WingPath, content_identity::ContentIdentity, file::File, ContentKind},
 	infra::db::entities::{
-		content_identity, directory_paths, entry, image_media_data, sidecar, user_metadata,
-		video_media_data,
+		content_identity, entry, image_media_data, sidecar, user_metadata, video_media_data,
 	},
 	infra::query::LibraryQuery,
+	ops::indexing::PathResolver,
 };
 use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
@@ -203,8 +203,12 @@ impl LibraryQuery for MediaListingQuery {
 
 		// Apply directory scope filter
 		if self.input.include_descendants.unwrap_or(false) {
-			// Include all descendants: match entries whose directory lies below the parent
-			sql_query.push_str(" AND (e.parent_id = ?1 OR dp.path LIKE ?2 ESCAPE '\\')");
+			// The tree tells what is below the folder. Its path text does not: another device
+			// can have a folder at the same path.
+			sql_query.push_str(
+				" AND e.id IN (SELECT descendant_id FROM entry_closure
+				  WHERE ancestor_id = ?1 AND depth > 0)",
+			);
 		} else {
 			// Only direct children
 			sql_query.push_str(" AND e.parent_id = ?1");
@@ -229,34 +233,14 @@ impl LibraryQuery for MediaListingQuery {
 			sql_query.push_str(&format!(" LIMIT {}", u64::from(limit) + 1));
 		}
 
-		// Build query parameters
-		let parent_path_pattern = if self.input.include_descendants.unwrap_or(false) {
-			// The LIKE pattern for everything below the parent, with `_` and `%`
-			// in folder names escaped so they match literally
-			let parent_path = self.get_parent_directory_path(db.conn(), parent_id).await?;
-			Some(crate::ops::search::filters::directory_subtree_patterns(&parent_path).1)
-		} else {
-			None
-		};
-
-		// Execute the query
-		let mut rows = if let Some(path_pattern) = parent_path_pattern {
-			db.conn()
-				.query_all_raw(sea_orm::Statement::from_sql_and_values(
-					sea_orm::DatabaseBackend::Sqlite,
-					&sql_query,
-					[parent_id.into(), path_pattern.into()],
-				))
-				.await?
-		} else {
-			db.conn()
-				.query_all_raw(sea_orm::Statement::from_sql_and_values(
-					sea_orm::DatabaseBackend::Sqlite,
-					&sql_query,
-					[parent_id.into()],
-				))
-				.await?
-		};
+		let mut rows = db
+			.conn()
+			.query_all_raw(sea_orm::Statement::from_sql_and_values(
+				sea_orm::DatabaseBackend::Sqlite,
+				&sql_query,
+				[parent_id.into()],
+			))
+			.await?;
 
 		tracing::debug!("Query executed, found {} media files", rows.len());
 
@@ -555,7 +539,7 @@ impl MediaListingQuery {
 				let path_str = path.to_string_lossy().to_string();
 				tracing::debug!("Looking for directory path: '{}'", path_str);
 
-				let directory_path = directory_paths::Entity::at(&path_str).one(db).await?;
+				let directory_path = PathResolver::find_folder(db, &self.input.path).await?;
 				tracing::debug!("Directory path query result: {:?}", directory_path);
 
 				match directory_path {
@@ -593,7 +577,7 @@ impl MediaListingQuery {
 					path
 				);
 
-				let directory_path = directory_paths::Entity::at(path).one(db).await?;
+				let directory_path = PathResolver::find_folder(db, &self.input.path).await?;
 				tracing::debug!("Directory path query result: {:?}", directory_path);
 
 				match directory_path {
@@ -626,26 +610,6 @@ impl MediaListingQuery {
 				"Content-addressed paths not supported for media listing".to_string(),
 			)),
 		}
-	}
-
-	/// Get the directory path for a given entry ID
-	async fn get_parent_directory_path(
-		&self,
-		db: &DatabaseConnection,
-		entry_id: i32,
-	) -> QueryResult<String> {
-		let directory_path = directory_paths::Entity::find()
-			.filter(directory_paths::Column::EntryId.eq(entry_id))
-			.one(db)
-			.await?
-			.ok_or_else(|| {
-				QueryError::Internal(format!(
-					"Directory path not found for entry_id: {}",
-					entry_id
-				))
-			})?;
-
-		Ok(directory_path.path)
 	}
 }
 
