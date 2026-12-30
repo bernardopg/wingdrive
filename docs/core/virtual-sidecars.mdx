@@ -134,7 +134,7 @@ The policy of a location counts when you start a job for that location with `loc
 
 The thumbnail quality of a library is the quality of the `grid` sizes. `icon` gets 5 less and `detail` 5 more, from 1 to 100. A new quality counts for thumbnails made after it.
 
-A proxy uses a hardware encoder when one works on this device. FFmpeg lists every encoder it was built with, so the first proxy after a start lets each candidate encode a few frames. When none does, libx264 encodes on the processor.
+A proxy uses a hardware encoder when one works on this device. FFmpeg lists every encoder it was built with, so the first proxy after a start lets each candidate encode a few frames, and the answer counts for the videos after it. When none works, libx264 encodes on the processor. When the hardware fails in the middle of a video, libx264 encodes that video from the start, and the next proxy checks the hardware again. The log of the job names the encoder of each proxy.
 
 Whisper models are in `models/whisper` in the data folder of the daemon. Versions up to 3.20 kept them in the default data folder, whichever daemon asked. Models that are there are still found and are not downloaded again.
 

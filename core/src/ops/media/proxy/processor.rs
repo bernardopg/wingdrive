@@ -117,6 +117,17 @@ impl ProxyProcessor {
 		db: &sea_orm::DatabaseConnection,
 		entry: &ProcessorEntry,
 	) -> Result<ProcessorResult> {
+		self.process_and_log(db, entry, &|line| debug!("{line}"))
+			.await
+	}
+
+	/// Like `process`, for a job that tells people in `log` which encoder it uses.
+	pub(crate) async fn process_and_log(
+		&self,
+		db: &sea_orm::DatabaseConnection,
+		entry: &ProcessorEntry,
+		log: &(dyn Fn(String) + Send + Sync),
+	) -> Result<ProcessorResult> {
 		if !self.enabled {
 			return Ok(ProcessorResult::success(0, 0));
 		}
@@ -154,6 +165,7 @@ impl ProxyProcessor {
 			&[self.variant.clone()],
 			self.use_hardware_accel,
 			self.regenerate,
+			log,
 		)
 		.await
 		.map_err(|e| anyhow::anyhow!("Proxy generation failed: {}", e))?;

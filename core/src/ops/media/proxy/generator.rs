@@ -37,6 +37,9 @@ pub struct ProxyProgress {
 	pub percent: f32,
 }
 
+/// The encoder of every device that has no hardware for it.
+pub(crate) const SOFTWARE_ENCODER: &str = "libx264";
+
 /// How hard libx264 tries. A proxy is small anyway, and people wait for it.
 ///
 /// This is a part of the recipe of a proxy: see `SidecarRecipe::for_kind` before you change it.
@@ -174,7 +177,7 @@ impl ProxyGenerator {
 		} else {
 			// Software encoding (libx264)
 			args.push(OsString::from("-c:v"));
-			args.push(OsString::from("libx264"));
+			args.push(OsString::from(SOFTWARE_ENCODER));
 
 			args.push(OsString::from("-preset"));
 			args.push(OsString::from(SOFTWARE_PRESET));

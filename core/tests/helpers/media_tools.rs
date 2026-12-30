@@ -31,10 +31,25 @@ impl MediaTools {
 			"sharp",
 			"[ \"$1\" = --help ] && exit 0\nname=$(basename \"$3\")\nout=\"$5/${name%.*}.ply\"",
 		)?;
-		// `ffmpeg ... <output>`, and `ffmpeg -encoders` to look for hardware.
+		// `ffmpeg ... -c:v <encoder> ... <output>`, where a check writes to `-`, and
+		// `ffmpeg -encoders` to see what it was built with.
+		let dir = tools.dir.path().display();
 		tools.write(
 			"ffmpeg",
-			"case \"$*\" in *-encoders*) exit 0 ;; esac\nfor out; do :; done",
+			&format!(
+				r#"case "$*" in *-encoders*)
+	echo list >> '{dir}/checks'
+	cat '{dir}/listed' 2> /dev/null
+	exit 0 ;;
+esac
+for arg; do [ "$out" = -c:v ] && encoder=$arg; out=$arg; done
+if [ "$out" = - ]; then echo "$encoder" >> '{dir}/checks'; else echo "$encoder" >> '{dir}/encoders'; fi
+if [ "$encoder" != libx264 ]; then
+	grep -qx "$encoder" '{dir}/hardware' || {{ echo 'Operation not permitted' >&2; exit 1; }}
+	[ "$out" = - ] && exit 0
+	[ -e '{dir}/lose_hardware' ] && {{ : > '{dir}/hardware'; echo '{FIRST_HALF}' > "$out"; exit 3; }}
+fi"#
+			),
 		)?;
 		Ok(tools)
 	}
@@ -85,6 +100,37 @@ impl MediaTools {
 
 	pub fn fail(&self, on: bool) {
 		self.set("fail", on);
+	}
+
+	/// Makes FFmpeg list `listed`, on a computer that has the hardware of `working` only.
+	pub fn hardware(&self, listed: &[&str], working: &[&str]) {
+		let list = listed.iter().map(|name| format!(" V....D {name} H.264\n"));
+		let write = |name: &str, text| std::fs::write(self.dir.path().join(name), text).unwrap();
+		write("listed", list.collect::<String>());
+		write("hardware", working.join("\n"));
+	}
+
+	/// The hardware fails in the middle of the next video, and does not work from then on.
+	pub fn lose_hardware(&self) {
+		self.set("lose_hardware", true);
+	}
+
+	/// What FFmpeg was asked to find out the encoder: `list`, or the encoder that was tried.
+	pub fn checks(&self) -> Vec<String> {
+		self.lines("checks")
+	}
+
+	/// The encoder of each video, in order.
+	pub fn encoders(&self) -> Vec<String> {
+		self.lines("encoders")
+	}
+
+	fn lines(&self, name: &str) -> Vec<String> {
+		std::fs::read_to_string(self.dir.path().join(name))
+			.unwrap_or_default()
+			.lines()
+			.map(str::to_owned)
+			.collect()
 	}
 
 	/// A stubborn program ignores SIGTERM and starts a program of its own. Neither ends by

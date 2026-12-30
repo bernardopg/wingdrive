@@ -3,7 +3,8 @@
 //! FFmpeg lists every encoder that it was built with, also those of hardware that this device does
 //! not have, and packages are built with all of them. An encoder that is on the list and does not
 //! work would fail every proxy. So each candidate encodes a few frames, with the options of a real
-//! proxy, before a video depends on it.
+//! proxy, before a video depends on it. That takes up to a second for each one, so the answer is
+//! remembered until an encoder that worked fails with a video that the processor can encode.
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -11,7 +12,7 @@ use std::{
 	process::Stdio,
 	time::Duration,
 };
-use tokio::{process::Command, sync::OnceCell};
+use tokio::{process::Command, sync::Mutex};
 use tracing::{debug, info, warn};
 
 use crate::common::process::hide_console_window_async;
@@ -91,21 +92,43 @@ const CANDIDATES: &[HardwareAccel] = &[
 	HardwareAccel::VAAPI,
 ];
 
-/// The hardware encoder that works on this device, or `None` when the processor has to do it.
-///
-/// It is looked for once, the first time a proxy asks. Hardware that is added or repaired later
-/// is found after a restart of the app.
-pub async fn working_encoder() -> Option<HardwareAccel> {
-	static FOUND: OnceCell<Option<HardwareAccel>> = OnceCell::const_new();
-	// Without FFmpeg nothing was found out, so the next proxy looks again.
-	FOUND
-		.get_or_try_init(|| find_encoder(OsStr::new("ffmpeg")))
-		.await
-		.copied()
-		.unwrap_or_else(|e| {
-			warn!("Cannot look for hardware encoders: {e}");
-			None
-		})
+/// What is known about the hardware encoders of this device.
+#[derive(Default)]
+pub(crate) struct Encoders {
+	/// `None` until a proxy asks, and again after the encoder that was found failed.
+	found: Mutex<Option<Option<HardwareAccel>>>,
+}
+
+impl Encoders {
+	/// The hardware encoder that works on this device, or `None` when the processor has to do it.
+	///
+	/// Proxies that ask at the same time wait for one check. Hardware that is added or repaired
+	/// after a check that found nothing is used after a restart of the app.
+	pub(crate) async fn working(&self) -> Option<HardwareAccel> {
+		let mut found = self.found.lock().await;
+		if let Some(known) = *found {
+			return known;
+		}
+		match find_encoder(OsStr::new("ffmpeg")).await {
+			Ok(encoder) => {
+				*found = Some(encoder);
+				encoder
+			}
+			// Without FFmpeg nothing was found out, so the next proxy looks again.
+			Err(e) => {
+				warn!("Cannot look for hardware encoders: {e}");
+				None
+			}
+		}
+	}
+
+	/// Makes the next proxy look again, because `encoder` failed with a video that is not broken.
+	pub(crate) async fn failed(&self, encoder: HardwareAccel) {
+		let mut found = self.found.lock().await;
+		if *found == Some(Some(encoder)) {
+			*found = None;
+		}
+	}
 }
 
 async fn find_encoder(ffmpeg: &OsStr) -> std::io::Result<Option<HardwareAccel>> {

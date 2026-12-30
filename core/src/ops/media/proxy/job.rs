@@ -217,7 +217,10 @@ impl JobHandler for ProxyJob {
 			let mut created = 0;
 			let mut failure = None;
 			for processor in &processors {
-				match processor.process(ctx.library_db(), &proc_entry).await {
+				let made = processor
+					.process_and_log(ctx.library_db(), &proc_entry, &|line| ctx.log(line))
+					.await;
+				match made {
 					Ok(result) if result.success => created += result.artifacts_created,
 					Ok(result) => failure = Some(result.error.unwrap_or_default()),
 					Err(e) => failure = Some(e.to_string()),

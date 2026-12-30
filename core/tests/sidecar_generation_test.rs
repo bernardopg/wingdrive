@@ -187,6 +187,32 @@ impl Fixture {
 		row.update(self.harness.library.db().conn()).await.unwrap();
 	}
 
+	/// Indexes more videos, each with a content of its own.
+	async fn add_videos(&self, names: &[&str]) -> Result<()> {
+		let more = self.harness.create_test_location("more").await?;
+		for name in names {
+			let bytes = [MP4_HEADER, name.as_bytes()].concat();
+			std::fs::write(more.path().join(format!("{name}.mp4")), bytes)?;
+		}
+		more.index("More", IndexMode::Content).await?;
+		Ok(())
+	}
+
+	/// Runs a proxy job to its end, and returns its report and its log.
+	async fn make_proxies(&self, config: ProxyJobConfig) -> Result<((u64, u64, u64), String)> {
+		let library = &self.harness.library;
+		let job = library.jobs().dispatch(ProxyJob::new(config)).await?;
+		let log = library.job_logs_dir().join(format!("{}.log", job.id()));
+		let counts = proxy_counts(output(job).await?);
+		Ok((counts, std::fs::read_to_string(log)?))
+	}
+
+	/// How many proxies are complete.
+	fn whole_proxies(&self) -> usize {
+		let files = files_below(&[&self.sidecars().join("content")]);
+		files.iter().filter(|path| is_whole(path)).count()
+	}
+
 	/// How many jobs of a type were ever started.
 	async fn jobs(&self, name: &str) -> usize {
 		let jobs = self.harness.library.jobs().list_jobs(None).await.unwrap();
@@ -557,12 +583,7 @@ async fn a_resumed_job_leaves_out_files_that_are_gone_and_finishes_the_others() 
 	let f = Fixture::new("sidecar_gone").await?;
 	let library = &f.harness.library;
 	let db = library.db().conn();
-	let more = f.harness.create_test_location("more").await?;
-	for name in ["b", "c", "d"] {
-		let bytes = [MP4_HEADER, name.as_bytes()].concat();
-		std::fs::write(more.path().join(format!("{name}.mp4")), bytes)?;
-	}
-	more.index("More", IndexMode::Content).await?;
+	f.add_videos(&["b", "c", "d"]).await?;
 
 	let jobs = library.jobs();
 	f.tools.hold(true);
@@ -827,6 +848,7 @@ async fn a_dropped_generation_leaves_nothing_and_frees_its_claim() -> Result<()>
 				&ProxyVariants::defaults(),
 				false,
 				false,
+				&|_| {},
 			)
 			.await
 		}
@@ -848,6 +870,101 @@ async fn a_dropped_generation_leaves_nothing_and_frees_its_claim() -> Result<()>
 	f.tools.hold(false);
 	assert_eq!(encode(library, f.clip).await?, 1);
 	assert!(is_whole(&path));
+	f.finish().await
+}
+
+/// VSS-008: the first encoder on the list of FFmpeg was used, and every proxy failed where its
+/// hardware is missing.
+#[tokio::test]
+async fn proxies_are_made_where_ffmpeg_lists_hardware_that_is_not_there() -> Result<()> {
+	let f = Fixture::new("sidecar_encoder_missing").await?;
+	f.add_videos(&["b", "c"]).await?;
+	f.tools.hardware(&["h264_nvenc", "h264_qsv"], &[]);
+
+	let (counts, log) = f.make_proxies(ProxyJobConfig::default()).await?;
+	assert_eq!(counts, (3, 0, 0));
+	assert_eq!(f.whole_proxies(), 3);
+	assert_eq!(f.tools.encoders(), ["libx264"; 3]);
+	assert_eq!(log.matches("with libx264").count(), 3, "{log}");
+
+	// The answer counts for every file, and for the next job.
+	let again = ProxyJobConfig {
+		regenerate: true,
+		..Default::default()
+	};
+	f.make_proxies(again).await?;
+	assert_eq!(f.tools.encoders().len(), 6);
+	assert_eq!(f.tools.checks(), ["list", "h264_nvenc", "h264_qsv"]);
+	f.finish().await
+}
+
+/// The same with the FFmpeg of this machine. Most builds list encoders of hardware that a
+/// computer does not have.
+#[tokio::test]
+async fn a_real_ffmpeg_makes_a_proxy_with_the_default_settings() -> Result<()> {
+	let f = Fixture::new("sidecar_encoder_real").await?;
+	std::env::set_var("PATH", &f.search_path);
+	let made = std::process::Command::new("ffmpeg")
+		.args(["-loglevel", "error", "-y", "-f", "lavfi", "-i"])
+		.arg("testsrc=size=320x240:rate=30:duration=2")
+		.args(["-pix_fmt", "yuv420p"])
+		.arg(f.harness.temp_path().join("media/clip.mp4"))
+		.status();
+	if !made.is_ok_and(|status| status.success()) {
+		println!("skipped: this machine has no ffmpeg");
+		return f.finish().await;
+	}
+	let (counts, log) = f.make_proxies(ProxyJobConfig::default()).await?;
+	println!("{log}");
+	assert_eq!(counts, (1, 0, 0));
+	let proxy = std::fs::read(f.file(f.clip, &PROXY).await)?;
+	assert_eq!(&proxy[4..8], b"ftyp");
+	assert_eq!(log.matches("Encoding proxy_scrub with").count(), 1);
+	f.finish().await
+}
+
+#[tokio::test]
+async fn a_video_is_finished_in_software_when_the_hardware_fails() -> Result<()> {
+	let f = Fixture::new("sidecar_encoder_lost").await?;
+	f.add_videos(&["b"]).await?;
+	f.tools.hardware(&["h264_nvenc", "h264_qsv"], &["h264_qsv"]);
+	let again = || ProxyJobConfig {
+		regenerate: true,
+		..Default::default()
+	};
+	let check = ["list", "h264_nvenc", "h264_qsv"];
+
+	let (counts, log) = f.make_proxies(again()).await?;
+	assert_eq!(counts, (2, 0, 0));
+	assert_eq!(f.whole_proxies(), 2);
+	assert_eq!(f.tools.encoders(), ["h264_qsv"; 2]);
+	assert_eq!(log.matches("with h264_qsv").count(), 2, "{log}");
+
+	// A video that no encoder can read says nothing about the hardware.
+	f.tools.fail(true);
+	f.make_proxies(again()).await?;
+	f.tools.fail(false);
+	assert_eq!(
+		f.tools.encoders()[2..],
+		["h264_qsv", "libx264", "h264_qsv", "libx264"]
+	);
+	assert_eq!(f.tools.checks(), check);
+
+	f.tools.lose_hardware();
+	let (counts, log) = f.make_proxies(again()).await?;
+	assert_eq!(counts, (2, 0, 0));
+	assert_eq!(f.whole_proxies(), 2);
+	assert_eq!(f.scratch(), [] as [PathBuf; 0]);
+	assert_eq!(f.tools.encoders()[6..], ["h264_qsv", "libx264", "libx264"]);
+	assert_eq!(f.tools.checks(), [check, check].concat());
+	for line in [
+		"with h264_qsv",
+		"h264_qsv failed",
+		"again with libx264",
+		"with libx264",
+	] {
+		assert!(log.contains(line), "{line} is not in {log}");
+	}
 	f.finish().await
 }
 
