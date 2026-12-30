@@ -3,7 +3,7 @@
 All notable changes to WingDrive are recorded here. Versions follow the product
 version in the workspace manifests and the matching `v*` git tag.
 
-## Unreleased
+## 3.21.0 — 2026-12-30
 
 Choose which libraries each paired device can use, protect a file on a second disk and resume interrupted transfers. Before updating a shared library, read the migration notes below.
 

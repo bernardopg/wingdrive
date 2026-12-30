@@ -7,7 +7,7 @@ group: Using WingDrive
 
 WingDrive connects devices you own directly to each other. There is no WingDrive server in the middle: connections run over Iroh/QUIC, end-to-end encrypted.
 
-**Upgrading from 3.20.0 or earlier?** The library access questions appear in builds after 3.20.0. Update the devices together and [choose a manager](#after-an-update-from-version-320-or-older) before resuming sync.
+**Upgrading from 3.20.0 or earlier?** The library access questions appear starting in 3.21.0. Update the devices together and [choose a manager](#after-an-update-from-version-320-or-older) before resuming sync.
 
 ## Pair two devices
 
@@ -117,6 +117,8 @@ A device keeps what it already copied, also after you take its access back.
 A **viewer** reads. An **editor** also adds, changes and deletes. Sharing a library with a device makes it an editor.
 
 ### After an update from version 3.20 or older
+
+If a device still runs 3.20.0 or earlier, it won't ask you to confirm a manager. It keeps allowing every paired device to access its libraries. Update it before relying on the new access rules to protect files on that device.
 
 A library that is on several devices waits for two answers. Until then the devices do not sync and do not open files of each other. Nothing is lost, and the changes of that time travel afterwards.
 

@@ -12,8 +12,8 @@ At `8ce902d1d`, 27 pull requests had reached main. The board in
 [the integration pull request](https://github.com/bernardopg/wingdrive/pull/889)
 records 377 tasks done, one in progress (MOB-022) and 147 to do. The 20 tasks
 below account for the change from 357 done. Their code was already on main.
-The [changelog](../CHANGELOG.md#unreleased) lists upgrade instructions and
-user-visible changes. They remain unreleased until the next version ships.
+The [3.21.0 changelog](../CHANGELOG.md#3210--2026-12-30) lists upgrade instructions and
+user-visible changes.
 
 ### Completed since 3.20.0
 

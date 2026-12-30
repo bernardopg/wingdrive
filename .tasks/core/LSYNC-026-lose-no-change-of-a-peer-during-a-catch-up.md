@@ -9,7 +9,7 @@ milestone: M7
 sprint: S10
 tags: [sync, network, bug]
 related_tasks: [LSYNC-009, LSYNC-024, SHARE-002, SHARE-003]
-last_updated: 2026-12-28
+last_updated: 2026-12-30
 ---
 
 ## Description
@@ -41,4 +41,7 @@ SHARE-002 read the sync code and found three defects. All three were confirmed i
 - An unknown change stays in the log, up to 50,000 changes and 64 MB. Beyond that the model is marked, and after the update the device asks each peer once for the full state.
 - Together with the limits of #850 no answer that carries a position is cut. The review found that a plain merge of the two would have lost changes.
 
-Open: the release. Test the new version against a running 3.20.0 before it. The size of the full state and the waiting records are [LSYNC-030](LSYNC-030-send-the-whole-state-of-a-library.md).
+- On 2026-12-30 two Linux daemons with separate data directories paired and shared a library on 3.20.0 in an isolated network. The first restarted on 3.21.0 while the second kept running 3.20.0. After the first became manager and kept the second as editor, it received the tag the second had created while the first was offline.
+- The 3.20.0 peer received both a live change and a tag created while it was offline. After upgrading that peer to 3.21.0, we matched the manager codes, accepted the request and synced another tag. Each tag kept its ID. The three-peer and unknown-model cases above ran in Rust tests.
+
+The release still needs to precede public sharing. [LSYNC-030](LSYNC-030-send-the-whole-state-of-a-library.md) covers the size of the full state and the waiting records.

@@ -68,7 +68,7 @@ Get-FileHash .\WingDrive-*-x64-setup.exe -Algorithm SHA256
 
 Download the ARM64 APK from the [download page](/download/) and compare its SHA-256 digest with `SHA256SUMS`. Open the APK on your phone to install it. Android may ask you to allow installation from the app that opened the file.
 
-On first start, allow **All files access** so WingDrive can list, copy, move and index the folders you choose. To see your computer's locations on the phone, open **Network → Generate Code** on one device and scan the QR code (or type the words) on the other. In builds after 3.20.0, each device asks what the other one may see: answer on the computer to [give the phone access](/docs/devices/#what-a-paired-device-may-see). To keep syncing and receiving files with the screen off, turn on **Settings → Background → Keep running in the background**: WingDrive shows a notification while it runs and asks for unrestricted battery use when the phone limits it.
+On first start, allow **All files access** so WingDrive can list, copy, move and index the folders you choose. To see your computer's locations on the phone, open **Network → Generate Code** on one device and scan the QR code (or type the words) on the other. In 3.21.0 or later, each device asks what the other one may see: answer on the computer to [give the phone access](/docs/devices/#what-a-paired-device-may-see). To keep syncing and receiving files with the screen off, turn on **Settings → Background → Keep running in the background**: WingDrive shows a notification while it runs and asks for unrestricted battery use when the phone limits it.
 
 <div class="shots">
 <figure class="shot">

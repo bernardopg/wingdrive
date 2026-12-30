@@ -6,9 +6,9 @@ A user should be able to find a file while its disk is away, see how many
 independent copies exist, reconnect the source and recover a verified copy.
 The user decides when data moves. A failed or incomplete scan must never authorize deletion.
 
-## Changes since 3.20.0
+## WingDrive 3.21.0
 
-The [December audit](AUDIT.md#december-integration-2026-12-30) lists the 20 completed tasks and the checks that remain. The [unreleased changes](../CHANGELOG.md#unreleased) cover library access, interrupted jobs, disk identity, indexing, source imports and verified copies. A merge does not establish a release or a physical device test. S08 still needs the Android transfer matrix. S10 tracks manager recovery and the release condition on peer catch-up. S11 tracks replacement disks, slow library copies and the Windows checks. S19 keeps the original laptop benchmark and classifier decision open.
+The [3.21.0 changelog](../CHANGELOG.md#3210--2026-12-30) covers library access, interrupted jobs, disk identity, indexing, source imports and verified copies. The [December audit](AUDIT.md#december-integration-2026-12-30) lists the 20 completed tasks and the checks that remain. S08 still needs the Android transfer matrix. S10 tracks manager recovery and the release order for peer catch-up and public sharing. S11 tracks replacement disks, slow library copies and Windows checks. S19 keeps the original laptop benchmark and the classifier decision open.
 
 ## Decisions for the next release cycles
 
@@ -221,6 +221,7 @@ Store packaging and coverage are delivery requirements of this project.
 
 | Date | Change |
 |---|---|
+| 2026-12-30 | WingDrive `v3.21.0` adds per-device library roles, verified copies on another disk, disk replacement and transfer recovery. |
 | 2026-12-27 | Release `v3.20.0` (#847): a copy to another device asks before it replaces a file, whole folders arrive, received files open on the iPhone, and pairing works by the words alone. All tasks reviewed: the pull orders, [TODO.md](TODO.md) and this roadmap name open work again. M11 is Done. New tasks FILE-011 to FILE-013 |
 | 2026-12-26 | Release `v3.19.0`: a password for each library (#820), backup and restore of a whole library (#805), locations that survive an unplugged disk (#819) |
 | 2026-12-24 | Release `v3.18.0`: WingDrive Dark and the theme editor, Wingdrop on the phones with consent for each device (#776), settings for notifications (#778), one connection state for each device (#781, #782) |

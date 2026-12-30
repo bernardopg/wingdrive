@@ -7,7 +7,7 @@ Two questions, one answer each:
 1. **Who may see what?** Pairing only proves which device is speaking. What it may do is a separate choice of the owner: everything at once, one library, or one folder.
 2. **How do several devices change one library at the same time?** Each device has its own copy of the library database and the copies synchronize. Nobody opens the database file of somebody else over the network. The files themselves stay where they are, and everybody works on them.
 
-## What is true today (3.20.0)
+## Starting point in 3.20.0
 
 Checked in the code, and the first two over a real connection between two cores.
 

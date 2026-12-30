@@ -48,7 +48,7 @@ Cópias, substituições, movimentações, renomeações, envios à lixeira e no
 
 ## Cópias interrompidas
 
-Nas versões posteriores à 3.20.0, pause uma transferência para continuar depois. Cancele para interromper o arquivo atual. Ao substituir um arquivo na nuvem, mantenha os dois dispositivos conectados até a conclusão. Se o resultado final não chegar, confira o destino antes de apagar o original. Um arquivo temporário não conta como cópia independente.
+A partir da versão 3.21.0, pause uma transferência para continuar depois. Cancele para interromper o arquivo atual. Ao substituir um arquivo na nuvem, mantenha os dois dispositivos conectados até a conclusão. Se o resultado final não chegar, confira o destino antes de apagar o original. Um arquivo temporário não conta como cópia independente.
 
 ## Tarefas
 
