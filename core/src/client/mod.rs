@@ -52,7 +52,7 @@ impl CoreClient {
 				DaemonResponse::Error(e) => Err(anyhow::anyhow!(e.to_string())),
 				other => Err(anyhow::anyhow!(format!("unexpected response: {:?}", other))),
 			},
-			Err(e) => Err(anyhow::anyhow!(e.to_string())),
+			Err(e) => Err(e.into()),
 		}
 	}
 
@@ -79,15 +79,12 @@ impl CoreClient {
 				DaemonResponse::Error(e) => Err(anyhow::anyhow!(e.to_string())),
 				other => Err(anyhow::anyhow!(format!("unexpected response: {:?}", other))),
 			},
-			Err(e) => Err(anyhow::anyhow!(e.to_string())),
+			Err(e) => Err(e.into()),
 		}
 	}
 
 	pub async fn send_raw_request(&self, req: &DaemonRequest) -> Result<DaemonResponse> {
-		self.daemon
-			.send(req)
-			.await
-			.map_err(|e| anyhow::anyhow!(e.to_string()))
+		Ok(self.daemon.send(req).await?)
 	}
 
 	/// Subscribe to real-time events from the core
@@ -162,10 +159,7 @@ impl EventStream {
 		};
 
 		// Stream events
-		daemon
-			.stream(&request, event_tx)
-			.await
-			.map_err(|e| anyhow::anyhow!(e.to_string()))?;
+		daemon.stream(&request, event_tx).await?;
 
 		Ok(())
 	}
@@ -215,10 +209,7 @@ impl LogStream {
 		let request = DaemonRequest::SubscribeLogs { filter };
 
 		// Use the same stream infrastructure but for log messages
-		daemon
-			.stream_logs(&request, log_tx)
-			.await
-			.map_err(|e| anyhow::anyhow!(e.to_string()))?;
+		daemon.stream_logs(&request, log_tx).await?;
 
 		Ok(())
 	}

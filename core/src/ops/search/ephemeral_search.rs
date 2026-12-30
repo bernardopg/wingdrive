@@ -12,6 +12,7 @@ use crate::ops::indexing::ephemeral::EphemeralIndexCache;
 use crate::ops::indexing::state::EntryKind;
 use crate::ops::search::input::{DateField, PaginationOptions, SearchFilters};
 use crate::ops::search::output::{FileSearchResult, ScoreBreakdown, SearchFacets, SearchPage};
+use std::cmp::Ordering;
 use std::path::PathBuf;
 use uuid::Uuid;
 
@@ -148,6 +149,10 @@ pub async fn search_ephemeral_index(
 				a.file.modified_at.cmp(&b.file.modified_at)
 			}
 			SortField::Relevance => a.score.total_cmp(&b.score),
+			SortField::Type => {
+				return compare_types(&a.file, &b.file, &sort.direction)
+					.then_with(|| a.file.id.cmp(&b.file.id))
+			}
 		};
 		let order = if matches!(sort.direction, SortDirection::Desc) {
 			order.reverse()
@@ -171,6 +176,20 @@ pub async fn search_ephemeral_index(
 	})
 }
 
+/// The order of [`SortField::Type`], the same as `SortBuilder` gives the indexed files.
+fn compare_types(a: &File, b: &File, direction: &SortDirection) -> Ordering {
+	let is_file = |file: &File| file.kind != crate::domain::file::EntryKind::Directory;
+	let extension = |file: &File| file.extension.as_deref().unwrap_or("").to_ascii_lowercase();
+	let types = extension(a).cmp(&extension(b));
+	is_file(a)
+		.cmp(&is_file(b))
+		.then(match direction {
+			SortDirection::Asc => types,
+			SortDirection::Desc => types.reverse(),
+		})
+		.then_with(|| a.name.cmp(&b.name))
+}
+
 /// Check if metadata passes ephemeral filters
 fn passes_ephemeral_filters(
 	metadata: &EntryMetadata,
@@ -181,21 +200,30 @@ fn passes_ephemeral_filters(
 		return false;
 	}
 
-	// Ignoring the filter would list these files as if they were known to be at risk, or safe.
+	// Ignoring the filter would list these files as if the index had an answer about them.
 	if filters.needs_index() {
 		return false;
 	}
 
+	// As in the index, only a file has an extension and a kind of content, and an empty list is
+	// no filter.
+	let is_file = metadata.kind == EntryKind::File;
+
 	// File type filter (extension)
-	if let Some(ref types) = filters.file_types {
+	if let Some(types) = filters
+		.file_types
+		.as_ref()
+		.filter(|types| !types.is_empty())
+	{
 		let ext = metadata
 			.path
 			.extension()
 			.and_then(|e| e.to_str())
 			.unwrap_or("");
-		if !types
-			.iter()
-			.any(|file_type| file_type.eq_ignore_ascii_case(ext))
+		if !is_file
+			|| !types
+				.iter()
+				.any(|file_type| file_type.eq_ignore_ascii_case(ext))
 		{
 			return false;
 		}
@@ -222,38 +250,37 @@ fn passes_ephemeral_filters(
 			DateField::ModifiedAt => metadata.modified,
 			DateField::CreatedAt => metadata.created,
 			DateField::AccessedAt => metadata.accessed,
-			DateField::IndexedAt => None, // Ephemeral search doesn't have indexed_at
+			DateField::IndexedAt => None,
 		};
+		let date = system_time_opt.map(crate::timestamp::Timestamp::from);
 
-		if let Some(system_time) = system_time_opt {
-			let date = crate::timestamp::Timestamp::from(system_time);
-
-			if let Some(start) = range.start {
-				if date < start {
-					return false;
-				}
+		// A date that is not known is in no range, as in the index.
+		if let Some(start) = range.start {
+			if date.is_none_or(|date| date < start) {
+				return false;
 			}
-			if let Some(end) = range.end {
-				if date > end {
-					return false;
-				}
+		}
+		if let Some(end) = range.end {
+			if date.is_none_or(|date| date > end) {
+				return false;
 			}
 		}
 	}
 
 	// Content type filter (via extension using FileTypeRegistry)
-	if let Some(ref content_types) = filters.content_types {
+	if let Some(content_types) = filters
+		.content_types
+		.as_ref()
+		.filter(|types| !types.is_empty())
+	{
 		// Use FileTypeRegistry to identify content kind by extension
 		let identified_kind = file_type_registry.identify_by_extension(&metadata.path);
 
 		// Check if the identified kind matches any of the requested types
-		if !content_types.contains(&identified_kind) {
+		if !is_file || !content_types.contains(&identified_kind) {
 			return false;
 		}
 	}
-
-	// Tags and locations are not available in ephemeral
-	// These filters are simply ignored for ephemeral searches
 
 	true
 }

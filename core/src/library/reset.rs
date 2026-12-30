@@ -2,7 +2,7 @@
 //!
 //! A reset deletes the libraries folder of a data folder. Another computer or container
 //! can share that folder and have a library in it open, so each one is deleted under its
-//! own lock, like by hand, and one in use stays. The daemon and `wing restart --reset`,
+//! own lock, like by hand, and one in use stays. The daemon and `wing stop --reset`,
 //! which runs while no daemon does, both come here.
 //!
 //! One library that cannot be deleted does not stop the rest. A reset that ends in the
@@ -10,12 +10,14 @@
 //! could tell what is still there.
 
 use super::{
+	backup::STAGING_PREFIX,
 	config::LibraryConfig,
 	error::{LibraryError, Result},
 	folder,
 };
 
 use std::{
+	ffi::OsStr,
 	io::ErrorKind,
 	path::{Path, PathBuf},
 };
@@ -36,10 +38,11 @@ impl Remaining {
 	}
 }
 
-/// Deletes the libraries folder and says what stays.
+/// Deletes the libraries in a libraries folder, and the folder, and says what stays.
 ///
-/// If the folder is a link, only the link goes. If a disk is mounted there, the empty
-/// folder stays. The caller has none of the libraries open.
+/// What WingDrive did not put there stays too, without a word. If the folder is a link,
+/// only the link goes. If a disk is mounted there, the empty folder stays. The caller has
+/// none of the libraries open.
 pub async fn delete_libraries(folder: &Path) -> Remaining {
 	let mut remaining = Remaining::default();
 	if let Err(e) = delete_folder(folder, &mut remaining).await {
@@ -61,8 +64,8 @@ async fn delete_folder(folder: &Path, remaining: &mut Remaining) -> Result<()> {
 	// Another process can put something there meanwhile, but not all the time.
 	let mut tries = 0;
 	loop {
-		delete_unused(folder, remaining).await?;
-		if !remaining.is_empty() {
+		let has_other_files = delete_unused(folder, remaining).await?;
+		if has_other_files || !remaining.is_empty() {
 			return Ok(());
 		}
 		tries += 1;
@@ -73,17 +76,22 @@ async fn delete_folder(folder: &Path, remaining: &mut Remaining) -> Result<()> {
 	}
 }
 
-async fn delete_unused(folder: &Path, remaining: &mut Remaining) -> Result<()> {
+/// Returns whether something of somebody else is in the folder.
+async fn delete_unused(folder: &Path, remaining: &mut Remaining) -> Result<bool> {
+	let mut has_other_files = false;
 	let mut entries = tokio::fs::read_dir(folder).await?;
 	while let Some(entry) = entries.next_entry().await? {
 		let path = entry.path();
-		if entry.file_name() == folder::LOST_AND_FOUND {
-			continue;
-		}
 		let deleted = if crate::branding::is_library_dir_name(&path) {
 			delete_library(&path).await
+		} else if is_unfinished(&entry.file_name()) {
+			delete_unfinished(&entry)
+				.await
+				.map_err(LibraryError::IoError)
 		} else {
-			delete_other(&entry).await.map_err(LibraryError::IoError)
+			// The other one is of the disk, not of a person.
+			has_other_files |= entry.file_name() != folder::LOST_AND_FOUND;
+			continue;
 		};
 		match deleted {
 			Ok(()) => {}
@@ -91,13 +99,10 @@ async fn delete_unused(folder: &Path, remaining: &mut Remaining) -> Result<()> {
 				warn!("{:?} stays, because another process has it open", path);
 				remaining.in_use.push(name(&path).await);
 			}
-			Err(e) => {
-				warn!("Failed to delete {:?}: {}", path, e);
-				remaining.failed.push((path, e));
-			}
+			Err(e) => remaining.failed.push((path, e)),
 		}
 	}
-	Ok(())
+	Ok(has_other_files)
 }
 
 async fn delete_library(path: &Path) -> Result<()> {
@@ -108,7 +113,17 @@ async fn delete_library(path: &Path) -> Result<()> {
 	folder::delete(path, lock).await
 }
 
-async fn delete_other(entry: &tokio::fs::DirEntry) -> std::io::Result<()> {
+/// A hidden folder in which a backup or, up to version 3.20, a restored library was built. A
+/// crash left it, and it has a whole library in it.
+fn is_unfinished(name: &OsStr) -> bool {
+	name.to_str().is_some_and(|name| {
+		[STAGING_PREFIX, ".wing-restore-"]
+			.iter()
+			.any(|prefix| name.starts_with(prefix))
+	})
+}
+
+async fn delete_unfinished(entry: &tokio::fs::DirEntry) -> std::io::Result<()> {
 	if entry.file_type().await?.is_dir() {
 		tokio::fs::remove_dir_all(entry.path()).await
 	} else {

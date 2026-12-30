@@ -6,24 +6,9 @@
 use clap::Parser;
 use std::path::PathBuf;
 use tokio::signal;
-use wing_core::infra::daemon::address::{default_address, instance_data_dir, Listen};
-
-/// Validate instance name to prevent path traversal attacks
-fn validate_instance_name(instance: &str) -> Result<(), String> {
-	if instance.is_empty() {
-		return Err("Instance name cannot be empty".to_string());
-	}
-	if instance.len() > 64 {
-		return Err("Instance name too long (max 64 characters)".to_string());
-	}
-	if !instance
-		.chars()
-		.all(|c| c.is_alphanumeric() || c == '-' || c == '_')
-	{
-		return Err("Instance name contains invalid characters. Only alphanumeric, dash, and underscore allowed".to_string());
-	}
-	Ok(())
-}
+use wing_core::infra::daemon::address::{
+	check_instance_name, default_address, instance_data_dir, Listen,
+};
 
 #[derive(Parser, Debug)]
 #[command(name = "wing-daemon", version, about = "WingDrive daemon")]
@@ -49,8 +34,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 	};
 
 	if let Some(instance) = &args.instance {
-		// Validate instance name for security
-		validate_instance_name(instance).map_err(|e| format!("Invalid instance name: {}", e))?;
+		check_instance_name(instance)?;
 	}
 	let data_dir = instance_data_dir(&base_data_dir, args.instance.as_deref());
 	let listen = match args.instance {

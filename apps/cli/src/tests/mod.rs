@@ -33,7 +33,10 @@ fn explicit_json_instance_and_data_directory_are_preserved() {
 	.unwrap();
 	assert!(matches!(cli.format, OutputFormat::Json));
 	assert_eq!(cli.instance.as_deref(), Some("test-01"));
-	assert_eq!(cli.data_dir.as_deref(), Some(Path::new("scratch")));
+	assert_eq!(
+		cli.data_dir.as_deref(),
+		Some(std::path::Path::new("scratch"))
+	);
 }
 
 #[test]
@@ -116,7 +119,8 @@ fn reset_and_foreground_are_opt_in_for_restart() {
 		cli.command,
 		Commands::Restart {
 			reset: false,
-			foreground: false
+			foreground: false,
+			..
 		}
 	));
 	let cli = Cli::try_parse_from(["wing", "restart", "--reset", "--foreground"]).unwrap();
@@ -124,7 +128,8 @@ fn reset_and_foreground_are_opt_in_for_restart() {
 		cli.command,
 		Commands::Restart {
 			reset: true,
-			foreground: true
+			foreground: true,
+			..
 		}
 	));
 }
@@ -142,11 +147,11 @@ fn traversal_and_socket_path_injection_are_rejected_in_instance_names() {
 		"a\0b",
 		"name.sock",
 	] {
-		assert!(validate_instance_name(invalid).is_err(), "{invalid:?}");
+		assert!(check_instance_name(invalid).is_err(), "{invalid:?}");
 	}
-	assert!(validate_instance_name(&"a".repeat(65)).is_err());
+	assert!(check_instance_name(&"a".repeat(65)).is_err());
 	for valid in ["default", "test-01", "test_01", &"a".repeat(64)] {
-		assert!(validate_instance_name(valid).is_ok(), "{valid}");
+		assert!(check_instance_name(valid).is_ok(), "{valid}");
 	}
 }
 
@@ -229,101 +234,6 @@ fn saving_config_reports_an_unwritable_directory_without_touching_existing_data(
 	assert_eq!(std::fs::read(&data).unwrap(), b"preserve");
 }
 
-/// A library in a shared libraries folder can belong to a daemon on another computer.
-#[tokio::test]
-async fn reset_leaves_a_library_that_another_daemon_has_open() {
-	let root = tempfile::tempdir().unwrap();
-	let libraries = root.path().join("libraries");
-	for name in ["Free", "Used"] {
-		let library = libraries.join(name).with_extension("winglibrary");
-		std::fs::create_dir_all(&library).unwrap();
-		std::fs::write(library.join("library.db"), name).unwrap();
-	}
-	let used = libraries.join("Used.winglibrary");
-	let owner = wing_core::library::LibraryLock::acquire(&used).unwrap();
-	reset_wingdrive_data(root.path()).await.unwrap();
-	assert_eq!(std::fs::read(used.join("library.db")).unwrap(), b"Used");
-	assert!(!libraries.join("Free.winglibrary").exists());
-
-	drop(owner);
-	reset_wingdrive_data(root.path()).await.unwrap();
-	assert!(!libraries.exists());
-}
-
-#[tokio::test]
-async fn reset_goes_on_after_a_library_that_it_cannot_delete() {
-	let root = tempfile::tempdir().unwrap();
-	let libraries = root.path().join("libraries");
-	let [free, stuck] =
-		["Free", "Stuck"].map(|name| libraries.join(name).with_extension("winglibrary"));
-	std::fs::create_dir_all(&free).unwrap();
-	// No file can be written where a folder is, so nobody gets this lock.
-	std::fs::create_dir_all(stuck.join(".winglibrary.lock").join("x")).unwrap();
-	std::fs::write(root.path().join("wingdrive.json"), "{}").unwrap();
-	// The disk of this one is not there.
-	let link = libraries.join("Away.winglibrary");
-	#[cfg(unix)]
-	std::os::unix::fs::symlink(root.path().join("nowhere"), &link).unwrap();
-
-	reset_wingdrive_data(root.path()).await.unwrap();
-	assert!(!free.exists());
-	assert!(std::fs::symlink_metadata(&link).is_err(), "the link stays");
-	assert!(stuck.exists());
-	assert!(!root.path().join("wingdrive.json").exists());
-}
-
-#[tokio::test]
-async fn reset_removes_only_known_data_and_preserves_other_files() {
-	let root = tempfile::tempdir().unwrap();
-	for name in ["libraries", "logs", "job_logs", "backup"] {
-		std::fs::create_dir(root.path().join(name)).unwrap();
-		std::fs::write(root.path().join(name).join("keep-or-remove"), b"data").unwrap();
-	}
-	for name in ["wingdrive.json", "device.json", "cli.json", "personal.txt"] {
-		std::fs::write(root.path().join(name), b"data").unwrap();
-	}
-	reset_wingdrive_data(root.path()).await.unwrap();
-	for name in [
-		"libraries",
-		"logs",
-		"job_logs",
-		"wingdrive.json",
-		"device.json",
-	] {
-		assert!(!root.path().join(name).exists(), "{name}");
-	}
-	for name in ["backup/keep-or-remove", "cli.json", "personal.txt"] {
-		assert_eq!(
-			std::fs::read(root.path().join(name)).unwrap(),
-			b"data",
-			"{name}"
-		);
-	}
-	reset_wingdrive_data(root.path()).await.unwrap();
-	assert_eq!(
-		std::fs::read(root.path().join("personal.txt")).unwrap(),
-		b"data"
-	);
-}
-
-#[test]
-fn connection_errors_become_actionable_errors_and_domain_errors_keep_their_message() {
-	for message in [
-		"Connection refused",
-		"Failed to connect to daemon socket",
-		"No such file or directory",
-	] {
-		let error = improve_core_error(message.to_owned());
-		assert!(matches!(error, CliError::DaemonNotRunning));
-		assert!(error.to_string().contains("wing start"));
-	}
-	let error = improve_core_error("Permission denied copying destination".to_owned());
-	assert!(matches!(error, CliError::CoreError(_)));
-	assert!(error
-		.to_string()
-		.contains("Permission denied copying destination"));
-}
-
 #[test]
 fn cloud_command_parses_without_extra_arguments() {
 	let cli = Cli::try_parse_from(["wing", "cloud"]).unwrap();
@@ -398,13 +308,11 @@ mod coverage;
 #[test]
 fn update_explains_why_adapters_were_not_checked() {
 	assert_eq!(
-		adapter_check_failure(
-			"WingDrive daemon is not running\n\nTo start the daemon, run:\n   wing start"
-		),
+		adapter_check_failure(&CliError::DaemonNotRunning.into()),
 		"The daemon is not running; start it with `wing start`."
 	);
 	assert_eq!(
-		adapter_check_failure("Core operation failed: index signature\nmore"),
+		adapter_check_failure(&CliError::CoreError("index signature\nmore".into()).into()),
 		"Core operation failed: index signature"
 	);
 }

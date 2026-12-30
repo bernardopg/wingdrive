@@ -1,6 +1,10 @@
-use super::{input::ResetDataInput, output::ResetDataOutput};
+use super::{
+	data::{self, Outcome},
+	input::ResetDataInput,
+	output::ResetDataOutput,
+};
 use crate::infra::action::{error::ActionError, CoreAction};
-use std::{path::Path, sync::Arc};
+use std::sync::Arc;
 use tracing::{error, info, warn};
 
 pub struct ResetDataAction {
@@ -49,72 +53,63 @@ impl CoreAction for ResetDataAction {
 			}
 		}
 
-		// Each library goes under its lock, because another daemon can have some of them.
+		// A library that another process lets go of now must not open here again.
 		let library_manager = context.libraries().await;
 		if let Err(e) = library_manager.stop_watching().await {
 			warn!("Failed to stop the library watcher: {}", e);
 		}
-		let libraries_dir = library_manager.default_location();
 		let libraries = library_manager.delete_everything(data_dir).await;
 		let kept_libraries = libraries.in_use;
 		let mut remaining = Vec::new();
-		let mut stays = |path: &Path, error: String| {
-			error!("Failed to remove {:?}: {}", path, error);
-			let name = path.strip_prefix(data_dir).unwrap_or(path);
+		for (path, e) in libraries.failed {
+			error!("Failed to delete {path:?}: {e}");
+			let name = path.strip_prefix(data_dir).unwrap_or(&path);
 			remaining.push(name.to_string_lossy().into_owned());
-		};
-		for (path, error) in libraries.failed {
-			stays(&path, error.to_string());
 		}
 
 		// Give services time to shut down
 		tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
 
-		// Delete all files and directories in the data directory
-		info!("Removing contents of data directory");
-		match std::fs::read_dir(data_dir) {
-			Ok(entries) => {
-				for entry in entries.flatten() {
-					let path = entry.path();
-					// Done above, and what is left of it has to stay.
-					if path == libraries_dir {
-						continue;
-					}
-					info!("Removing: {:?}", path);
-					let result = if path.is_dir() {
-						std::fs::remove_dir_all(&path)
-					} else {
-						std::fs::remove_file(&path)
-					};
-
-					if let Err(e) = result {
-						stays(&path, e.to_string());
-					}
+		info!("Deleting the other data of this instance");
+		let folder = data_dir.clone();
+		let outcomes = tokio::task::spawn_blocking(move || data::remove_own_data(&folder))
+			.await
+			.map_err(|e| ActionError::Internal(format!("Failed to delete the data: {e}")))?;
+		for (name, outcome) in outcomes {
+			match outcome {
+				Outcome::Failed(e) => {
+					error!("Failed to delete {name}: {e}");
+					remaining.push(name);
 				}
-			}
-			Err(e) => {
-				error!("Failed to read data directory: {}", e);
-				return Err(ActionError::Internal(format!(
-					"Failed to read data directory: {}",
-					e
-				)));
+				outcome => info!("Deleted {name}: {outcome:?}"),
 			}
 		}
 
-		let mut message = "All data has been reset".to_string();
+		let mut message = Vec::new();
 		if !kept_libraries.is_empty() {
-			message += &format!(
-				", except for libraries that another WingDrive has open: {}",
+			message.push(format!(
+				"All data has been reset, except for libraries that another WingDrive has open: {}.",
 				kept_libraries.join(", ")
-			);
+			));
 		}
 		if !remaining.is_empty() {
-			message += &format!(". These could not be deleted: {}", remaining.join(", "));
+			message.push(format!(
+				"The data has been reset, except for what is in use: {}. \
+				 Run `wing stop --reset` to delete it too.",
+				remaining.join(", ")
+			));
 		}
+		if message.is_empty() {
+			message.push("All data has been reset.".to_string());
+		}
+		if remaining.is_empty() {
+			message.push("Please restart the app.".to_string());
+		}
+		let message = message.join(" ");
 		info!("{message}");
 		Ok(ResetDataOutput {
 			success: remaining.is_empty(),
-			message: message + ". Please restart the app.",
+			message,
 			kept_libraries,
 			remaining,
 		})

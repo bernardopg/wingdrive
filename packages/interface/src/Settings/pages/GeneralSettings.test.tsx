@@ -123,7 +123,7 @@ test('reports a refused file chooser change and keeps the switch off', async () 
 test('only sends reset after the platform confirmation', async () => {
 	const daemon = fakeDaemon({
 		'query:config.app.get': null,
-		'action:core.reset.input': {success: false, message: 'database is busy'}
+		'action:core.reset.input': {success: false, message: 'database is busy', remaining: []}
 	});
 	let confirmReset: ((answer: boolean) => void) | undefined;
 	const confirm = mock<Platform['confirm']>((_message, callback) => {confirmReset = callback;});
