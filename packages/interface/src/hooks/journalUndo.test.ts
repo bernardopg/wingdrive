@@ -74,6 +74,25 @@ test("an undo whose result was lost is reported, and is not sent again", async (
 	expect(calls).toEqual(["second", "first"]);
 });
 
+test("the store drops a step whose last result was lost, so the next undo is the step before", async () => {
+	useUndoStore.setState({ entries: [], busy: false });
+	const calls: string[] = [];
+	for (const id of ["before", "lost"]) {
+		useUndoStore.getState().record({
+			libraryId: "lib",
+			label: id,
+			run: journaledUndo([id], async () => {
+				calls.push(id);
+				return id === "lost" ? { status: "resultLost" } : undone();
+			}, messages),
+		});
+	}
+	await expect(useUndoStore.getState().undo("lib")).rejects.toThrow("check the files");
+	expect(await useUndoStore.getState().undo("lib")).toBe("before");
+	expect(calls).toEqual(["lost", "before"]);
+	expect(useUndoStore.getState().entries).toHaveLength(0);
+});
+
 test("the store keeps a journaled step that failed and drops it once undone", async () => {
 	useUndoStore.setState({ entries: [], busy: false });
 	let answer: JobResult = { status: "failed", error: "taken again" };

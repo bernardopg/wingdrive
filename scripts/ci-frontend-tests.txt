@@ -111,6 +111,7 @@ packages/interface/src/routes/explorer/hooks/externalDragPaths.test.ts
 packages/interface/src/routes/explorer/hooks/folderFilter.test.ts
 packages/interface/src/routes/explorer/hooks/useCreateEntry.test.ts
 packages/interface/src/routes/explorer/hooks/useGooglePhotosUpload.test.ts
+packages/interface/src/routes/explorer/hooks/googlePhotosEnd.test.tsx
 packages/interface/src/routes/explorer/hooks/useStickyError.test.tsx
 packages/interface/src/routes/explorer/views/ColumnView/columnPaths.test.ts
 packages/interface/src/routes/explorer/wingPathParam.test.ts

@@ -1,3 +1,4 @@
+import {UndoOverError} from './undoStore';
 import type {JobResult} from './useWaitForJob';
 
 /** Why an undo job did not finish its work, already worded for a person. */
@@ -43,7 +44,10 @@ export function journaledUndo(
 			// A timeout means the job is still running; it finishes on its own.
 			remaining.pop();
 			// The core refuses to undo an operation twice, so this one must not come again.
-			if (result.status === 'resultLost') throw new Error(messages.resultLost());
+			if (result.status === 'resultLost') {
+				const message = messages.resultLost();
+				throw remaining.length > 0 ? new Error(message) : new UndoOverError(message);
+			}
 		}
 	};
 }
