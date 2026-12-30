@@ -74,7 +74,7 @@ export function RolePicker<T extends Role | null>({
 						accessibilityState={{ checked: selected, disabled }}
 						disabled={disabled}
 						onPress={() => onChange(role)}
-						className={`min-h-[44px] flex-row items-center gap-1 rounded-xl border px-3 py-2 ${
+						className={`min-h-[44px] flex-row items-center gap-1 rounded-xl border px-2.5 py-2 ${
 							selected ? "border-accent bg-accent" : "border-app-line bg-app-button"
 						} ${disabled ? "opacity-50" : ""}`}
 					>
@@ -105,10 +105,10 @@ export function LibraryCode({ code }: { code: string }) {
 		<View
 			accessible
 			accessibilityLabel={t("Code: {{digits}}", { digits: code.replaceAll(" ", "").split("").join(" ") })}
-			className="flex-row flex-wrap justify-center gap-x-4 rounded-xl border border-app-line bg-app-dark-box px-3 py-3 my-2"
+			className="flex-row flex-wrap justify-center gap-x-3 rounded-xl border border-app-line bg-app-dark-box px-3 py-3 my-2"
 		>
 			{code.split(" ").map((digits, index) => (
-				<Text key={index} className="text-ink text-[32px] leading-[40px] font-bold" style={{ fontVariant: ["tabular-nums"] }}>
+				<Text key={index} className="text-ink text-[28px] leading-[36px] font-bold" style={{ fontVariant: ["tabular-nums"] }}>
 					{digits}
 				</Text>
 			))}

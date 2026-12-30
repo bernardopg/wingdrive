@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { FlatList, Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
@@ -61,6 +61,9 @@ export function DeviceChoice({
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [result, setResult] = useState<SetDeviceAccessOutput | null>(null);
+	const list = useRef<ComponentRef<typeof FlatList<DeviceLibrary>>>(null);
+	const headerHeight = useRef(0);
+	const showLibraries = useRef(false);
 
 	if (result) return <ChoiceResult result={result} onDone={onClose} />;
 
@@ -75,6 +78,11 @@ export function DeviceChoice({
 	const managed = managedFromNow(answer, roles, access).map((name) => displayName(name, t));
 	const open = access.libraries.filter((library) => library.role).map((library) => displayName(library.library_name, t));
 
+	const pick = (value: Answer) => {
+		// On a small phone the libraries come below the answers, where nobody would look for them.
+		showLibraries.current = value === "libraries" && answer !== "libraries";
+		setPicked(value);
+	};
 	const save = async () => {
 		if (!answer || saving) return;
 		setSaving(true);
@@ -93,10 +101,16 @@ export function DeviceChoice({
 	return (
 		<>
 			<FlatList
+				ref={list}
 				data={answer === "libraries" ? access.libraries : []}
 				keyExtractor={(library) => library.library_id}
+				onContentSizeChange={() => {
+					if (!showLibraries.current) return;
+					showLibraries.current = false;
+					list.current?.scrollToOffset({ offset: Math.max(0, headerHeight.current - 80), animated: true });
+				}}
 				ListHeaderComponent={
-					<>
+					<View onLayout={(event) => { headerHeight.current = event.nativeEvent.layout.height; }}>
 						<Text accessibilityRole="header" className="text-ink text-lg font-semibold">
 							{t("What may this device see?")}
 						</Text>
@@ -118,14 +132,14 @@ export function DeviceChoice({
 									description={t(description)}
 									selected={answer === value}
 									disabled={saving}
-									onPress={() => setPicked(value)}
+									onPress={() => pick(value)}
 								/>
 							))}
 						</View>
 						{answer === "libraries" && access.libraries.length === 0 && (
 							<Text className="text-ink-dull py-3">{t("This phone has no open library.")}</Text>
 						)}
-					</>
+					</View>
 				}
 				renderItem={({ item }) => (
 					<LibraryRow
