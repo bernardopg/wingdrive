@@ -250,7 +250,9 @@ async fn sidecar_serving_checks_token_segments_and_library_identity() {
 			Path((id.into(), uuid.into(), "thumb".into(), variant.into())),
 			Query(SidecarQuery {
 				token: token.into(),
+				v: None,
 			}),
+			HeaderMap::new(),
 		)
 	};
 	assert_eq!(
@@ -286,6 +288,17 @@ fn sidecar_call(
 	kind: &str,
 	variant: &str,
 ) -> impl std::future::Future<Output = Result<Response<Body>, StatusCode>> {
+	sidecar_request(data_dir, library_id, kind, variant, None, HeaderMap::new())
+}
+
+fn sidecar_request(
+	data_dir: &std::path::Path,
+	library_id: &str,
+	kind: &str,
+	variant: &str,
+	version: Option<&str>,
+	headers: HeaderMap,
+) -> impl std::future::Future<Output = Result<Response<Body>, StatusCode>> {
 	serve_sidecar(
 		State(state(data_dir.to_path_buf())),
 		Path((
@@ -296,7 +309,9 @@ fn sidecar_call(
 		)),
 		Query(SidecarQuery {
 			token: "test-token".into(),
+			v: version.map(str::to_owned),
 		}),
+		headers,
 	)
 }
 
@@ -362,10 +377,7 @@ async fn sidecars_are_found_in_renamed_and_legacy_library_folders() {
 			.await
 			.unwrap();
 		assert_eq!(response.headers()[header::CONTENT_TYPE], mime, "{name}");
-		assert_eq!(
-			response.headers()[header::CACHE_CONTROL],
-			"public, max-age=31536000, immutable"
-		);
+		assert_eq!(response.headers()[header::CACHE_CONTROL], "no-cache");
 	}
 	assert_eq!(
 		sidecar_call(dir.path(), "library-id", "thumb", "missing.webp")
@@ -378,6 +390,57 @@ async fn sidecars_are_found_in_renamed_and_legacy_library_folders() {
 			.await
 			.unwrap_err(),
 		StatusCode::NOT_FOUND
+	);
+}
+
+/// VSS-007: every preview was `immutable`, and a new recipe wrote another file to the same address.
+#[tokio::test]
+async fn a_preview_that_was_made_again_is_not_answered_from_a_cache() {
+	let dir = tempfile::tempdir().unwrap();
+	let library = dir.path().join("libraries").join("one.winglibrary");
+	let thumbs = library
+		.join("sidecars")
+		.join("content")
+		.join("0c")
+		.join("c0")
+		.join(SIDECAR_UUID)
+		.join("thumbs");
+	tokio::fs::create_dir_all(&thumbs).await.unwrap();
+	tokio::fs::write(library.join("library.json"), r#"{"id":"library-id"}"#)
+		.await
+		.unwrap();
+	let preview = thumbs.join("a.webp");
+	tokio::fs::write(&preview, "first").await.unwrap();
+	let get = |version, headers| {
+		sidecar_request(
+			dir.path(),
+			"library-id",
+			"thumb",
+			"a.webp",
+			version,
+			headers,
+		)
+	};
+
+	let versioned = get(Some("1"), HeaderMap::new()).await.unwrap();
+	assert_eq!(
+		versioned.headers()[header::CACHE_CONTROL],
+		"public, max-age=31536000, immutable"
+	);
+
+	// Without a version the client asks again, and gets the file only when it changed.
+	let first = get(None, HeaderMap::new()).await.unwrap();
+	assert_eq!(first.headers()[header::CACHE_CONTROL], "no-cache");
+	let mut known = HeaderMap::new();
+	known.insert(header::IF_NONE_MATCH, first.headers()[header::ETAG].clone());
+	let same = get(None, known.clone()).await.unwrap();
+	assert_eq!(same.status(), StatusCode::NOT_MODIFIED);
+	tokio::fs::write(&preview, "the second one").await.unwrap();
+	let changed = get(None, known).await.unwrap();
+	assert_eq!(changed.status(), StatusCode::OK);
+	assert_eq!(
+		&to_bytes(changed.into_body(), 100).await.unwrap()[..],
+		b"the second one"
 	);
 }
 
@@ -808,7 +871,9 @@ async fn previews_of_a_protected_library_need_it_unlocked() {
 			)),
 			Query(SidecarQuery {
 				token: "test-token".into(),
+				v: None,
 			}),
+			HeaderMap::new(),
 		)
 	};
 
