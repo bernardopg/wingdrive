@@ -92,6 +92,7 @@ if [ "$(uname -s)" = Linux ]; then
 		copy_conflict_test
 		delete_strategy_test
 		copy_failure_test
+		cloud_copy_test
 		# Mounts images of disks that ignore case, with sudo when the runner is not root.
 		folder_copy_test
 		file_ops_safety_test
@@ -194,6 +195,7 @@ fi
 # could resolve "local" paths against another case's device and find nothing.
 # One name per line, so that parallel branches do not conflict.
 core_serial_tests=(
+	cloud_copy_test
 	file_move_test
 	file_queries_test
 	file_undo_test
@@ -256,6 +258,7 @@ non_linux_lib_tests=(
 	ops::files::create_entry
 	ops::files::copy::landing
 	ops::files::copy::cloud::tests::a_download_keeps
+	volume::backend::cloud::tests::a_joined_path_finds_the_file
 	domain::content_identity::tests
 	library::lock::tests
 	# Replaces a file that was open a moment before, which each platform does in its own way.

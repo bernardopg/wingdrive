@@ -11,7 +11,8 @@
 //! extension of the format they export to (".docx", ".xlsx", ".pptx", ".pdf")
 //! and reading them exports. Forms, Sites, Maps and shortcuts cannot be
 //! exported and are hidden. Listings are cached for `LISTING_TTL` and every
-//! write invalidates the folders it touches.
+//! write invalidates the folders it touches. The numbers move up when a file of
+//! the same name goes, so a copy holds the names of its folders (`hold_names`).
 //!
 //! With WingDrive's own client the grant is `drive.file`: Drive returns only
 //! the files WingDrive created or the user opened with it, often inside folders
@@ -23,27 +24,26 @@
 //! large file never sits in memory whole. When a chunk fails because the
 //! network went away, the upload asks Google what it stored, waiting up to
 //! `TRANSFER_PATIENCE` for the network, and continues from the last byte Google
-//! confirmed.
+//! confirmed. An upload that fails or is dropped closes its session.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use async_trait::async_trait;
 use bytes::Bytes;
 use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
-use tokio::sync::Mutex;
 use tracing::{debug, warn};
 
 use super::error::{GoogleError, GoogleResult};
 use super::tokens::{GoogleApi, QueryPairs};
 use crate::ops::indexing::state::EntryKind;
 use crate::volume::backend::{
-	BackendType, ByteProgress, CloudServiceType, RawDirEntry, RawMetadata, VolumeBackend,
-	TRANSFER_CHUNK_SIZE, TRANSFER_PATIENCE,
+	BackendType, ByteProgress, CloudServiceType, HeldNames, NameHold, RawDirEntry, RawMetadata,
+	VolumeBackend, TRANSFER_CHUNK_SIZE, TRANSFER_PATIENCE,
 };
 use crate::volume::error::VolumeError;
 
@@ -178,37 +178,65 @@ fn split_extension(name: &str) -> (&str, &str) {
 	}
 }
 
+/// The name of a file for a path, before files with the same name are told apart.
+fn base_name(file: &DriveFile) -> String {
+	let mut base = file.name.replace('/', "_");
+	if base.is_empty() || base == "." || base == ".." {
+		base = "Untitled".to_string();
+	}
+	if let DriveKind::Workspace { extension, .. } = classify(&file.mime_type) {
+		let suffix = format!(".{extension}");
+		if !base.to_lowercase().ends_with(&suffix) {
+			base.push_str(&suffix);
+		}
+	}
+	base
+}
+
+/// Whether `name` is `base`, or `base` with a number.
+fn is_name_of(base: &str, name: &str) -> bool {
+	let (stem, ext) = split_extension(base);
+	let number = name
+		.strip_prefix(stem)
+		.and_then(|rest| rest.strip_suffix(ext))
+		.and_then(|rest| rest.strip_prefix(" ("))
+		.and_then(|rest| rest.strip_suffix(')'));
+	name == base || number.is_some_and(|it| it.parse::<u32>().is_ok())
+}
+
 /// Gives every listed file a unique, path-safe name.
 ///
 /// Sorting by creation time and ID before deduplicating keeps the names
 /// stable between listings, so a path keeps pointing at the same file.
 pub fn display_names(files: Vec<DriveFile>) -> Vec<DriveNode> {
+	display_names_with(files, &HeldNames::new())
+}
+
+/// The same, where the files in `held` keep the name they had. A file that got another name
+/// on Drive since is not held to the old one.
+fn display_names_with(files: Vec<DriveFile>, held: &HeldNames) -> Vec<DriveNode> {
 	let mut files: Vec<DriveFile> = files
 		.into_iter()
 		.filter(|f| classify(&f.mime_type) != DriveKind::Hidden)
 		.collect();
 	files.sort_by(|a, b| (&a.created_time, &a.id).cmp(&(&b.created_time, &b.id)));
 
-	let mut used = HashSet::new();
+	let held_name = |file: &DriveFile| {
+		let name = held.get(&file.id)?;
+		is_name_of(&base_name(file), name).then(|| name.clone())
+	};
+	let mut used: HashSet<String> = files.iter().filter_map(held_name).collect();
 	let mut nodes = Vec::with_capacity(files.len());
 	for file in files {
-		let mut base = file.name.replace('/', "_");
-		if base.is_empty() || base == "." || base == ".." {
-			base = "Untitled".to_string();
-		}
-		if let DriveKind::Workspace { extension, .. } = classify(&file.mime_type) {
-			let suffix = format!(".{extension}");
-			if !base.to_lowercase().ends_with(&suffix) {
-				base.push_str(&suffix);
-			}
-		}
-		let mut name = base.clone();
-		let mut counter = 2;
-		while used.contains(&name) {
+		let name = held_name(&file).unwrap_or_else(|| {
+			let base = base_name(&file);
 			let (stem, ext) = split_extension(&base);
-			name = format!("{stem} ({counter}){ext}");
-			counter += 1;
-		}
+			let numbered = (2..).map(|number| format!("{stem} ({number}){ext}"));
+			std::iter::once(base.clone())
+				.chain(numbered)
+				.find(|name| !used.contains(name))
+				.unwrap_or_default()
+		});
 		used.insert(name.clone());
 		nodes.push(DriveNode {
 			display_name: name,
@@ -259,6 +287,44 @@ impl Resolved {
 struct CachedListing {
 	children: Arc<Vec<DriveNode>>,
 	listed_at: Instant,
+}
+
+/// Listings by the path of their folder.
+type Listings = Arc<Mutex<HashMap<String, CachedListing>>>;
+
+/// The names in a folder that somebody holds, see `VolumeBackend::hold_names`.
+#[derive(Default)]
+struct Held {
+	holders: usize,
+	names: HeldNames,
+}
+
+/// A resumable upload that was not finished. Google keeps its bytes for a week, so they go
+/// when this is dropped with the upload.
+struct OpenUpload<'a> {
+	backend: &'a GoogleDriveBackend,
+	url: String,
+	/// The folder that gets the file, as a key of the listings
+	folder: &'a str,
+	done: bool,
+}
+
+impl Drop for OpenUpload<'_> {
+	fn drop(&mut self) {
+		// Also when Google got the last byte and its answer was lost: the next upload has to see
+		// the file, or it would make a second one of that name.
+		self.backend.invalidate(self.folder);
+		if self.done {
+			return;
+		}
+		// The address of the session is its authorization.
+		let close = self.backend.api.http.delete(&self.url).send();
+		tokio::spawn(async move {
+			if let Err(error) = close.await {
+				debug!(%error, "Could not close a Drive upload");
+			}
+		});
+	}
 }
 
 enum UploadSource<'a> {
@@ -314,7 +380,9 @@ pub struct GoogleDriveBackend {
 	/// The grant is `drive.file`, so the root lists granted items whose parent
 	/// is not granted instead of the children of "My Drive".
 	app_files: bool,
-	listings: Mutex<HashMap<String, CachedListing>>,
+	listings: Listings,
+	/// By the id of the folder
+	held: Arc<Mutex<HashMap<String, Held>>>,
 }
 
 impl std::fmt::Debug for GoogleDriveBackend {
@@ -333,7 +401,8 @@ impl GoogleDriveBackend {
 			api,
 			root_id: root_id.unwrap_or_else(|| "root".to_string()),
 			app_files: false,
-			listings: Mutex::new(HashMap::new()),
+			listings: Listings::default(),
+			held: Arc::default(),
 		}
 	}
 
@@ -345,7 +414,7 @@ impl GoogleDriveBackend {
 
 	/// Forgets every cached listing, so new grants show on the next read.
 	pub async fn forget_listings(&self) {
-		self.listings.lock().await.clear();
+		self.listings.lock().unwrap().clear();
 	}
 
 	fn url(&self, suffix: &str) -> String {
@@ -405,12 +474,9 @@ impl GoogleDriveBackend {
 
 	/// Children of a folder, from cache when fresh.
 	async fn children(&self, key: &str, folder_id: &str) -> GoogleResult<Arc<Vec<DriveNode>>> {
-		{
-			let listings = self.listings.lock().await;
-			if let Some(cached) = listings.get(key) {
-				if cached.listed_at.elapsed() < LISTING_TTL {
-					return Ok(cached.children.clone());
-				}
+		if let Some(cached) = self.listings.lock().unwrap().get(key) {
+			if cached.listed_at.elapsed() < LISTING_TTL {
+				return Ok(cached.children.clone());
 			}
 		}
 		let files = if key.is_empty() && self.app_files {
@@ -418,8 +484,12 @@ impl GoogleDriveBackend {
 		} else {
 			self.list_folder(folder_id).await?
 		};
-		let children = Arc::new(display_names(files));
-		self.listings.lock().await.insert(
+		let held = match self.held.lock().unwrap().get(folder_id) {
+			Some(held) => held.names.clone(),
+			None => HeldNames::new(),
+		};
+		let children = Arc::new(display_names_with(files, &held));
+		self.listings.lock().unwrap().insert(
 			key.to_string(),
 			CachedListing {
 				children: children.clone(),
@@ -430,8 +500,8 @@ impl GoogleDriveBackend {
 	}
 
 	/// Forgets the listing of `key` and of every folder below it.
-	async fn invalidate(&self, key: &str) {
-		let mut listings = self.listings.lock().await;
+	fn invalidate(&self, key: &str) {
+		let mut listings = self.listings.lock().unwrap();
 		if key.is_empty() {
 			listings.clear();
 			return;
@@ -563,9 +633,11 @@ impl GoogleDriveBackend {
 	}
 
 	/// Uploads new content, creating the file or replacing `existing_id`.
+	#[allow(clippy::too_many_arguments)]
 	async fn upload(
 		&self,
 		parent_id: &str,
+		parent_key: &str,
 		name: &str,
 		existing_id: Option<&str>,
 		total: u64,
@@ -620,7 +692,12 @@ impl GoogleDriveBackend {
 					)
 				})
 		};
-		let session = patient("start upload", start_session).await?;
+		let mut session = OpenUpload {
+			backend: self,
+			url: patient("start upload", start_session).await?,
+			folder: parent_key,
+			done: false,
+		};
 
 		let mut file = match source {
 			UploadSource::File(path) => Some(tokio::fs::File::open(path).await?),
@@ -647,7 +724,7 @@ impl GoogleDriveBackend {
 			let sent = self
 				.api
 				.send(|http| {
-					http.put(&session)
+					http.put(&session.url)
 						.header(reqwest::header::CONTENT_RANGE, content_range.as_str())
 						.body(chunk.clone())
 				})
@@ -658,8 +735,9 @@ impl GoogleDriveBackend {
 				// stored, waiting for the network, and continue from there.
 				Err(GoogleError::Network(error)) => {
 					warn!(%error, offset, total, "Drive upload interrupted, asking where to resume");
-					match self.upload_status(&session, total).await? {
+					match self.upload_status(&session.url, total).await? {
 						UploadStatus::Done(file) => {
+							session.done = true;
 							progress(total);
 							return Ok(file);
 						}
@@ -678,6 +756,7 @@ impl GoogleDriveBackend {
 				progress(offset);
 				continue;
 			}
+			session.done = true;
 			let bytes = response.bytes().await?;
 			progress(total);
 			return Ok(serde_json::from_slice(&bytes)?);
@@ -743,6 +822,7 @@ impl GoogleDriveBackend {
 		debug!(path = %path.display(), total, "Uploading to Google Drive");
 		self.upload(
 			&parent_id,
+			&parent_key,
 			&name,
 			existing_id.as_deref(),
 			total,
@@ -750,7 +830,6 @@ impl GoogleDriveBackend {
 			progress,
 		)
 		.await?;
-		self.invalidate(&parent_key).await;
 		Ok(())
 	}
 
@@ -915,8 +994,8 @@ impl VolumeBackend for GoogleDriveBackend {
 		let mut parts = segments(path);
 		let own_key = parts.join("/");
 		parts.pop();
-		self.invalidate(&parts.join("/")).await;
-		self.invalidate(&own_key).await;
+		self.invalidate(&parts.join("/"));
+		self.invalidate(&own_key);
 		Ok(())
 	}
 
@@ -937,7 +1016,7 @@ impl VolumeBackend for GoogleDriveBackend {
 				}
 				None if is_last || recursive => {
 					let created = self.create_folder(&parent_id, part).await?;
-					self.invalidate(&key).await;
+					self.invalidate(&key);
 					created.id
 				}
 				None => {
@@ -1000,9 +1079,9 @@ impl VolumeBackend for GoogleDriveBackend {
 			})
 			.await
 			.map_err(GoogleError::from)?;
-		self.invalidate(&old_parent_key).await;
-		self.invalidate(&new_parent_key).await;
-		self.invalidate(&segments(from).join("/")).await;
+		self.invalidate(&old_parent_key);
+		self.invalidate(&new_parent_key);
+		self.invalidate(&segments(from).join("/"));
 		Ok(())
 	}
 
@@ -1034,7 +1113,7 @@ impl VolumeBackend for GoogleDriveBackend {
 			})
 			.await
 			.map_err(GoogleError::from)?;
-		self.invalidate(&parent_key).await;
+		self.invalidate(&parent_key);
 		Ok(())
 	}
 
@@ -1059,9 +1138,56 @@ impl VolumeBackend for GoogleDriveBackend {
 		let mut parts = segments(path);
 		let own_key = parts.join("/");
 		parts.pop();
-		self.invalidate(&parts.join("/")).await;
-		self.invalidate(&own_key).await;
+		self.invalidate(&parts.join("/"));
+		self.invalidate(&own_key);
 		Ok(())
+	}
+
+	async fn hold_names(
+		&self,
+		path: &Path,
+		known: &HeldNames,
+	) -> Result<Option<NameHold>, VolumeError> {
+		let folder = self.resolve_existing(path).await?;
+		if !folder.is_folder() {
+			return Ok(None);
+		}
+		let id = folder.id(&self.root_id).to_string();
+		let key = segments(path).join("/");
+		{
+			let mut held = self.held.lock().unwrap();
+			let held = held.entry(id.clone()).or_default();
+			held.holders += 1;
+			held.names.extend(known.clone());
+		}
+		let (held, listings) = (self.held.clone(), self.listings.clone());
+		let (folder_id, folder_key) = (id.clone(), key.clone());
+		let mut hold = NameHold::new(HeldNames::new(), move || {
+			let mut held = held.lock().unwrap();
+			if let Some(it) = held.get_mut(&folder_id) {
+				it.holders -= 1;
+				if it.holders == 0 {
+					held.remove(&folder_id);
+					// The next listing numbers the files that are left.
+					listings.lock().unwrap().remove(&folder_key);
+				}
+			}
+		});
+		if !known.is_empty() {
+			self.invalidate(&key);
+		}
+		let numbered = self
+			.children(&key, &id)
+			.await?
+			.iter()
+			.filter(|node| node.display_name != base_name(&node.file))
+			.map(|node| (node.file.id.clone(), node.display_name.clone()))
+			.collect();
+		if let Some(held) = self.held.lock().unwrap().get_mut(&id) {
+			held.names.extend(HeldNames::clone(&numbered));
+		}
+		hold.names = numbered;
+		Ok(Some(hold))
 	}
 
 	async fn write_from_file_reporting(
@@ -1176,6 +1302,36 @@ mod tests {
 		assert!(names.contains(&("Plan.docx", "d")));
 		assert!(names.contains(&("Untitled", "f")));
 		assert!(!names.iter().any(|(_, id)| *id == "e"), "forms are hidden");
+	}
+
+	#[test]
+	fn held_names_stay_when_a_file_goes() {
+		let files = ["1", "2", "3"].map(|id| file(id, "a.txt", "text/plain", id));
+		let names = |nodes: Vec<DriveNode>| {
+			let name = |node: DriveNode| (node.file.id, node.display_name);
+			nodes.into_iter().map(name).collect::<Vec<_>>()
+		};
+		let all = names(display_names(files.to_vec()));
+		let held: HeldNames = all.iter().cloned().collect();
+		assert_eq!(held["3"], "a (3).txt");
+
+		let mut left = files.to_vec();
+		left.remove(1);
+		assert_eq!(names(display_names(left.clone()))[0].1, "a (2).txt");
+		let third = ("3".to_string(), "a (3).txt".to_string());
+		let first = ("1".to_string(), "a.txt".to_string());
+		assert_eq!(
+			names(display_names_with(left.clone(), &held)),
+			[third, first]
+		);
+
+		// A new file gets a free number, and one with another name on Drive that name.
+		left.push(file("4", "a.txt", "text/plain", "4"));
+		left[1].name = "b.txt".into();
+		let mut named: Vec<_> = names(display_names_with(left, &held));
+		named.sort();
+		let named: Vec<_> = named.iter().map(|(id, it)| (&id[..], &it[..])).collect();
+		assert_eq!(named, [("1", "a.txt"), ("3", "b.txt"), ("4", "a (2).txt")]);
 	}
 
 	#[test]

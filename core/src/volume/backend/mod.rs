@@ -4,10 +4,11 @@
 
 use async_trait::async_trait;
 use bytes::Bytes;
+use std::collections::HashMap;
 use std::fmt::Debug;
 use std::future::Future;
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use crate::ops::indexing::state::EntryKind;
@@ -67,6 +68,14 @@ pub trait VolumeBackend: Send + Sync + Debug {
 		))
 	}
 
+	/// Whether `copy` onto an existing file replaces it in one step.
+	///
+	/// Otherwise the caller has to put that file aside first: some services refuse the copy,
+	/// one adds a second file of the same name, and one deletes the old file before it starts.
+	fn copy_replaces(&self) -> bool {
+		false
+	}
+
 	/// Copies a file inside this backend without moving its bytes through the client.
 	async fn copy(&self, from: &Path, to: &Path) -> Result<(), VolumeError> {
 		let _ = (from, to);
@@ -86,7 +95,24 @@ pub trait VolumeBackend: Send + Sync + Debug {
 		))
 	}
 
+	/// Keeps the names of the items in the folder at `path` while the returned hold lives.
+	///
+	/// A service that lets several items share a name tells them apart by numbers, and those
+	/// follow the items that are left when one goes. A copy that moves such items one by one
+	/// would lose sight of the others. `known` are the names of an earlier hold, for a copy
+	/// that goes on. `None` when names never change by themselves.
+	async fn hold_names(
+		&self,
+		path: &Path,
+		known: &HeldNames,
+	) -> Result<Option<NameHold>, VolumeError> {
+		let _ = (path, known);
+		Ok(None)
+	}
+
 	/// Uploads a local file to `path`, replacing any file already there.
+	///
+	/// The old file stays readable until the new one is complete.
 	async fn write_from_file(&self, path: &Path, local: &Path) -> Result<u64, VolumeError> {
 		self.write_from_file_reporting(path, local, &|_| {}).await
 	}
@@ -118,7 +144,7 @@ pub trait VolumeBackend: Send + Sync + Debug {
 	///
 	/// The default reads in ranges of `TRANSFER_CHUNK_SIZE` so a large file never
 	/// sits in memory whole. The data goes to a sibling temporary file first, so a
-	/// failed download never leaves a truncated file under the final name. When
+	/// download that fails or is dropped leaves the old file and no truncated one. When
 	/// the service cannot be reached, each range is retried for up to
 	/// `TRANSFER_PATIENCE`, so a dropped connection continues where it stopped.
 	async fn read_to_file_reporting(
@@ -132,40 +158,31 @@ pub trait VolumeBackend: Send + Sync + Debug {
 		let size = retry_transient("read metadata", || self.metadata(path))
 			.await?
 			.size;
-		let partial = partial_download_path(local);
-		let mut file = tokio::fs::File::create(&partial).await?;
+		let (partial, mut file) = PartialFile::create(local)?;
 		let mut written = 0u64;
-		let result: Result<(), VolumeError> = async {
-			if size == 0 {
-				// Some services report no size for exported documents, so read whole.
-				let data = retry_transient("download", || self.read(path)).await?;
-				file.write_all(&data).await?;
-				written = data.len() as u64;
-				progress(written);
-			} else {
-				while written < size {
-					let end = (written + TRANSFER_CHUNK_SIZE).min(size);
-					let chunk =
-						retry_transient("download", || self.read_range(path, written..end)).await?;
-					if chunk.is_empty() {
-						break;
-					}
-					file.write_all(&chunk).await?;
-					written += chunk.len() as u64;
-					progress(written);
+		if size == 0 {
+			// Some services report no size for exported documents, so read whole.
+			let data = retry_transient("download", || self.read(path)).await?;
+			file.write_all(&data).await?;
+			written = data.len() as u64;
+			progress(written);
+		} else {
+			while written < size {
+				let end = (written + TRANSFER_CHUNK_SIZE).min(size);
+				let chunk =
+					retry_transient("download", || self.read_range(path, written..end)).await?;
+				if chunk.is_empty() {
+					break;
 				}
+				file.write_all(&chunk).await?;
+				written += chunk.len() as u64;
+				progress(written);
 			}
-			file.flush().await?;
-			file.sync_all().await?;
-			Ok(())
 		}
-		.await;
+		file.flush().await?;
+		file.sync_all().await?;
 		drop(file);
-		if let Err(error) = result {
-			let _ = tokio::fs::remove_file(&partial).await;
-			return Err(error);
-		}
-		tokio::fs::rename(&partial, local).await?;
+		tokio::fs::rename(&partial.0, local).await?;
 		Ok(written)
 	}
 
@@ -247,6 +264,80 @@ where
 			result => return result,
 		}
 	}
+}
+
+/// Names that a service gave to items by a number, by the id of the item.
+pub type HeldNames = HashMap<String, String>;
+
+/// Keeps the names of the items in one folder, see [`VolumeBackend::hold_names`].
+pub struct NameHold {
+	pub names: HeldNames,
+	release: Option<Box<dyn FnOnce() + Send + Sync>>,
+}
+
+impl NameHold {
+	pub fn new(names: HeldNames, release: impl FnOnce() + Send + Sync + 'static) -> Self {
+		Self {
+			names,
+			release: Some(Box::new(release)),
+		}
+	}
+}
+
+impl Drop for NameHold {
+	fn drop(&mut self) {
+		if let Some(release) = self.release.take() {
+			release();
+		}
+	}
+}
+
+/// The names in a path on a service. A service knows only `/`, while `Path::join` puts a `\`
+/// between two names on Windows.
+pub(crate) fn names_of(path: &str) -> Vec<&str> {
+	split_names(path, std::path::is_separator)
+}
+
+fn split_names(path: &str, is_separator: impl Fn(char) -> bool) -> Vec<&str> {
+	path.split(is_separator)
+		.filter(|name| !name.is_empty())
+		.collect()
+}
+
+/// The unfinished file of a download. It goes when this is dropped, wherever the download was,
+/// unless it was renamed into place.
+struct PartialFile(PathBuf);
+
+impl PartialFile {
+	fn create(target: &Path) -> std::io::Result<(Self, tokio::fs::File)> {
+		let partial = Self(partial_download_path(target));
+		// Not on the blocking pool, where the file would still be made after a cancel dropped
+		// the download, and nobody would remove it.
+		let file = std::fs::File::create(&partial.0)?;
+		Ok((partial, tokio::fs::File::from_std(file)))
+	}
+}
+
+impl Drop for PartialFile {
+	fn drop(&mut self) {
+		let _ = std::fs::remove_file(&self.0);
+	}
+}
+
+/// Copies a file on this device through a temporary sibling, so that a file that is there
+/// stays until the new one is whole.
+pub(crate) async fn copy_on_disk(
+	from: &Path,
+	to: &Path,
+	progress: ByteProgress<'_>,
+) -> Result<u64, VolumeError> {
+	let permissions = tokio::fs::metadata(from).await?.permissions();
+	let bytes = LocalBackend::new("")
+		.read_to_file_reporting(&std::path::absolute(from)?, to, progress)
+		.await?;
+	// Best effort, as some disks have none.
+	let _ = tokio::fs::set_permissions(to, permissions).await;
+	Ok(bytes)
 }
 
 /// Temporary sibling path a download writes to before it is renamed into place.
@@ -360,6 +451,25 @@ pub struct RawMetadata {
 	pub permissions: Option<u32>,
 	/// Content revision reported by the service, see `RawDirEntry::revision`.
 	pub revision: Option<String>,
+}
+
+#[cfg(test)]
+mod path_tests {
+	use super::split_names;
+
+	/// `Path::join` writes these on Windows. The test names the separators, so it runs anywhere.
+	#[test]
+	fn a_path_from_windows_has_the_same_names() {
+		let on_windows = |c| c == '/' || c == '\\';
+		for path in ["box\\deep\\a.txt", "/box/deep\\a.txt", "box/deep/a.txt"] {
+			assert_eq!(split_names(path, on_windows), ["box", "deep", "a.txt"]);
+		}
+		// Elsewhere a file can have this name.
+		assert_eq!(
+			split_names("box/a\\b.txt", |c| c == '/'),
+			["box", "a\\b.txt"]
+		);
+	}
 }
 
 #[cfg(test)]

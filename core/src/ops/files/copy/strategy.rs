@@ -1212,12 +1212,12 @@ impl std::fmt::Display for CopyInterrupted {
 
 impl std::error::Error for CopyInterrupted {}
 
-fn interrupted() -> std::io::Error {
+pub(super) fn interrupted() -> std::io::Error {
 	std::io::Error::new(std::io::ErrorKind::Interrupted, CopyInterrupted)
 }
 
 /// Waits for something from another device, and stops when the job is cancelled or paused.
-async fn unless_interrupted<T>(
+pub(super) async fn unless_interrupted<T>(
 	ctx: &JobContext<'_>,
 	wait: impl std::future::Future<Output = T>,
 ) -> std::io::Result<T> {
@@ -1227,6 +1227,15 @@ async fn unless_interrupted<T>(
 		() = ctx.interrupted() => Err(interrupted()),
 		done = wait => Ok(done),
 	}
+}
+
+/// Whether a transfer with a cloud volume stopped because the job was cancelled or paused.
+pub(super) fn is_stop(error: &crate::volume::VolumeError) -> bool {
+	matches!(
+		error,
+		crate::volume::VolumeError::Io(io)
+			if io.get_ref().is_some_and(|inner| inner.is::<CopyInterrupted>())
+	)
 }
 
 /// Whether a strategy stopped because the job was cancelled or paused.
