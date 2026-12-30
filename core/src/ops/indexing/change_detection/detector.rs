@@ -463,10 +463,12 @@ impl ChangeDetector {
 			.collect()
 	}
 
-	/// Folders below `root` that are empty and are not the ones that were indexed, although the
-	/// index has something in them. A disk that was mounted there left them behind, or somebody
-	/// deleted them and created them again.
-	pub(crate) fn replaced_by_empty(&self, root: &Path) -> Vec<PathBuf> {
+	/// Folders below `root` that a missing disk may have left behind. They are empty and are not
+	/// the ones that were indexed, although the index has something in them.
+	///
+	/// A folder that somebody moved or deleted and created again looks the same. It is none of these
+	/// when the indexed one, or something that was in it, is at another path in `found`.
+	pub(crate) fn left_behind(&self, root: &Path, found: &[DirEntry]) -> Vec<PathBuf> {
 		let is_replaced = |entry: &&DatabaseEntry| {
 			let Some(indexed) = entry.inode.filter(|inode| *inode != 0) else {
 				return false;
@@ -486,14 +488,43 @@ impl ChangeDetector {
 			.filter(is_replaced)
 			.map(|entry| entry.path.as_path())
 			.collect();
-		let inside = self.path_to_entry.keys().filter_map(|path| path.parent());
-		let mut found: Vec<_> = inside
-			.filter(|folder| replaced.contains(folder))
-			.map(Path::to_path_buf)
+		if replaced.is_empty() {
+			return Vec::new();
+		}
+
+		// Each replaced folder with its own entry and those below it.
+		let mut indexed: Vec<(&Path, &DatabaseEntry)> = Vec::new();
+		for entry in self.path_to_entry.values() {
+			let folder = entry.path.ancestors().find(|path| replaced.contains(path));
+			indexed.extend(folder.map(|folder| (folder, entry)));
+		}
+		let mut places: HashMap<u64, Vec<&DirEntry>> = HashMap::new();
+		for entry in found {
+			if let Some(inode) = entry.inode.filter(|inode| *inode != 0) {
+				places.entry(inode).or_default().push(entry);
+			}
+		}
+		let elsewhere = same_ones(indexed.iter().flat_map(|(_, entry)| {
+			let places = entry.inode.and_then(|inode| places.get(&inode));
+			let places = places.into_iter().flatten();
+			places
+				.filter(|place| place.path != entry.path)
+				.map(|place| (*entry, *place))
+		}));
+
+		let moved: HashSet<&Path> = indexed
+			.iter()
+			.filter(|(_, entry)| elsewhere.contains(&entry.id))
+			.map(|(folder, _)| *folder)
 			.collect();
-		found.sort();
-		found.dedup();
-		found
+		let mut left_behind: Vec<_> = indexed
+			.iter()
+			.filter(|(folder, entry)| entry.path != *folder && !moved.contains(folder))
+			.map(|(folder, _)| folder.to_path_buf())
+			.collect();
+		left_behind.sort();
+		left_behind.dedup();
+		left_behind
 	}
 
 	/// Stops the matching entries from being recognized as the old name of a moved file.

@@ -15,6 +15,7 @@ mod helpers;
 use std::{
 	collections::BTreeSet,
 	future::Future,
+	os::unix::fs::MetadataExt,
 	path::{Path, PathBuf},
 	process::Command,
 	time::Duration,
@@ -582,6 +583,17 @@ async fn a_disk_that_was_never_on_record_keeps_its_entries_while_it_is_away() ->
 		assert!(has_entry(db, "three").await?);
 		root_command(&["umount", arg(&point)])?;
 
+		// Every disk counts its inodes from the start, so a new file on this one can have the
+		// number of a file on the other. It is not that file, and tells nothing about the disk.
+		tokio::time::sleep(Duration::from_millis(1100)).await;
+		write(&root, &["twin.txt"])?;
+		db.execute_raw(Statement::from_sql_and_values(
+			DbBackend::Sqlite,
+			"UPDATE entries SET inode = ? WHERE name = 'three'",
+			[(root.join("twin.txt").metadata()?.ino() as i64).into()],
+		))
+		.await?;
+
 		let left_behind: &[&str] = match top_folder {
 			true => &["empty", "a stray file", "removed"],
 			// Nothing but its emptiness tells such a folder from one that was created again.
@@ -602,6 +614,8 @@ async fn a_disk_that_was_never_on_record_keeps_its_entries_while_it_is_away() ->
 					.with_context(|| format!("top: {top_folder}, {left_behind}, scan {scan}"))?;
 			}
 		}
+
+		assert!(has_entry(db, "twin").await?);
 
 		// The rest of the location goes on, and so does the disk when it is back.
 		std::fs::remove_dir_all(root.join("gone"))?;

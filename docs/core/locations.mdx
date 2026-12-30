@@ -361,7 +361,8 @@ to your other devices.
   folders update as usual. This also holds for a disk that was never on record. On ext4, FAT, exFAT,
   APFS, HFS+ and most FUSE programs the top folder of a disk has a number that no other folder has,
   so its entry tells that a disk was mounted there. For a disk with another format, WingDrive keeps the entries
-  while the folder left behind is there and is empty.
+  while the folder left behind is there and is empty, and the scan finds nothing of what was in it
+  somewhere else.
 - **The watcher never deletes the root of a location.** If you delete or rename the folder itself,
   the location stays and shows as unavailable. Remove the location to drop its index.
 - **When the disk returns**, WingDrive watches the location again and starts the
