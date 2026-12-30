@@ -86,6 +86,16 @@ describe("who may use a library", () => {
 		expect(screen.text()).toContain("Generate Pairing Code");
 	});
 
+	test("a device that every paired device covers is not shown without access, and one with \"nothing\" is", async () => {
+		now(managed({ every_paired_device: "editor", devices: [phone({ role: "manager" }), member("Desk"), member("Tablet")] }));
+		queries.set("access.devices", { data: [
+			device("Desk", { libraries: [library("Photos", { role: "editor", every_paired_device: "editor", manager_name: "Pocket" })] }),
+			device("Tablet", { choice: "nothing", libraries: [library("Photos", { manager_name: "Pocket" })] }),
+		] });
+		await show();
+		expect(screen.text()).toMatch(/Desk.*Can editEvery paired device has this here.*Tablet.*No access/);
+	});
+
 	test("a phone without networking does not call its devices unpaired", async () => {
 		queries.set("network.status", { data: { running: false } });
 		now(managed({ devices: [phone(), member("Desk", { paired: false })] }));

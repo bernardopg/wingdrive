@@ -5,7 +5,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { CaretRight, Clock } from "phosphor-react-native";
-import type { LibraryAccess, LibraryDevice } from "@wingdrive/ts-client/generated/types";
+import type { DeviceLibrary, LibraryAccess, LibraryDevice } from "@wingdrive/ts-client/generated/types";
 import { useCoreAction } from "../../client";
 import { AccessProblem } from "../../components/access/AccessProblem";
 import { Hint, LibraryCode, RolePicker } from "../../components/access/AccessParts";
@@ -14,12 +14,13 @@ import {
 	describeProblem,
 	libraryState,
 	lockedMessage,
+	originMessage,
 	roleText,
 	ROLES,
 	type GivenRole,
 	type LibraryState,
 } from "../../components/access/accessLogic";
-import { refreshAccess, useAccessRequests, useKeepAccess, useLibraryAccess } from "../../components/access/useAccess";
+import { refreshAccess, useAccessRequests, useDevicesAccess, useKeepAccess, useLibraryAccess } from "../../components/access/useAccess";
 import { deviceAccessHref } from "../../components/access/WaitingEntry";
 import { PairingPanel } from "../../components/PairingPanel";
 import { Card, SettingsToggle } from "../../components/primitive";
@@ -40,6 +41,7 @@ export function LibraryAccessScreen() {
 	const insets = useSafeAreaInsets();
 	const { id } = useLocalSearchParams<{ id: string }>();
 	const { data, error, refetch } = useLibraryAccess(id);
+	const { data: devices } = useDevicesAccess();
 	const networkRuns = useNetworkRuns();
 	const pull = usePullRefresh(async () => refetch());
 	const [pairing, setPairing] = useState(false);
@@ -90,6 +92,9 @@ export function LibraryAccessScreen() {
 				renderItem={({ item }) => (
 					<DeviceRow
 						device={item}
+						here={devices
+							?.find((device) => device.device_id === item.device_id)
+							?.libraries.find((library) => library.library_id === id)}
 						state={state ?? "alone"}
 						managerName={data?.manager_name ?? ""}
 						networkRuns={networkRuns}
@@ -243,6 +248,7 @@ function EveryPairedDevice({ access, state }: { access: LibraryAccess; state: Li
 
 function DeviceRow({
 	device,
+	here,
 	state,
 	managerName,
 	networkRuns,
@@ -250,6 +256,8 @@ function DeviceRow({
 	onPair,
 }: {
 	device: LibraryDevice;
+	/** What the device may do on this phone. The library itself names only what was given to each one. */
+	here: DeviceLibrary | undefined;
 	state: LibraryState;
 	managerName: string;
 	networkRuns: boolean;
@@ -259,7 +267,10 @@ function DeviceRow({
 	const colors = useColors();
 	const { t } = useTranslation("common");
 	const facts = useDeviceFacts()(device);
-	const { device_id: id, this_device: own, role } = device;
+	const { device_id: id, this_device: own } = device;
+	const decided = state === "here" && here ? here : undefined;
+	const role = decided ? decided.role : device.role;
+	const origin = decided && decided.given !== decided.role ? originMessage(decided) : null;
 	// Only the manager acts on a device, so only there its pairing matters.
 	const decides = state === "here" || state === "unnamed";
 	const unpaired = decides && networkRuns && !own && !!id && !device.paired;
@@ -278,6 +289,7 @@ function DeviceRow({
 			<Text className="text-ink text-base font-medium">{own ? `${device.name} · ${t("This phone")}` : device.name}</Text>
 			{!!facts && <Text className="text-ink-dull text-sm">{facts}</Text>}
 			{status && <Text className="text-ink mt-0.5">{status}</Text>}
+			{origin && <Text className="text-ink-dull text-sm">{t(origin.key, { ...origin.values })}</Text>}
 			{!id && <Text className="text-ink-dull text-sm">{t("It has access and has not joined yet.")}</Text>}
 			{unpaired && (
 				<Text className="text-ink-dull text-sm">
