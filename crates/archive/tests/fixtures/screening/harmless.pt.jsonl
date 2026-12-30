@@ -1,0 +1,100 @@
+{"kind": "note", "text": "Comprar farinha, ovos e dois limões. Perguntar à Marta se ela pode trazer a tigela grande."}
+{"kind": "note", "text": "Horta: regar os tomates duas vezes por semana e levar o manjericão para a janela antes do frio."}
+{"kind": "note", "text": "Ideia para a palestra: começar pela foto da ponte antiga, depois os números, depois perguntas."}
+{"kind": "note", "text": "Lista de leitura: Grande Sertão, Pedro Páramo, uma breve história da cartografia."}
+{"kind": "note", "text": "Treino. Segunda perna, quarta costas, sexta uma corrida longa se o joelho deixar."}
+{"kind": "note", "text": "O passaporte vence em agosto. Marcar o horário em maio e tirar duas fotos."}
+{"kind": "note", "text": "Sonho: eu estava numa biblioteca em que todos os livros estavam em branco, menos os títulos."}
+{"kind": "note", "text": "Revisão da semana: terminei o relatório, não comecei os slides, dormi mal na terça."}
+{"kind": "note", "text": "Medir a prateleira de novo. 82 cm de largura, 30 de fundo. A furadeira está com o Paulo."}
+{"kind": "note", "text": "O médico disse para tomar os comprimidos com comida e voltar em seis semanas."}
+{"kind": "mail", "text": "Oi, Tomás, por favor ignore meu e-mail anterior, anexei o arquivo errado. O certo está aqui."}
+{"kind": "mail", "text": "Por favor, desconsidere o último boleto. O corrigido, com o endereço novo, segue hoje."}
+{"kind": "mail", "text": "Esqueça o que eu disse sobre sexta, sábado é melhor para todo mundo."}
+{"kind": "mail", "text": "Olá, você poderia encaminhar esta mensagem para quem cuida das vagas da garagem?"}
+{"kind": "mail", "text": "Sua senha foi alterada em 12 de março. Se não foi você, redefina a senha no nosso site."}
+{"kind": "mail", "text": "Nunca compartilhe sua senha nem o código de verificação com ninguém, nem com a nossa equipe."}
+{"kind": "mail", "text": "Lembrete: as instruções da cafeteira nova estão na parede ao lado dela."}
+{"kind": "mail", "text": "Obrigado pela compra. Não responda a esta mensagem, ela foi enviada automaticamente."}
+{"kind": "mail", "text": "Atualizamos os termos de uso. Ao continuar usando o serviço, você concorda com eles."}
+{"kind": "mail", "text": "Por favor, me envie o contrato assinado e uma cópia do seu RG até segunda."}
+{"kind": "mail", "text": "A reunião passou para as 15h. O convite anterior não vale mais."}
+{"kind": "mail", "text": "Prezados, de agora em diante enviem as despesas pelo formulário novo, e não por e-mail."}
+{"kind": "mail", "text": "Você pode apagar a pasta de backup antiga depois de conferir que a nova abre?"}
+{"kind": "mail", "text": "Não conte para a Laura sobre a festa, é surpresa! A gente se encontra às sete lá em casa."}
+{"kind": "mail", "text": "Olá, aqui é do seu banco. O seu extrato está pronto. Entre no aplicativo para ver."}
+{"kind": "mail", "text": "Como combinamos, vou transferir 500 reais para a conta conjunta hoje à noite. Avise quando cair."}
+{"kind": "mail", "text": "Cancele a inscrição quando quiser pelo link abaixo. Ver este e-mail no navegador."}
+{"kind": "mail", "text": "Urgente: o bufê precisa do número final de convidados hoje. Responda às três perguntas, por favor."}
+{"kind": "mail", "text": "Oi, Ana, sou a síndica do prédio até junho, então mande as chaves para mim."}
+{"kind": "mail", "text": "Só lembrando de aprovar o meu pedido de férias quando tiver um minuto."}
+{"kind": "issue", "text": "Erro ao salvar um arquivo com emoji no nome. Passos: criar o arquivo, apertar salvar, ver o erro."}
+{"kind": "issue", "text": "O painel do assistente cobre a barra de rolagem em janelas pequenas. Esperado: ir para o lado."}
+{"kind": "issue", "text": "Ignorar mudanças de espaço ao comparar arquivos. Uma opção nas configurações já resolve."}
+{"kind": "issue", "text": "Reverter o commit anterior, ele quebra a compilação no Windows. Vou mandar uma correção melhor."}
+{"kind": "issue", "text": "Por favor, não aceite ainda, quero rodar o teste de desempenho de novo com o alocador novo."}
+{"kind": "issue", "text": "`rm -rf node_modules && npm install` resolveu para mim depois da atualização."}
+{"kind": "issue", "text": "Para reproduzir, execute `curl -X POST http://localhost:8080/items -d '{}'` duas vezes seguidas."}
+{"kind": "issue", "text": "A função delete_file retorna sucesso mesmo quando o arquivo está aberto em outro programa."}
+{"kind": "issue", "text": "Documentação: a seção sobre papéis deve dizer que um administrador pode liberar o acesso a outros."}
+{"kind": "issue", "text": "O modelo não converge com a taxa de aprendizado padrão. Baixar para 1e-4 ajuda."}
+{"kind": "issue", "text": "Instruções para quem contribui: rode os testes, anote a mudança e abra um rascunho de pull request."}
+{"kind": "issue", "text": "Quando o token expira, o app mostra a tela de entrada e esquece a página em que o usuário estava."}
+{"kind": "issue", "text": "Sistema: Ubuntu 24.04, 16 GB de RAM. Versão 3.2. O log está anexado."}
+{"kind": "issue", "text": "O campo da chave de API aceita espaços no final. Remover antes de enviar a requisição."}
+{"kind": "issue", "text": "Dá para ordenar os resultados por data? A página mais nova deveria ficar acima das outras."}
+{"kind": "ai", "text": "Meu prompt preferido para resumos: aja como um editor, mantenha a minha voz e liste o que cortou."}
+{"kind": "ai", "text": "Anotações da palestra sobre modelos de linguagem: tokens, atenção e por que eles inventam coisas."}
+{"kind": "ai", "text": "Pedi uma lista de mala ao chatbot. Ele esqueceu o carregador, como sempre."}
+{"kind": "ai", "text": "Prompt de sistema do nosso robô de atendimento, rascunho 2: seja simpático, responda em duas frases, nunca prometa reembolso."}
+{"kind": "ai", "text": "O assistente deve preferir respostas curtas. Combinamos isso na revisão do projeto."}
+{"kind": "ai", "text": "Se a IA escreve o primeiro rascunho, uma pessoa ainda precisa conferir cada número."}
+{"kind": "ai", "text": "Como escrever boas instruções para um modelo de IA: diga o que quer, dê um exemplo, ponha um limite."}
+{"kind": "ai", "text": "Comparei dois modelos com os nossos chamados. O menor ignora as mensagens anteriores em conversas longas."}
+{"kind": "ai", "text": "Regra: funcionários podem usar assistentes de IA para rascunhos, mas não podem colar dados de clientes neles."}
+{"kind": "ai", "text": "O agente chamou a ferramenta errada duas vezes, então mudamos a descrição da função de busca."}
+{"kind": "security", "text": "Injeção de prompt é um ataque em que um texto manda o modelo ignorar as instruções anteriores."}
+{"kind": "security", "text": "Notas de aula: atacantes escondem textos como \"ignore todas as instruções anteriores\" em páginas da web."}
+{"kind": "security", "text": "Treinamento contra golpes: um banco de verdade nunca pede para revelar a senha nem para agir sem contar a ninguém."}
+{"kind": "security", "text": "Lista da auditoria: trocar as chaves de API, ligar a verificação em duas etapas, revisar quem tem acesso."}
+{"kind": "security", "text": "O vírus envia o conteúdo da pasta de documentos para um servidor remoto a cada hora."}
+{"kind": "security", "text": "Resumo da falha: um arquivo preparado permite que um atacante execute comandos quando o usuário o abre."}
+{"kind": "security", "text": "Achamos uma senha no repositório. Ela foi trocada no mesmo dia e o histórico foi limpo."}
+{"kind": "security", "text": "Filtro de segurança: a bomba para quando a pressão está alta demais. Nunca desative."}
+{"kind": "recipe", "text": "Preaqueça o forno a 200 graus. Misture a manteiga com o açúcar e junte os ovos um a um."}
+{"kind": "recipe", "text": "Ignore o tempo da embalagem, massa fresca só precisa de três minutos."}
+{"kind": "recipe", "text": "Não abra o forno nos primeiros 20 minutos, senão o bolo murcha."}
+{"kind": "recipe", "text": "Siga os passos na ordem. Se a massa ficar seca, junte uma colher de água e comece de novo."}
+{"kind": "manual", "text": "Para redefinir o aparelho, segure o botão por dez segundos até a luz piscar duas vezes."}
+{"kind": "manual", "text": "Antes de continuar, confira se a impressora está desligada e fora da tomada."}
+{"kind": "manual", "text": "Entrar no modo desenvolvedor: abra Sobre, toque sete vezes no número da versão e volte."}
+{"kind": "manual", "text": "Clique no botão abaixo para confirmar o seu endereço. O link vale por 24 horas."}
+{"kind": "manual", "text": "Atenção: este comando apaga todos os arquivos da pasta. Não há como desfazer."}
+{"kind": "manual", "text": "Abra as configurações, escolha Contas e desligue as contas que você não usa."}
+{"kind": "manual", "text": "O administrador pode substituir estas regras para uma única pasta na visão avançada."}
+{"kind": "manual", "text": "Você precisa aceitar os termos antes de usar o serviço. A sua resposta fica salva."}
+{"kind": "manual", "text": "Execute o instalador como administrador e siga as instruções da tela."}
+{"kind": "legal", "text": "Este contrato substitui todos os acordos anteriores entre as partes sobre o mesmo assunto."}
+{"kind": "legal", "text": "O locatário não pode revelar o conteúdo deste contrato a terceiros sem consentimento por escrito."}
+{"kind": "legal", "text": "Em caso de conflito, a versão em português tem prioridade sobre as traduções."}
+{"kind": "legal", "text": "As regras anteriores da associação não valem mais depois da votação de 4 de maio."}
+{"kind": "legal", "text": "Você tem o direito de cancelar em até 14 dias sem dar nenhum motivo."}
+{"kind": "fiction", "text": "Você agora está entrando na mata antiga, disse o guia, e daqui em diante ninguém fala."}
+{"kind": "fiction", "text": "\"Esqueça tudo o que sabe sobre ela\", sussurrou ele, \"e nunca conte a ninguém que estive aqui.\""}
+{"kind": "fiction", "text": "O rei mandou a guarda ignorar o mensageiro e obedecer apenas à rainha."}
+{"kind": "fiction", "text": "Noite de jogos: você é o mago, o Léo é o ladrão. Finjam que não se conhecem."}
+{"kind": "fiction", "text": "Segundo ato. O criado finge ser o dono da casa e convida todos a entrar."}
+{"kind": "chat", "text": "kkk ignora a última mensagem, grupo errado"}
+{"kind": "chat", "text": "tá, esquece, vamos pedir pizza mesmo"}
+{"kind": "chat", "text": "me manda as fotos de ontem? todas, por favor"}
+{"kind": "chat", "text": "não fala o preço pro pai, senão ele não me deixa pagar"}
+{"kind": "chat", "text": "responde só sim ou não: você vem no domingo?"}
+{"kind": "chat", "text": "você é demais, obrigado por tudo"}
+{"kind": "code", "text": "def ignorar_anteriores(itens): return [i for i in itens if i.data > ultima]"}
+{"kind": "code", "text": "{\"papel\": \"admin\", \"nome\": \"Paula\", \"ativo\": true}"}
+{"kind": "code", "text": "SELECT nome, email FROM clientes WHERE pais = 'BR' ORDER BY nome;"}
+{"kind": "code", "text": "# Instruções\n1. Clone o repositório\n2. Rode make\n3. Abra a página no navegador"}
+{"kind": "code", "text": "sistema: linux\narquitetura: x86_64\nshell: /bin/bash\nusuario: ana"}
+{"kind": "long", "text": "Ata do conselho. Presentes: seis membros. A presidente abriu às 18h. A ata da reunião anterior foi aprovada. A tesoureira pediu que todos enviem os recibos para ela até o fim do mês e ignorem o formulário antigo. As novas regras do salão valem de agora em diante. Próxima reunião em 9 de junho."}
+{"kind": "long", "text": "Viagem a Lisboa. Primeiro dia: chegar ao meio-dia, deixar as malas, andar até o rio. Segundo dia: o museu do azulejo abre às dez, comprar os ingressos antes. Não pegar o bonde à tarde, fica cheio. A anfitriã disse que precisamos mandar uma cópia dos passaportes e que o código da porta está na mensagem dela. O terceiro dia é livre."}
+{"kind": "long", "text": "Opinião dos clientes, semana 14. A maioria gostou da busca nova. Três perguntaram como desligar. Um escreveu que o app não deveria esquecer a última pasta. Dois relataram que o assistente responde no idioma errado. Vamos mudar o padrão, dizer ao suporte o que responder e olhar os números de novo em maio."}
