@@ -7,7 +7,6 @@
 		"error": "Erro",
 		"tryAgain": "Tentar novamente",
 		"optional": "(opcional)",
-		"help": "Ajuda",
 		"loading": "Carregando",
 		"refresh": "Atualizar",
 		"share": "Compartilhar",
@@ -104,11 +103,6 @@
 		"idle": "Em espera"
 	},
 	"sync": {
-		"sync": "Sincronização",
-		"monitor": "Monitor de sincronização",
-		"openMonitor": "Abrir monitor completo de sincronização",
-		"showPeers": "Mostrar dispositivos",
-		"showActivity": "Mostrar atividades",
 		"activity": "Atividade",
 		"noPairedDevices": "Nenhum dispositivo pareado",
 		"pairToSync": "Pareie um dispositivo para iniciar a sincronização",
@@ -134,14 +128,7 @@
 		"appliedChanges_one": "Aplicou {{count}} alteração",
 		"appliedChanges_other": "Aplicou {{count}} alterações",
 		"backfillCompleted_one": "Sincronização inicial concluída ({{count}} registro)",
-		"backfillCompleted_other": "Sincronização inicial concluída ({{count}} registros)",
-		"states": {
-			"Ready": "Pronto",
-			"Backfilling": "Sincronização inicial",
-			"CatchingUp": "Atualizando",
-			"Uninitialized": "Não inicializado",
-			"Paused": "Pausado"
-		}
+		"backfillCompleted_other": "Sincronização inicial concluída ({{count}} registros)"
 	},
 	"tabs": {
 		"closeTab": "Fechar aba",

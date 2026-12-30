@@ -99,7 +99,6 @@
 	},
 	"sync": {
 		"title": "Monitor de sincronização",
-		"openFull": "Abrir monitor de sincronização completo",
 		"onlinePeers_one": "{{count}} dispositivo conectado",
 		"onlinePeers_other": "{{count}} dispositivos conectados",
 		"showPeers": "Mostrar dispositivos",

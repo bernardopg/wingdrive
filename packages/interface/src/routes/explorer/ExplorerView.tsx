@@ -44,7 +44,12 @@ import { ViewSettings, ViewSettingsPanel } from './ViewSettings';
 // xterm.js loads only when a terminal opens.
 const TerminalPanel = lazy(() => import('./terminal/TerminalPanel'));
 
-export function ExplorerView() {
+interface ExplorerViewProps {
+	/** The page is a search over the library: there is no folder to return to when the search is cleared. */
+	searchPage?: boolean;
+}
+
+export function ExplorerView({searchPage = false}: ExplorerViewProps) {
 	const {t} = useTranslation('explorer');
 	const {
 		inspectorVisible,
@@ -161,11 +166,13 @@ export function ExplorerView() {
 					searchTimerRef.current = null;
 					enterSearchMode(value);
 				}, SEARCH_DEBOUNCE_MS);
+			} else if (searchPage) {
+				enterSearchMode('');
 			} else if (mode.type === 'search') {
 				exitSearchMode();
 			}
 		},
-		[enterSearchMode, exitSearchMode, mode.type]
+		[enterSearchMode, exitSearchMode, mode.type, searchPage]
 	);
 
 	async function commitHistory() {
@@ -209,7 +216,8 @@ export function ExplorerView() {
 		searchTimerRef.current = null;
 		setSearchValue('');
 		exitSearchMode();
-	}, [exitSearchMode]);
+		if (searchPage) enterSearchMode('', 'library');
+	}, [enterSearchMode, exitSearchMode, searchPage]);
 
 	useEffect(() => {
 		client.on('library-changed', handleSearchClear);
@@ -370,6 +378,7 @@ export function ExplorerView() {
 							>
 								<div className="flex items-center gap-1">
 									<ExpandableSearchButton
+										defaultExpanded={searchPage}
 										onSubmit={() => void commitHistory()}
 										onExpandedChange={setSearchOpen}
 										placeholder={

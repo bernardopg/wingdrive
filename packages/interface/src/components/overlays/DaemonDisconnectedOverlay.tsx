@@ -200,12 +200,10 @@ export function DaemonDisconnectedOverlay({
 								</label>
 
 								<div className="flex items-center gap-2">
-					{canOpenLogsFolder ? (
+					{canOpenLogsFolder && (
 						<Button variant="gray" onClick={openLogsFolder}>
 							{t("daemon.openLogsFolder")}
 						</Button>
-					) : (
-						<Button variant="gray">{t("common.help")}</Button>
 					)}
 									<Button
 										onClick={startDaemon}

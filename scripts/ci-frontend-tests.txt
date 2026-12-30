@@ -128,6 +128,7 @@ packages/interface/src/components/modals/FileOperationModal.test.tsx
 packages/interface/src/routes/explorer/explorerViews.test.tsx
 packages/interface/src/routes/explorer/ViewSettings.test.tsx
 packages/interface/src/app.test.tsx
+packages/interface/src/router.test.ts
 packages/interface/src/routes/explorer/components/AddStorageModal.test.tsx
 packages/interface/src/routes/explorer/File/thumbnailVariant.test.ts
 packages/interface/src/components/QuickPreview/quickPreview.test.tsx

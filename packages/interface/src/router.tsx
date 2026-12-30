@@ -10,6 +10,7 @@ import {RedundancyDashboard} from './routes/redundancy';
 import {TrashView} from './routes/trash';
 import {AtRiskFiles} from './routes/redundancy/at-risk';
 import {CompareVolumes} from './routes/redundancy/compare';
+import {LibrarySearch} from './routes/search';
 import {SourcesHome} from './routes/sources';
 import {AdaptersScreen} from './routes/sources/Adapters';
 import {SourceDetail} from './routes/sources/SourceDetail';
@@ -64,6 +65,10 @@ export const explorerRoutes = [
 			{
 				path: 'recents',
 				element: <RecentsView />
+			},
+			{
+				path: 'search',
+				element: <LibrarySearch />
 			},
 			{
 				path: 'file-kinds',

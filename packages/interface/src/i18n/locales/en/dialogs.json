@@ -7,7 +7,6 @@
 		"error": "Error",
 		"tryAgain": "Try Again",
 		"optional": "(optional)",
-		"help": "Help",
 		"loading": "Loading",
 		"refresh": "Refresh",
 		"share": "Share",
@@ -104,11 +103,6 @@
 		"idle": "idle"
 	},
 	"sync": {
-		"sync": "Sync",
-		"monitor": "Sync Monitor",
-		"openMonitor": "Open full sync monitor",
-		"showPeers": "Show peers",
-		"showActivity": "Show activity feed",
 		"activity": "Activity",
 		"noPairedDevices": "No paired devices",
 		"pairToSync": "Pair a device to start syncing",
@@ -134,14 +128,7 @@
 		"appliedChanges_one": "Applied {{count}} changes",
 		"appliedChanges_other": "Applied {{count}} changes",
 		"backfillCompleted_one": "Backfill completed ({{count}} records)",
-		"backfillCompleted_other": "Backfill completed ({{count}} records)",
-		"states": {
-			"Ready": "Ready",
-			"Backfilling": "Backfilling",
-			"CatchingUp": "CatchingUp",
-			"Uninitialized": "Uninitialized",
-			"Paused": "Paused"
-		}
+		"backfillCompleted_other": "Backfill completed ({{count}} records)"
 	},
 	"tabs": {
 		"closeTab": "Close Tab",

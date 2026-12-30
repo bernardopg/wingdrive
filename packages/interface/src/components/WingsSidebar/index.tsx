@@ -140,7 +140,6 @@ function SortableFolderTree({id}: {id: string}) {
 const SyncButton = memo(function SyncButton() {
 const {t} = useTranslation('navigation');
 	const popover = usePopover();
-	const navigate = useSidebarNavigate();
 	const [showActivityFeed, setShowActivityFeed] = useState(false);
 	const {onlinePeerCount, isSyncing} = useSyncCount();
 	const sync = useSyncMonitor();
@@ -202,12 +201,6 @@ const {t} = useTranslation('navigation');
 								{t('sync.onlinePeers', {count: onlinePeerCount})}
 							</span>
 						)}
-
-						<CircleButton
-							icon={ArrowsOut}
-							onClick={() => navigate('/sync')}
-							title={t('sync.openFull')}
-						/>
 
 						<CircleButton
 							icon={FunnelSimple}

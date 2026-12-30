@@ -99,7 +99,6 @@
 	},
 	"sync": {
 		"title": "Sync Monitor",
-		"openFull": "Open full sync monitor",
 		"onlinePeers_one": "{{count}} peer online",
 		"onlinePeers_other": "{{count}} peers online",
 		"showPeers": "Show peers",
