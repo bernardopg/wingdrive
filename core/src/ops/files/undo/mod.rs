@@ -148,7 +148,7 @@ async fn reverse(effect: &Effect, data_dir: &Path) -> Result<(), String> {
 				if !same_entry(from, to).await {
 					return Err(format!("{} is taken again", from.display()));
 				}
-				return tokio::fs::rename(to, from)
+				return crate::ops::files::copy::strategy::rename_item(to, from)
 					.await
 					.map_err(|error| error.to_string());
 			}
