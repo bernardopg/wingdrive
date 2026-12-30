@@ -11,6 +11,7 @@ import {
 	waitForText,
 	type Answer
 } from '../../__tests__/harness';
+import {deviceAccess, DEVICES} from '../../__tests__/accessFixtures';
 import {deviceFixture} from '../../__tests__/fixtures';
 import {afterEach, describe, expect, test} from 'bun:test';
 import type {Device} from '@wingdrive/ts-client';
@@ -90,6 +91,15 @@ describe('device actions', () => {
 		const {menus} = await openMenu();
 		await menus.choose('Browse files');
 		expect(browsed).toEqual(['phone']);
+	});
+
+	test('opens the page that says what the device may see, and the button gets the focus back', async () => {
+		const {menus} = await openMenu({}, {[DEVICES]: [deviceAccess()]});
+		await menus.choose('What may this device see?');
+		await waitForText('Choose what Phone may see on this computer.');
+		await click(button('Not now'));
+		await waitFor(() => !document.querySelector('[role=dialog]'), 'the page to close');
+		await waitFor(() => document.activeElement?.getAttribute('aria-label') === 'Actions for Phone', 'the focus on the button');
 	});
 
 	test('sends the picked files', async () => {

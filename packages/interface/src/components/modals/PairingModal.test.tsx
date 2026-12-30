@@ -139,6 +139,17 @@ describe('the question at the end of a pairing', () => {
 		expect(seenQuestions.has(`device:${PHONE}`)).toBe(true);
 	});
 
+	test('gives the focus back to the button that opened it', async () => {
+		const opener = document.createElement('button');
+		document.body.append(opener);
+		opener.focus();
+		const daemon = fakeDaemon({'query:network.pair.status': {sessions: []}});
+		const view = await mount(<PairingModal isOpen onClose={() => {}} />, {daemon});
+		await waitFor(() => document.activeElement?.closest('[role=dialog]'), 'the focus in the dialog');
+		await view.rerender(<PairingModal isOpen={false} onClose={() => {}} />);
+		await waitFor(() => document.activeElement === opener, 'the focus on the button');
+	});
+
 	test('waits for a device that the core does not list yet', async () => {
 		const {daemon} = await pair('join', {[DEVICES]: []});
 		await waitForText('What may this device see?');
