@@ -1,9 +1,14 @@
-import { describe, expect, test } from "bun:test";
+import { act } from "react";
+import { afterEach, describe, expect, test } from "bun:test";
 import type { ExtendedJobListItem, LibraryStatistics, Volume } from "@wingdrive/ts-client";
+import type { LibraryAccess } from "@wingdrive/ts-client/generated/types";
+import { libraryAccess, request, wantsToManage } from "../../__fixtures__/access";
 import { router, screen } from "../../__fixtures__/screenTest";
-import { jobControls, jobsData, registerScreenTest, queries, queryNormalized } from "../../__fixtures__/screenClient";
+import { coreQuery, jobControls, jobsData, registerScreenTest, queries, queryNormalized } from "../../__fixtures__/screenClient";
+import { useAccessStore } from "../../stores/access";
 
 registerScreenTest();
+afterEach(() => useAccessStore.setState({ quiet: [], asked: [], later: [] }));
 
 const { default: OverviewRoute } = await import("../../app/(drawer)/(tabs)/overview");
 
@@ -71,6 +76,38 @@ describe("Overview screen", () => {
 		expect(router.push).toHaveBeenLastCalledWith("/jobs");
 		await screen.press("Add Storage");
 		expect(router.navigate).toHaveBeenLastCalledWith("/browse");
+	});
+
+	test("shows one entry for everything that waits, and none when nothing does", async () => {
+		const show = async (...libraries: LibraryAccess[]) => {
+			queries.set("libraries.info", { data: { name: "Field notes", statistics } });
+			queries.set("libraries.list", { data: libraries.map(({ library_id, library_name }) => ({ id: library_id, name: library_name })) });
+			coreQuery.mockImplementation(async (_method, input) =>
+				libraries.find(({ library_id }) => library_id === (input as { library_id: string }).library_id));
+			await screen.render(<OverviewRoute />);
+		};
+		const until = async (text: string) => {
+			for (const deadline = Date.now() + 2000; !screen.text().includes(text); await act(async () => Bun.sleep(1))) {
+				if (Date.now() > deadline) throw new Error(`Not shown: ${text}`);
+			}
+		};
+		await show();
+		expect(screen.text()).not.toContain("Waiting for");
+
+		await show(libraryAccess("Work", { manager_name: "Desk" }));
+		await until("Waiting for another deviceWork: Desk has to confirm this phone");
+		await show(libraryAccess("Work", { manager_name: "Desk" }), libraryAccess("Photos"));
+		await until("Waiting for your answerPhotos: who manages this library? and 1 more");
+		await screen.press("Waiting for your answer");
+		expect(router.push).toHaveBeenLastCalledWith({ pathname: "/library-access", params: { id: "photos" } });
+
+		// Questions that were put aside come back, the ones of other devices before the libraries.
+		useAccessStore.setState({ quiet: ["server"], later: ["1"] });
+		queries.set("access.requests", { data: [wantsToManage("1"), request("2", { type: "look" }, "Server")] });
+		await show();
+		await until("Waiting for your answerDesk wants to manage Photos and 1 more");
+		await screen.press("Waiting for your answer");
+		expect(useAccessStore.getState()).toMatchObject({ quiet: [], asked: ["server"], later: [] });
 	});
 
 	test("shows job targets and sends pause, resume and cancel to the correct jobs", async () => {

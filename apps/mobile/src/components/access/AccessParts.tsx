@@ -26,7 +26,7 @@ export function OptionRow({
 	return (
 		<Pressable
 			accessibilityRole="radio"
-			accessibilityLabel={`${label}. ${description}`}
+			accessibilityLabel={`${label.replace(/\.$/, "")}. ${description}`}
 			accessibilityState={{ checked: selected, disabled }}
 			disabled={disabled}
 			onPress={onPress}

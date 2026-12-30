@@ -105,18 +105,24 @@ export function changeAppState(state: AppStateStatus) {
 	});
 }
 
-function FlatList<T>({ data, keyExtractor, renderItem, ListEmptyComponent, onRefresh }: {
+function FlatList<T>({ data, keyExtractor, renderItem, ListHeaderComponent, ListEmptyComponent, ListFooterComponent, refreshControl, onRefresh }: {
 	data?: readonly T[];
 	keyExtractor: (item: T, index: number) => string;
 	renderItem: (row: { item: T; index: number }) => ReactNode;
+	ListHeaderComponent?: ReactNode;
 	ListEmptyComponent?: ReactNode;
+	ListFooterComponent?: ReactNode;
+	refreshControl?: ReactNode;
 	onRefresh?: () => void;
 }) {
 	return <div>
 		{onRefresh && <button onClick={onRefresh}>Refresh</button>}
+		{refreshControl}
+		{ListHeaderComponent}
 		{data?.length
 			? data.map((item, index) => <div key={keyExtractor(item, index)}>{renderItem({ item, index })}</div>)
 			: ListEmptyComponent}
+		{ListFooterComponent}
 	</div>;
 }
 

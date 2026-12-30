@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { DeviceHealth, WingdropPeer } from "@wingdrive/ts-client";
 import { alert, router, screen, setRouteParams } from "../../__fixtures__/screenTest";
 import { mutateAsync, queries, registerScreenTest } from "../../__fixtures__/screenClient";
+import { device, library } from "../../__fixtures__/access";
 import { drop, sentTo } from "../../__fixtures__/wingdrop";
 import { useWingdropStore } from "../../stores/wingdrop";
 
@@ -98,12 +99,59 @@ describe("Device details", () => {
 		expect(screen.text()).toContain("Generate Pairing Code");
 	});
 
+	test("shows what the device may see, where each role comes from, and leads to the choice", async () => {
+		const libraries = [
+			library("Photos", { role: "editor", given: "editor", manager_name: "My phone" }),
+			library("Papers"),
+			library("Home", { role: "viewer", every_paired_device: "viewer", can_change: false, manager_name: "NAS" }),
+		];
+		queries.set("access.devices", { data: [device("Desk", { choice: "chosen", libraries })] });
+		await show();
+		const text = screen.text();
+		for (const part of ["What may this device see?", "Only what I choose", "PhotosCan editYou chose this", "HomeCan viewEvery paired device has this here"]) {
+			expect(text).toContain(part);
+		}
+		expect(text).not.toContain("Papers");
+		await screen.press("Change");
+		expect(router.push).toHaveBeenCalledWith({ pathname: "/device-access", params: { id: "desk" } });
+	});
+
+	test("a device without an answer waits for one, and a long list is cut", async () => {
+		queries.set("access.devices", { data: [device("Desk", { introduced: true })] });
+		await show();
+		expect(screen.text()).toContain("Waiting for your answer");
+		expect(screen.text()).toContain("Another device introduced it. It sees nothing before you answer.");
+		expect(screen.button("Choose what it sees")).toBeDefined();
+		const libraries = Array.from({ length: 7 }, (_, index) => library(`Library ${index}`, { role: "viewer", given: "viewer" }));
+		queries.set("access.devices", { data: [device("Desk", { choice: "chosen", libraries })] });
+		await show();
+		expect(screen.text()).toContain("Library 4");
+		expect(screen.text()).not.toContain("Library 5");
+		expect(screen.text()).toContain("and 2 more");
+	});
+
+	test("tells an older core and a phone without networking apart from a device that sees nothing", async () => {
+		await show();
+		expect(screen.text()).toContain("What may this device see?Loading");
+		queries.set("access.devices", { error: new Error("Unknown method: query:access.devices") });
+		await show();
+		expect(screen.text()).toContain("WingDrive needs an update before it can show who may see what.");
+		queries.set("access.devices", { error: new Error("Internal error: Networking not initialized") });
+		await show();
+		expect(screen.text()).toContain("Networking is off on this phone.");
+		expect(screen.text()).not.toContain("It sees no library now.");
+		queries.set("access.devices", { data: [device("Desk", { choice: "nothing" })] });
+		await show();
+		expect(screen.text()).toContain("Nothing, only Wingdrop");
+		expect(screen.text()).toContain("It sees no library now.");
+	});
+
 	test("this phone has no peer operations and shows its own network state", async () => {
 		setRouteParams({ id: "phone" });
 		queries.set("network.status", { data: { running: false } });
 		await show();
 		expect(screen.statuses()[0]).toEqual({ severity: "error", label: "P2P is on but not running. Restart the app." });
-		for (const text of ["Send files", "Unpair", SWITCH]) expect(screen.text()).not.toContain(text);
+		for (const text of ["Send files", "Unpair", SWITCH, "What may this device see?"]) expect(screen.text()).not.toContain(text);
 		expect(screen.text()).toContain("Browse files");
 	});
 

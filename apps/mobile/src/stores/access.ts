@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { asyncStorageAdapter } from "./storage";
 
 interface AccessStore {
 	/** The person heard which devices lost their access through the update. Kept, so it is said once per phone. */
@@ -53,7 +53,7 @@ export const useAccessStore = create<AccessStore>()(
 		}),
 		{
 			name: "wingdrive-access",
-			storage: createJSONStorage(() => AsyncStorage),
+			storage: createJSONStorage(() => asyncStorageAdapter),
 			partialize: ({ told, quiet }) => ({ told, quiet }),
 		},
 	),

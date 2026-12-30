@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { alert, copyText, failCameraMount, requestCamera, scanQR, screen } from "../__fixtures__/screenTest";
 import { registerScreenTest, mutate, mutations, queries, reset } from "../__fixtures__/screenClient";
+import { useAccessStore } from "../stores/access";
 
 registerScreenTest();
 
@@ -8,9 +9,11 @@ const { PairingPanel } = await import("./PairingPanel");
 const code = "brave-lion-sunset-river-eagle-mountain";
 const qr = JSON.stringify({ words: code, node_id: "remote-node" });
 const close = mock<() => void>();
+const asked = () => useAccessStore.getState().asked;
 
 beforeEach(() => {
 	close.mockClear();
+	useAccessStore.setState({ quiet: ["desk", "tablet"], asked: [] });
 });
 
 describe("pairing panel", () => {
@@ -33,6 +36,26 @@ describe("pairing panel", () => {
 		expect(reset.mock.calls).toEqual([["network.pair.generate"], ["network.pair.join"]]);
 		expect(screen.text()).toContain("Enter pairing code");
 		expect(close).not.toHaveBeenCalled();
+	});
+
+	test("ends with the question about the new device, on both sides of the pairing", async () => {
+		await screen.render(<PairingPanel isOpen initialMode="join" onClose={close} />);
+		expect(asked()).toEqual([]);
+		mutations.set("network.pair.join", { isSuccess: true, data: { paired_device_id: "desk", device_name: "Desk" } });
+		await screen.render(<PairingPanel isOpen initialMode="join" onClose={close} />);
+		expect(asked()).toEqual(["desk"]);
+		await screen.unmount();
+
+		mutations.clear();
+		queries.set("network.pair.status", { data: { sessions: [{ id: "s", state: "Authenticating", remote_device_id: "tablet" }] } });
+		await screen.render(<PairingPanel isOpen onClose={close} />);
+		expect(asked()).toEqual(["desk"]);
+		queries.set("network.pair.status", { data: { sessions: [{ id: "s", state: "Completed", remote_device_id: "tablet" }] } });
+		await screen.render(<PairingPanel isOpen onClose={close} />);
+		// The status is read every second. The person is asked once.
+		await screen.render(<PairingPanel isOpen onClose={close} />);
+		expect(asked()).toEqual(["desk", "tablet"]);
+		expect(useAccessStore.getState().quiet).toEqual([]);
 	});
 
 	test("trims the optional node ID on manual submission and displays a failed join", async () => {

@@ -242,9 +242,6 @@ export const canConfirm = (device: LibraryDevice): device is LibraryDevice & { d
 /** The core has no `access.*` operations. */
 export const needsUpdate = (error: unknown) => /Unknown (method|core query|core action)/i.test(textOf(error));
 
-/** Without networking the core knows no paired device. */
-export const isOffline = (error: unknown) => /Networking not initialized/i.test(textOf(error));
-
 const textOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const PROBLEMS: readonly [RegExp, string][] = [
