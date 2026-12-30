@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useRef, type ReactNode } from "react";
-import { Alert, AppState, Modal, Platform } from "react-native";
-import { FullWindowOverlay } from "react-native-screens";
+import { useCallback, useEffect, useRef } from "react";
+import { Alert, AppState } from "react-native";
 import { useRouter } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -9,7 +8,9 @@ import type { Event } from "@wingdrive/ts-client/generated/types";
 import { WingMobileCore } from "wing-mobile-core";
 import { useCoreAction, useCoreQuery, useWingDriveClient } from "../../client";
 import { useJobs } from "../../hooks/useJobs";
+import { useQuestionTurn } from "../../stores/questions";
 import { useWingdropStore } from "../../stores/wingdrop";
+import { QuestionOverlay } from "../QuestionSheet";
 import { discardAllStages, discardStage } from "./pickedFiles";
 import { INCOMING_QUERY_KEY, PEERS_QUERY_KEY, useWingdropIncoming } from "./useWingdropIncoming";
 import { HISTORY_QUERY_KEY } from "./useWingdropHistory";
@@ -25,16 +26,6 @@ import {
 } from "./wingdropLogic";
 import { WingdropNotice } from "./WingdropNotice";
 import { WingdropOfferSheet } from "./WingdropOfferSheet";
-
-/** Above every screen. On iOS a second `Modal` cannot open over one that is already presented. */
-function Overlay({ onBack, children }: { onBack: () => void; children: ReactNode }) {
-	if (Platform.OS === "ios") return <FullWindowOverlay>{children}</FullWindowOverlay>;
-	return (
-		<Modal transparent animationType="fade" onRequestClose={onBack}>
-			{children}
-		</Modal>
-	);
-}
 
 /** The paired devices with their state, for every screen that shows them. */
 const PAIRED_QUERY_KEY = ["core", "network.devices.list"];
@@ -226,6 +217,8 @@ export function WingdropGate() {
 	}, [jobs, jobsError, jobsLoading]);
 
 	const prompt = offerToPrompt(drops, snoozed);
+	// Waits while another question is on screen, and is not covered by one that comes later.
+	const turn = useQuestionTurn("wingdrop", prompt ? [prompt.offer.id] : []);
 	const answer = async (dropId: string, accept: boolean) => {
 		try {
 			await respond({ drop_id: dropId, accept });
@@ -250,8 +243,8 @@ export function WingdropGate() {
 					}}
 				/>
 			)}
-			{prompt && (
-				<Overlay onBack={() => useWingdropStore.getState().snooze(prompt.offer.id)}>
+			{prompt && turn === prompt.offer.id && (
+				<QuestionOverlay onBack={() => useWingdropStore.getState().snooze(prompt.offer.id)}>
 					<WingdropOfferSheet
 						key={prompt.offer.id}
 						offer={prompt.offer}
@@ -259,7 +252,7 @@ export function WingdropGate() {
 						onAnswer={(accept) => answer(prompt.offer.id, accept)}
 						onLater={() => useWingdropStore.getState().snooze(prompt.offer.id)}
 					/>
-				</Overlay>
+				</QuestionOverlay>
 			)}
 		</>
 	);
