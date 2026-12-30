@@ -22,7 +22,10 @@ use tokio::time::{Duration, Instant};
 use uuid::Uuid;
 use wing_core::{
 	domain::addressing::WingPath,
-	infra::{db::entities::location, sync::Syncable},
+	infra::{
+		db::entities::location,
+		sync::{registry, Syncable},
+	},
 	library::Library,
 	location::LocationManager,
 	ops::indexing::{IndexMode, IndexerJob},
@@ -198,6 +201,46 @@ async fn a_peer_gets_one_tree_and_keeps_the_inner_part() -> Result<()> {
 	assert!(same_on_both(&harness, "last location removed")
 		.await?
 		.is_empty());
+	Ok(())
+}
+
+/// A change that comes live and a catch-up can store two entries of one tree at the same time.
+/// Each copies its place in the tree from the folder above it, which must have one all the time.
+#[tokio::test]
+async fn entries_stored_at_the_same_time_keep_their_place_in_the_tree() -> Result<()> {
+	use wing_core::infra::db::entities::entry;
+
+	let harness = TwoDeviceHarnessBuilder::new("nested_locations_same_time")
+		.await?
+		.build()
+		.await?;
+	let files = fixture()?;
+	harness
+		.add_and_index_location_alice(files.path().to_str().unwrap(), "both at once")
+		.await?;
+	let expected = same_on_both(&harness, "location").await?;
+
+	let alice = harness.library_alice.db().conn();
+	let owner = Some(harness.device_alice_id);
+	let entries = entry::Model::query_for_sync(owner, None, None, 100, alice).await?;
+	let folder = |name: &str| {
+		let ends = |(uuid, _, _): &&(Uuid, _, _)| {
+			let path = expected[uuid].1.as_deref();
+			path.is_some_and(|path| Path::new(path).ends_with(name))
+		};
+		entries.records.iter().find(ends).context("no such folder")
+	};
+	let (above, below) = (&folder("work")?.1, &folder("deep")?.1);
+	let bob = harness.library_bob.db().conn();
+	for round in 0..300 {
+		let store = |data: &serde_json::Value| {
+			registry::apply_state_change("entry", data.clone(), std::sync::Arc::new(bob.clone()))
+		};
+		let (above, below) = tokio::join!(store(above), store(below));
+		above?;
+		below?;
+		assert_eq!(tree(bob).await?, expected, "round {round}");
+	}
 	Ok(())
 }
 

@@ -441,13 +441,7 @@ impl Model {
 			return Ok(());
 		}
 
-		// Check if entry already exists by UUID
 		use sea_orm::{ActiveValue::NotSet, ColumnTrait, EntityTrait, QueryFilter, Set};
-
-		let existing = Entity::find()
-			.filter(Column::Uuid.eq(Some(entry_uuid)))
-			.one(db)
-			.await?;
 
 		// Extract all fields needed for upsert
 		let name: String =
@@ -503,12 +497,23 @@ impl Model {
 			}
 		}
 
+		// The row and its place in the tree are one write. A live change and a catch-up can store
+		// two entries at the same time, and each copies its place from the folder above it: from a
+		// folder that has none for a moment it would copy nothing.
+		let txn = crate::infra::db::begin_write(db).await?;
+
+		// Check if entry already exists by UUID
+		let existing = Entity::find()
+			.filter(Column::Uuid.eq(Some(entry_uuid)))
+			.one(&txn)
+			.await?;
+
 		// A row without a UUID is the file that the owner has under this name. Nothing else could
 		// ever name that row, so a file that is new here takes it over.
 		let holder = match (EntryKind::from(kind), parent_id) {
 			(EntryKind::File, Some(parent_id)) => {
 				Self::name_holder(entry_uuid, parent_id, &name, extension.as_deref())
-					.one(db)
+					.one(&txn)
 					.await?
 			}
 			_ => None,
@@ -552,21 +557,15 @@ impl Model {
 			parent_id: Set(parent_id),
 			volume_id: Set(volume_id),
 		};
-		let entry_id = match holder {
-			None => active.save(db).await?.id.unwrap(),
-			Some(holder) => {
-				let txn = crate::infra::db::begin_write(db).await?;
-				match &active.id {
-					Set(entry_id) if holder.uuid.is_none() => {
-						Self::absorb(holder.id, *entry_id, &txn).await?
-					}
-					_ => Self::set_aside(holder.id, &txn).await?,
+		if let Some(holder) = holder {
+			match &active.id {
+				Set(entry_id) if holder.uuid.is_none() => {
+					Self::absorb(holder.id, *entry_id, &txn).await?
 				}
-				let entry_id = active.save(&txn).await?.id.unwrap();
-				txn.commit().await?;
-				entry_id
+				_ => Self::set_aside(holder.id, &txn).await?,
 			}
-		};
+		}
+		let entry_id = active.save(&txn).await?.id.unwrap();
 
 		// Rebuild entry_closure for this synced entry, unless we're inside a
 		// backfill apply loop — in that case the post_backfill_rebuild hook
@@ -575,13 +574,12 @@ impl Model {
 			if moved {
 				// The rows below came with the old parent; they move along, or a location
 				// joined to an outer one would still look empty from there.
-				let txn = crate::infra::db::begin_write(db).await?;
 				crate::location::nesting::relink(&txn, entry_id, parent_id).await?;
-				txn.commit().await?;
 			} else {
-				Self::rebuild_entry_closure(entry_id, parent_id, db).await?;
+				Self::rebuild_entry_closure(entry_id, parent_id, &txn).await?;
 			}
 		}
+		txn.commit().await?;
 
 		// If this is a directory, create or update its entry in the directory_paths table
 		if EntryKind::from(kind) == EntryKind::Directory {
@@ -693,12 +691,12 @@ impl Model {
 	/// This is critical for maintaining the closure table when entries are synced.
 	/// Without this, synced entries only have self-references and cannot be queried
 	/// for descendants, which breaks subtree operations and location scoping.
-	async fn rebuild_entry_closure(
+	async fn rebuild_entry_closure<C: ConnectionTrait>(
 		entry_id: i32,
 		parent_id: Option<i32>,
-		db: &DatabaseConnection,
+		db: &C,
 	) -> Result<(), sea_orm::DbErr> {
-		use sea_orm::{ConnectionTrait, Set};
+		use sea_orm::Set;
 
 		// Delete existing closure records for this entry (as descendant)
 		// This ensures we don't have stale relationships if parent changed
