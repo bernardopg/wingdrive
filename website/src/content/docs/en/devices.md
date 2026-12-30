@@ -108,6 +108,10 @@ wing access grant "Tablet" --library Photos --role viewer
 wing access revoke "Tablet"                 # nothing, only Wingdrop
 ```
 
+On the phone, WingDrive asks **What may this device see?** when a pairing ends. Choose **Everything. This is my device.**, **Only what I choose** or **Nothing, only Wingdrop**. If you close the question, the device gets nothing more. You can change the answer later in the details of the device on the **Network** tab. **Settings → Library → Who may use this library** shows who manages the library and which devices use it.
+
+A device keeps what it already copied, also after you take its access back.
+
 A **viewer** reads. An **editor** also adds, changes and deletes. Sharing a library with a device makes it an editor.
 
 ### After an update from version 3.20 or older
@@ -120,6 +124,8 @@ A library that is on several devices waits for two answers. Until then the devic
 If you closed a question, you find it under **Waiting for your answer** in the sidebar. A device that is not paired with the first computer has to be paired first.
 
 A server without a screen answers with commands. On the computer that manages the library, run `wing access manage <library> --all`. On each of the others, compare the code and run `wing access accept`.
+
+A phone needs no command line for this. When a computer wants to manage the library, the phone shows its name and twelve digits. Accept only when the computer shows the same digits. To manage the library on the phone instead, open **Waiting for your answer** on the overview, choose **Manage it on this phone** and select the devices that are yours. Your files stay readable on the phone while the library waits. A computer that is often on is the better manager: if the only manager breaks or is lost, the access stays as it is and nobody can change it.
 
 ## Library sync
 

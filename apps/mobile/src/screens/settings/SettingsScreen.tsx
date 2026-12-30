@@ -20,6 +20,7 @@ import type { LanguageChoice } from "../../i18n/language";
 import { usePreferencesStore } from "../../stores/preferences";
 import { backgroundSyncHints } from "../../hooks/backgroundSync";
 import { useBackgroundSync } from "../../hooks/useBackgroundSync";
+import { LibraryAccessLink } from "../../components/access/LibraryAccessLink";
 import { SettingsGroup, SettingsLink, SettingsOption, SettingsRow, SettingsToggle } from "../../components/primitive";
 import { RenameDialog } from "../../components/RenameDialog";
 
@@ -223,6 +224,7 @@ export function SettingsScreen() {
 						description={libraryInfo.data?.name ?? "…"}
 						onPress={() => libraryInfo.data && setRenaming({ libraryId })}
 					/>
+					<LibraryAccessLink libraryId={libraryId} />
 					<SettingsToggle
 						label="Generate thumbnails"
 						value={library?.generate_thumbnails ?? false}

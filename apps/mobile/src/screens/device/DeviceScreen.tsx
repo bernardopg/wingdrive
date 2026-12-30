@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { ArrowLeft, FolderOpen, PaperPlaneTilt } from "phosphor-react-native";
 import { getDeviceIcon, type ConnectionMethod, type Volume } from "@wingdrive/ts-client";
 import { formatTimeAgo } from "../../components/jobLogic";
+import { DeviceAccessCard } from "../../components/access/DeviceAccessCard";
 import { PairingPanel } from "../../components/PairingPanel";
 import { Button, Card, SettingsGroup } from "../../components/primitive";
 import { QueryError } from "../../components/QueryError";
@@ -202,6 +203,8 @@ function DeviceProfile({
 					<TrustToggle peer={peer.wingdrop} config={phone.config?.wingdrop} />
 				</SettingsGroup>
 			)}
+
+			{peer.isPaired && !peer.isCurrent && <DeviceAccessCard deviceId={peer.id} />}
 
 			<DeviceInfo peer={peer} volumes={volumes} />
 
