@@ -7,7 +7,10 @@
 //! - Moved entries (same inode, different path)
 //! - Deleted entries (in database but not on disk)
 
-use super::{identity::is_same_folder, types::Change};
+use super::{
+	identity::{is_same_file, is_same_folder},
+	types::Change,
+};
 use crate::infra::job::prelude::JobContext;
 use crate::location::nesting::Boundaries;
 use crate::ops::indexing::state::{DirEntry, EntryKind};
@@ -49,42 +52,46 @@ struct DatabaseEntry {
 	kind: EntryKind,
 	size: u64,
 	modified: Option<SystemTime>,
+	/// What is at the path now. A path that is gone counts as a file.
 	inode: Option<u64>,
-}
-
-/// An entry with its stored path, to compare with what is found somewhere else.
-struct StoredEntry {
-	id: i32,
-	path: PathBuf,
-	kind: EntryKind,
-	size: u64,
-	inode: Option<u64>,
-	modified: Timestamp,
+	/// What was indexed there.
+	indexed_kind: EntryKind,
+	/// The birth time, or the time of the last change where the system had none.
 	created: Timestamp,
 	indexed: Option<Timestamp>,
 }
 
-impl StoredEntry {
-	/// The entries below the folder `?1` that match `filter`.
+	/// When the entry was written.
+/// All entries below a folder.
+const BELOW: &str = "entry_closure c JOIN entries e ON e.id = c.descendant_id";
+/// Those with one of the inodes in `?2`. CROSS JOIN keeps this order: a few inodes lead to their
+/// entries through `idx_entries_inode`, whatever SQLite knows about the tables.
+const WITH_INODES: &str = "json_each(?2) wanted CROSS JOIN entries e ON e.inode = wanted.value
+	CROSS JOIN entry_closure c ON c.descendant_id = e.id";
+
+impl DatabaseEntry {
+	fn query(source: &str, values: Vec<sea_orm::Value>) -> Statement {
+		Statement::from_sql_and_values(
+			DbBackend::Sqlite,
+			format!(
+				"SELECT e.id, e.kind, e.size, e.inode, e.modified_at, e.created_at, e.indexed_at,
+				  e.name, e.extension, own.path AS own_path, above.path AS folder
+				 FROM {source}
+				 LEFT JOIN directory_paths own ON own.entry_id = e.id
+				 LEFT JOIN directory_paths above ON above.entry_id = e.parent_id
+				 WHERE c.ancestor_id = ?1 AND c.depth > 0"
+			),
+			values,
+		)
+	}
+
+	/// The entries below the folder `?1` that `source` leads to.
 	async fn load(
 		db: &DatabaseConnection,
-		filter: &str,
+		source: &str,
 		values: Vec<sea_orm::Value>,
 	) -> Result<Vec<Self>, DbErr> {
-		let rows = db
-			.query_all_raw(Statement::from_sql_and_values(
-				DbBackend::Sqlite,
-				format!(
-					"SELECT e.id, e.kind, e.size, e.inode, e.modified_at, e.created_at, e.indexed_at,
-					  e.name, e.extension, own.path AS own_path, above.path AS folder
-					 FROM entry_closure c JOIN entries e ON e.id = c.descendant_id
-					 LEFT JOIN directory_paths own ON own.entry_id = e.id
-					 LEFT JOIN directory_paths above ON above.entry_id = e.parent_id
-					 WHERE c.ancestor_id = ?1 AND c.depth > 0 AND {filter}"
-				),
-				values,
-			))
-			.await?;
+		let rows = db.query_all_raw(Self::query(source, values)).await?;
 		let mut entries = Vec::with_capacity(rows.len());
 		for row in rows {
 			let own: Option<String> = row.try_get("", "own_path")?;
@@ -100,16 +107,18 @@ impl StoredEntry {
 			entries.push(Self {
 				id: row.try_get("", "id")?,
 				path,
-				kind: match row.try_get::<i32>("", "kind")? {
-					0 => EntryKind::File,
-					1 => EntryKind::Directory,
-					_ => EntryKind::Symlink,
-				},
+			let kind = match row.try_get::<i32>("", "kind")? {
+				0 => EntryKind::File,
+				1 => EntryKind::Directory,
+				_ => EntryKind::Symlink,
+			};
+				kind,
+				indexed_kind: kind,
 				size: row.try_get::<i64>("", "size")? as u64,
 				inode: row
 					.try_get::<Option<i64>>("", "inode")?
 					.map(|inode| inode as u64),
-				modified: row.try_get("", "modified_at")?,
+				modified: Some(row.try_get::<Timestamp>("", "modified_at")?.into()),
 				created: row.try_get("", "created_at")?,
 				indexed: row.try_get("", "indexed_at")?,
 			});
@@ -121,6 +130,37 @@ impl StoredEntry {
 impl ChangeDetector {
 	/// Create a new change detector
 	pub fn new() -> Self {
+/// Which of the entries are what was found with their inode at another path. See [`super::identity`].
+fn same_ones<'a>(pairs: impl Iterator<Item = (&'a DatabaseEntry, &'a DirEntry)>) -> HashSet<i32> {
+	let pairs: Vec<_> = pairs
+		.filter(|(stored, found)| stored.indexed_kind == found.kind)
+		.collect();
+	let is_unchanged = |stored: &DatabaseEntry, found: &DirEntry| {
+		stored.size == found.size
+			&& stored.modified.map(Timestamp::from) == found.modified.map(Timestamp::from)
+	};
+	let folders_with_known_files: HashSet<(&Path, &Path)> = pairs
+		.iter()
+		.filter(|(stored, found)| {
+			stored.indexed_kind != EntryKind::Directory && is_unchanged(stored, found)
+		})
+		.filter_map(|(stored, found)| Some((stored.path.parent()?, found.path.parent()?)))
+		.collect();
+	pairs
+		.iter()
+		.filter(|(stored, found)| match stored.indexed_kind {
+			EntryKind::Directory => is_same_folder(
+				stored.created,
+				stored.indexed,
+				found.created,
+				folders_with_known_files.contains(&(stored.path.as_path(), found.path.as_path())),
+			),
+			_ => is_same_file(stored.created, found.created, is_unchanged(stored, found)),
+		})
+		.map(|(stored, _)| stored.id)
+		.collect()
+}
+
 		Self {
 			path_to_entry: HashMap::new(),
 			inode_to_path: HashMap::new(),
@@ -166,7 +206,7 @@ impl ChangeDetector {
 		let existing_entries = persistence.get_existing_entries(indexing_path).await?;
 
 		// Process the results into our internal data structures
-		for (full_path, (id, inode, modified_time, size)) in existing_entries {
+		for (full_path, existing) in existing_entries {
 			let entry_kind = if full_path.is_dir() {
 				EntryKind::Directory
 			} else {
@@ -174,17 +214,20 @@ impl ChangeDetector {
 			};
 
 			let db_entry = DatabaseEntry {
-				id,
+				id: existing.id,
 				path: full_path.clone(),
 				kind: entry_kind,
-				size,
-				modified: modified_time,
-				inode,
+				indexed_kind: existing.kind,
+				size: existing.size,
+				modified: existing.modified,
+				inode: existing.inode,
+				created: existing.created,
+				indexed: existing.indexed,
 			};
 
 			self.path_to_entry.insert(full_path.clone(), db_entry);
 
-			if let Some(inode_val) = inode {
+			if let Some(inode_val) = existing.inode {
 				self.inode_to_path.insert(inode_val, full_path);
 			}
 		}
@@ -230,10 +273,9 @@ impl ChangeDetector {
 			return Ok(brought);
 		}
 		let inodes: Vec<i64> = new.keys().map(|inode| *inode as i64).collect();
-		// One pass over the tree, however many files the folder holds.
-		let mut known = StoredEntry::load(
+		let mut known = DatabaseEntry::load(
 			db,
-			"e.inode IN (SELECT value FROM json_each(?2))",
+			WITH_INODES,
 			vec![
 				top.into(),
 				serde_json::to_string(&inodes).unwrap_or_default().into(),
@@ -244,41 +286,17 @@ impl ChangeDetector {
 		// A folder comes before what is in it, which it brings along.
 		known.sort_by_key(|stored| stored.path.components().count());
 
-		let place = |stored: &StoredEntry| new[&stored.inode.unwrap_or(0)];
-		let is_same_file = |stored: &StoredEntry| {
-			let now = place(stored);
-			stored.kind == now.kind
-				&& stored.kind != EntryKind::Directory
-				&& stored.size == now.size
-				&& now.modified.map(Timestamp::from) == Some(stored.modified)
-		};
-		let folders_with_known_files: HashSet<(&Path, &Path)> = known
+		let place = |stored: &DatabaseEntry| new[&stored.inode.unwrap_or(0)];
+		let same = same_ones(known.iter().map(|stored| (stored, place(stored))));
+		let others: HashSet<i32> = known
 			.iter()
-			.filter(|stored| is_same_file(stored))
-			.filter_map(|file| Some((file.path.parent()?, place(file).path.parent()?)))
+			.map(|stored| stored.id)
+			.filter(|id| !same.contains(id))
 			.collect();
-		let is_same = |stored: &StoredEntry| {
-			let now = place(stored);
-			match stored.kind {
-				EntryKind::Directory => {
-					now.kind == EntryKind::Directory
-						&& is_same_folder(
-							stored.created,
-							stored.indexed,
-							now.created,
-							folders_with_known_files
-								.contains(&(stored.path.as_path(), now.path.as_path())),
-						)
-				}
-				_ => is_same_file(stored),
-			}
-		};
-		let (moved, others): (Vec<_>, Vec<_>) = known.iter().partition(|stored| is_same(stored));
-		let others: HashSet<i32> = others.iter().map(|stored| stored.id).collect();
 
 		let mut loaded = HashSet::new();
-		for stored in moved {
-			if !loaded.insert(stored.id) {
+		for stored in &known {
+			if !same.contains(&stored.id) || !loaded.insert(stored.id) {
 				continue;
 			}
 			self.insert(stored, stored.path.clone(), true);
@@ -287,7 +305,7 @@ impl ChangeDetector {
 			}
 			let (from, to) = (&stored.path, &place(stored).path);
 			let mut nested = Boundaries::load(db, location, from).await?;
-			for inside in StoredEntry::load(db, "TRUE", vec![stored.id.into()]).await? {
+			for inside in DatabaseEntry::load(db, BELOW, vec![stored.id.into()]).await? {
 				let Ok(rest) = inside.path.strip_prefix(from) else {
 					continue;
 				};
@@ -302,17 +320,13 @@ impl ChangeDetector {
 	}
 
 	/// Takes an entry for the one at `path`. `is_known` lets its inode tell that it moved.
-	fn insert(&mut self, stored: &StoredEntry, path: PathBuf, is_known: bool) {
+	fn insert(&mut self, stored: &DatabaseEntry, path: PathBuf, is_known: bool) {
 		if let Some(inode) = stored.inode.filter(|_| is_known) {
 			self.inode_to_path.insert(inode, path.clone());
 		}
 		let entry = DatabaseEntry {
-			id: stored.id,
 			path: path.clone(),
-			kind: stored.kind,
-			size: stored.size,
-			modified: Some(stored.modified.into()),
-			inode: stored.inode,
+			..stored.clone()
 		};
 		self.path_to_entry.insert(path, entry);
 	}
@@ -320,6 +334,35 @@ impl ChangeDetector {
 	/// Leaves out what is inside nested locations: this scan did not look there,
 	/// so a missing path says nothing.
 	pub(crate) fn skip_nested(&mut self, nested: &crate::location::nesting::Boundaries) {
+	/// Forgets the inodes that something new has now, because what had them is deleted.
+	///
+	/// A known inode at a new path otherwise means a move, and the new file or folder would get the
+	/// UUID, the tags and the collections of the deleted one.
+	///
+	/// Run it before [`Self::load_moved_here`], which decides about the entries it adds.
+	pub(crate) fn forget_reused_inodes(&mut self, found: &[DirEntry]) {
+		let mut candidates: Vec<(u64, PathBuf, &DirEntry)> = found
+			.iter()
+			.filter(|entry| !self.path_to_entry.contains_key(&entry.path))
+			.filter_map(|entry| {
+				let inode = entry.inode?;
+				Some((inode, self.inode_to_path.get(&inode)?.clone(), entry))
+			})
+			.collect();
+		candidates.retain(|(_, old, _)| !self.path_exists_cached(old));
+		let pairs = candidates
+			.iter()
+			.filter_map(|(_, old, entry)| Some((self.path_to_entry.get(old)?, *entry)));
+		let same = same_ones(pairs);
+		for (inode, old, entry) in &candidates {
+			let known = self.path_to_entry.get(old);
+			if known.is_some_and(|known| !same.contains(&known.id)) {
+				tracing::debug!(inode, old = ?old, new = ?entry.path, "Inode used again");
+				self.inode_to_path.remove(inode);
+			}
+		}
+	}
+
 		if !nested.is_empty() {
 			self.path_to_entry.retain(|path, _| !nested.hide(path));
 			self.inode_to_path.retain(|_, path| !nested.hide(path));
@@ -551,9 +594,67 @@ mod tests {
 		));
 	}
 
+	/// Every new file and folder asks for its inode, in a library of any size. The plan must not
+	/// depend on whether somebody ran ANALYZE.
+	#[tokio::test]
+	async fn an_inode_leads_to_its_entries_through_the_index() {
+		use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryTrait};
+
+		let dir = tempfile::tempdir().unwrap();
+		let database = crate::infra::db::Database::create(&dir.path().join("library.db"))
+			.await
+			.unwrap();
+		database.migrate().await.unwrap();
+		let db = database.conn();
+		db.execute_unprepared(
+			"WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+			 INSERT INTO entries (id, uuid, name, kind, size, aggregate_size, child_count,
+			  file_count, created_at, modified_at, inode, parent_id)
+			 SELECT i, randomblob(16), 'f' || i, i = 1, 1, 0, 0, 0, '2026-01-01', '2026-01-01', i,
+			  CASE WHEN i > 1 THEN 1 END FROM n;
+			 INSERT INTO entry_closure SELECT 1, id, id > 1 FROM entries;
+			 INSERT OR IGNORE INTO entry_closure SELECT id, id, 0 FROM entries;
+			 INSERT INTO directory_paths (entry_id, path) VALUES (1, '/docs');",
+		)
+		.await
+		.unwrap();
+		for analyzed in [false, true] {
+			if analyzed {
+				db.execute_unprepared("ANALYZE").await.unwrap();
+			}
+			let one = crate::infra::db::entities::entry::Entity::find()
+				.filter(crate::infra::db::entities::entry::Column::Inode.eq(7i64))
+				.build(DbBackend::Sqlite);
+			let many = DatabaseEntry::query(WITH_INODES, vec![1.into(), "[7,8]".into()]);
+			for mut query in [one, many] {
+				query.sql = format!("EXPLAIN QUERY PLAN {}", query.sql);
+				let plan = db.query_all_raw(query).await.unwrap();
+				let plan: Vec<String> = plan
+					.iter()
+					.map(|row| row.try_get("", "detail").unwrap())
+					.collect();
+				let uses_index = plan.iter().any(|step| step.contains("idx_entries_inode"));
+				let scans = plan
+					.iter()
+					.any(|step| step.starts_with("SCAN") && !step.starts_with("SCAN wanted"));
+				assert!(uses_index && !scans, "analyzed: {analyzed}, {plan:#?}");
+			}
+			let found = DatabaseEntry::load(db, WITH_INODES, vec![1.into(), "[7,8,9999]".into()])
+				.await
+				.unwrap();
+			assert_eq!(
+				found.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+				[7, 8]
+			);
+		}
+	}
+
 	#[test]
 	fn test_entry_count() {
 		let detector = ChangeDetector::new();
 		assert_eq!(detector.entry_count(), 0);
 	}
 }
+				indexed_kind: EntryKind::File,
+				created: Timestamp::default(),
+				indexed: None,

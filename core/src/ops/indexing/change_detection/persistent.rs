@@ -11,7 +11,7 @@ use crate::context::CoreContext;
 use crate::infra::db::entities;
 use crate::infra::job::prelude::{JobContext, JobError, JobResult};
 use crate::location::nesting;
-use crate::ops::indexing::persistence::IndexPersistence;
+use crate::ops::indexing::persistence::{ExistingEntry, IndexPersistence};
 use crate::ops::indexing::state::{DirEntry, EntryKind};
 use anyhow::Result;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, TransactionTrait};
@@ -1122,9 +1122,7 @@ impl<'a> IndexPersistence for DatabaseAdapterForJob<'a> {
 	async fn get_existing_entries(
 		&self,
 		indexing_path: &Path,
-	) -> JobResult<
-		HashMap<std::path::PathBuf, (i32, Option<u64>, Option<std::time::SystemTime>, u64)>,
-	> {
+	) -> JobResult<HashMap<PathBuf, ExistingEntry>> {
 		use crate::infra::db::entities::{directory_paths, entry_closure};
 		use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
@@ -1228,17 +1226,20 @@ impl<'a> IndexPersistence for DatabaseAdapterForJob<'a> {
 				continue;
 			};
 
-			let modified_time = Some(std::time::SystemTime::from(entry.modified_at));
-
-			result.insert(
-				full_path,
-				(
-					entry.id,
-					entry.inode.map(|i| i as u64),
-					modified_time,
-					entry.size as u64,
-				),
-			);
+			let existing = ExistingEntry {
+				id: entry.id,
+				kind: match entry.kind {
+					0 => EntryKind::File,
+					1 => EntryKind::Directory,
+					_ => EntryKind::Symlink,
+				},
+				inode: entry.inode.map(|i| i as u64),
+				modified: Some(entry.modified_at.into()),
+				size: entry.size as u64,
+				created: entry.created_at,
+				indexed: entry.indexed_at,
+			};
+			result.insert(full_path, existing);
 		}
 
 		Ok(result)

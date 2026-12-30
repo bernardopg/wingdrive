@@ -578,6 +578,7 @@ pub async fn run_processing_phase(
 		let away = presence.as_deref().map_or(&[][..], Presence::away);
 		let is_away = |path: &Path| is_on_away_disk(path, away);
 		let nested = change_detector
+	change_detector.forget_reused_inodes(&all_entries);
 			.load_moved_here(ctx.library_db(), location_id, top, &all_entries, is_away)
 			.await?;
 		state.boundaries.extend(nested);
