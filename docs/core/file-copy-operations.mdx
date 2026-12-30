@@ -253,6 +253,13 @@ A copy or move never leaves a damaged file behind and never loses the one it rep
   resumed job copies that item again from the start.
 - **Sources are deleted only after their copy is complete.** A move that fails or is cancelled keeps
   the source. For a folder this is all or nothing: one unreadable file inside keeps the whole folder.
+- **A second path to an item is not a second item.** Through a link or a bind mount, a folder has two
+  paths. A move from one to the other changes nothing and ends with the reason, instead of deleting the
+  only copy. So does a folder that would go into itself that way. On Unix the device and inode numbers
+  tell; two hard links to a file still count as two items.
+- **A rename can change only the case**, also on a disk that ignores case. Linux does nothing there and
+  reports success, so the item goes through a third name, `wing-rename-<id>`. Undo does the same. A
+  crash between the two steps leaves the item under that name, with its content.
 - **Symbolic links are copied as links** on Unix, with the same target, whether they are inside a
   folder or selected directly, and whether or not the target exists. The target is never read or
   deleted. Windows follows links.
