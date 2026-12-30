@@ -286,6 +286,17 @@ impl LibraryAction for LocationImportAction {
 			}
 		}
 
+		// The file brings the numbers of the library it comes from, and links count by themselves.
+		txn.execute_unprepared(
+			"UPDATE content_identities SET entry_count=0;
+			 UPDATE content_identities SET entry_count=files.number FROM
+			  (SELECT content_id, COUNT(*) AS number FROM entries
+			   WHERE content_id IS NOT NULL GROUP BY content_id) AS files
+			 WHERE files.content_id=content_identities.id;",
+		)
+		.await
+		.map_err(ActionError::SeaOrm)?;
+
 		// Re-enable foreign keys
 		txn.execute_raw(Statement::from_string(
 			DbBackend::Sqlite,

@@ -21,6 +21,8 @@ use wing_core::infra::{
 	sync::{ChangeType, SharedChangeEntry, Syncable, HLC},
 };
 
+#[path = "database_migration/content_counts.rs"]
+mod content_counts;
 #[path = "database_migration/duplicate_files.rs"]
 mod duplicate_files;
 #[path = "database_migration/entry_names.rs"]

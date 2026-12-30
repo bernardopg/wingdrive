@@ -178,7 +178,7 @@ impl ChangeHandler for MemoryAdapter {
 		})
 	}
 
-	async fn update(&mut self, entry: &EntryRef, metadata: &DirEntry) -> Result<()> {
+	async fn update(&mut self, entry: &EntryRef, metadata: &DirEntry) -> Result<bool> {
 		let uuid = entry.uuid.unwrap_or_else(Uuid::new_v4);
 		let entry_metadata = EntryMetadata::from(metadata.clone());
 
@@ -187,7 +187,8 @@ impl ChangeHandler for MemoryAdapter {
 			let _ = index.add_entry(metadata.path.clone(), uuid, entry_metadata);
 		}
 
-		Ok(())
+		// Nothing is hashed outside the index.
+		Ok(false)
 	}
 
 	async fn move_entry(
@@ -402,7 +403,7 @@ impl IndexPersistence for MemoryAdapter {
 	async fn get_existing_entries(
 		&self,
 		_indexing_path: &Path,
-	) -> JobResult<HashMap<PathBuf, (i32, Option<u64>, Option<SystemTime>, u64)>> {
+	) -> JobResult<HashMap<PathBuf, crate::ops::indexing::persistence::ExistingEntry>> {
 		Ok(HashMap::new())
 	}
 

@@ -507,13 +507,21 @@ impl ChangeHandler for DatabaseAdapter {
 		})
 	}
 
-	async fn update(&mut self, entry: &EntryRef, metadata: &DirEntry) -> Result<()> {
+	async fn update(&mut self, entry: &EntryRef, metadata: &DirEntry) -> Result<bool> {
 		use crate::ops::indexing::database_storage::DatabaseStorage;
 
 		let before = entities::entry::Entity::find_by_id(entry.id)
 			.one(&self.db)
 			.await?;
-		DatabaseStorage::update_entry(&self.db, entry.id, metadata)
+		// Other permissions, or an event for a change that is in the index already.
+		if before.as_ref().is_some_and(|before| {
+			before.size == metadata.size as i64
+				&& Some(before.modified_at) == metadata.modified.map(Into::into)
+				&& before.inode == metadata.inode.map(|inode| inode as i64)
+		}) {
+			return Ok(false);
+		}
+		let changed = DatabaseStorage::update_entry(&self.db, entry.id, metadata)
 			.await
 			.map_err(|e| anyhow::anyhow!("Failed to update entry: {}", e))?;
 
@@ -538,7 +546,7 @@ impl ChangeHandler for DatabaseAdapter {
 			self.sync_updated_entry(after).await;
 		}
 
-		Ok(())
+		Ok(changed)
 	}
 
 	async fn move_entry(
@@ -1239,7 +1247,9 @@ impl<'a> IndexPersistence for DatabaseAdapterForJob<'a> {
 	async fn update_entry(&self, entry_id: i32, entry: &DirEntry) -> JobResult<()> {
 		use crate::ops::indexing::database_storage::DatabaseStorage;
 
-		DatabaseStorage::update_entry(self.ctx.library_db(), entry_id, entry).await
+		DatabaseStorage::update_entry(self.ctx.library_db(), entry_id, entry)
+			.await
+			.map(|_| ())
 	}
 
 	fn is_persistent(&self) -> bool {

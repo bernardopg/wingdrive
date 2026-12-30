@@ -662,12 +662,34 @@ impl DatabaseStorage {
 		Ok(entry_model.id)
 	}
 
-	/// Update an existing entry
+	/// Takes the size and time that were found on the disk, and says whether they are others.
+	///
+	/// Then the bytes can be others too, and the content identity goes in the same write. Until the
+	/// file is hashed again it has none, instead of the one of its old bytes. A file that was only
+	/// touched gets the same identity back.
+	fn note_change(
+		entry: &mut entities::entry::ActiveModel,
+		size: i64,
+		modified: Option<crate::timestamp::Timestamp>,
+	) -> bool {
+		let changed = *entry.size.as_ref() != size
+			|| modified.is_some_and(|time| time != *entry.modified_at.as_ref());
+		if changed {
+			entry.content_id = Set(None);
+		}
+		entry.size = Set(size);
+		if let Some(time) = modified {
+			entry.modified_at = Set(time);
+		}
+		changed
+	}
+
+	/// Update an existing entry, and say whether its size or time is another one
 	pub async fn update_entry(
 		db: &DatabaseConnection,
 		entry_id: i32,
 		entry: &DirEntry,
-	) -> Result<(), JobError> {
+	) -> Result<bool, JobError> {
 		let db_entry = entities::entry::Entity::find_by_id(entry_id)
 			.one(db)
 			.await
@@ -677,10 +699,11 @@ impl DatabaseStorage {
 		let mut entry_active: entities::entry::ActiveModel = db_entry.into();
 
 		// Update modifiable fields
-		entry_active.size = Set(entry.size as i64);
-		if let Some(modified) = entry.modified {
-			entry_active.modified_at = Set(modified.into());
-		}
+		let changed = Self::note_change(
+			&mut entry_active,
+			entry.size as i64,
+			entry.modified.map(Into::into),
+		);
 		if let Some(timestamp) = entry.created.and_then(|created| {
 			crate::timestamp::Timestamp::from_timestamp(
 				created
@@ -707,7 +730,7 @@ impl DatabaseStorage {
 			.await
 			.map_err(|e| JobError::execution(format!("Failed to update entry: {}", e)))?;
 
-		Ok(())
+		Ok(changed)
 	}
 
 	/// Handle entry move operation with closure table updates (creates own transaction)
@@ -932,7 +955,6 @@ impl DatabaseStorage {
 		) = existing
 		{
 			let mut existing_active: entities::content_identity::ActiveModel = existing.into();
-			existing_active.entry_count = Set(existing_active.entry_count.unwrap() + 1);
 			existing_active.last_verified_at = Set(crate::timestamp::Timestamp::now());
 
 			let updated = existing_active.update(db).await.map_err(|e| {
@@ -995,7 +1017,8 @@ impl DatabaseStorage {
 				kind_id: Set(kind_id),
 				text_content: Set(None),
 				total_size: Set(file_size),
-				entry_count: Set(1),
+				// Linking the entry below counts it.
+				entry_count: Set(0),
 				first_seen_at: Set(crate::timestamp::Timestamp::now()),
 				last_verified_at: Set(crate::timestamp::Timestamp::now()),
 				..Default::default()
@@ -1016,8 +1039,7 @@ impl DatabaseStorage {
                             .ok_or_else(|| JobError::execution("Content identity should exist after unique constraint violation".to_string()))?;
 
 						let mut existing_active: entities::content_identity::ActiveModel =
-							existing.clone().into();
-						existing_active.entry_count = Set(existing.entry_count + 1);
+							existing.into();
 						existing_active.last_verified_at = Set(crate::timestamp::Timestamp::now());
 
 						let updated = existing_active.update(db).await.map_err(|e| {
@@ -1050,6 +1072,12 @@ impl DatabaseStorage {
 		let updated_entry = entry_active.update(db).await.map_err(|e| {
 			JobError::execution(format!("Failed to link content identity to entry: {}", e))
 		})?;
+		// The database counted the entry when it was linked.
+		let content_model = entities::content_identity::Entity::find_by_id(content_model.id)
+			.one(db)
+			.await
+			.map_err(|e| JobError::execution(format!("Failed to read content identity: {}", e)))?
+			.unwrap_or(content_model);
 
 		Ok(ContentLinkResult {
 			content_identity: content_model,
@@ -1085,16 +1113,11 @@ impl DatabaseStorage {
 
 		// An offline rename can include an edit or reuse a deleted file's inode.
 		if let Some(file) = discovered.filter(|file| is_file && file.kind == EntryKind::File) {
-			let modified = file.modified.map(crate::timestamp::Timestamp::from);
-			if *entry_active.size.as_ref() != file.size as i64
-				|| modified.is_some_and(|time| time != *entry_active.modified_at.as_ref())
-			{
-				entry_active.content_id = Set(None);
-			}
-			entry_active.size = Set(file.size as i64);
-			if let Some(time) = modified {
-				entry_active.modified_at = Set(time);
-			}
+			Self::note_change(
+				&mut entry_active,
+				file.size as i64,
+				file.modified.map(Into::into),
+			);
 			if let Some(created) = file.created {
 				entry_active.created_at = Set(created.into());
 			}
@@ -1221,17 +1244,8 @@ impl DatabaseStorage {
 		let mut entry_active: entities::entry::ActiveModel = db_entry.into();
 
 		if let Ok(metadata) = std::fs::symlink_metadata(&entry.path) {
-			entry_active.size = Set(metadata.len() as i64);
-
-			if let Ok(modified) = metadata.modified() {
-				if let Ok(duration) = modified.duration_since(std::time::UNIX_EPOCH) {
-					entry_active.modified_at = Set(crate::timestamp::Timestamp::from_timestamp(
-						duration.as_secs() as i64,
-						duration.subsec_nanos(),
-					)
-					.unwrap_or_default());
-				}
-			}
+			let modified = metadata.modified().ok().map(Into::into);
+			Self::note_change(&mut entry_active, metadata.len() as i64, modified);
 			if let Some(timestamp) = metadata.created().ok().and_then(|created| {
 				crate::timestamp::Timestamp::from_timestamp(
 					created
