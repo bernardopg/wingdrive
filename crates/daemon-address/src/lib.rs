@@ -29,24 +29,35 @@
 
 mod claim;
 mod find;
+mod hold;
 mod record;
 mod reserve;
+mod service;
 
 use std::{
 	path::{Path, PathBuf},
 	time::Duration,
 };
 
-pub use claim::{Claim, ClaimError, Listen, Running};
-pub use find::{client_address, find_instance};
+pub use claim::{Claim, ClaimError, Listen};
+pub use find::{client_address, find_daemon};
+pub use hold::{Hold, HoldError};
 pub use record::recorded_address;
 pub use reserve::{reserve, Guard, Reserved};
+pub use service::{launch_agent_label, scheduled_task_name, systemd_unit_name};
 
 /// Names the loopback port of the daemon that runs without an instance name. A
 /// server that shares the network with a desktop daemon needs its own port.
 pub const PORT_VARIABLE: &str = "WING_DAEMON_PORT";
 
 const DEFAULT_PORT: u16 = 6969;
+
+/// The file with the lock and the port of a daemon, in its data folder. Whoever clears that folder
+/// leaves it there: a daemon that loses the file while it runs cannot be found any more.
+pub const RECORD_FILE: &str = record::FILE_NAME;
+
+/// The folder below the default instance's one that has the folders of the named instances.
+pub const INSTANCES_DIR: &str = "instances";
 
 /// Named instances listen on one of `INSTANCE_PORTS` ports from here up.
 const FIRST_INSTANCE_PORT: u16 = 6970;
@@ -59,11 +70,36 @@ const INSTANCE_PORTS: u16 = 1000;
 const PATIENCE: Duration = Duration::from_millis(500);
 const RETRY_INTERVAL: Duration = Duration::from_millis(25);
 
+/// Whether `name` can be an instance.
+///
+/// The name becomes part of a path, of the names of services and of the port, so everything that
+/// takes one asks here first. `../x` would leave the data folder.
+pub fn check_instance_name(name: &str) -> Result<(), String> {
+	const LONGEST: usize = 64;
+	if name.is_empty() {
+		return Err("The instance name is empty".into());
+	}
+	if name.len() > LONGEST {
+		return Err(format!(
+			"The instance name is too long (at most {LONGEST} characters)"
+		));
+	}
+	if !name
+		.chars()
+		.all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+	{
+		return Err(format!(
+			"The instance name {name:?} may contain only letters, numbers, hyphens and underscores"
+		));
+	}
+	Ok(())
+}
+
 /// The folder where the daemon of `instance` keeps its state, below the data folder it was
 /// given. The default instance uses that folder itself.
 pub fn instance_data_dir(base: &Path, instance: Option<&str>) -> PathBuf {
 	match instance {
-		Some(instance) => base.join("instances").join(instance),
+		Some(instance) => base.join(INSTANCES_DIR).join(instance),
 		None => base.to_path_buf(),
 	}
 }
@@ -132,6 +168,20 @@ mod tests {
 		// The longest name must not overflow the sum.
 		let longest = "\u{10ffff}".repeat(64);
 		assert!((6970..7970).contains(&preferred_port(&longest)));
+	}
+
+	#[test]
+	fn an_instance_name_is_one_plain_word() {
+		let longest = "a".repeat(64);
+		for name in ["dev", "wing-01", "my_test", "fotos-verão", &longest] {
+			assert_eq!(check_instance_name(name), Ok(()));
+		}
+		let too_long = "a".repeat(65);
+		for name in [
+			"", ".", "..", "../x", "a/b", r"a\b", "a b", "a\0", "C:", "x.y", &too_long,
+		] {
+			assert!(check_instance_name(name).is_err(), "{name:?}");
+		}
 	}
 
 	#[test]

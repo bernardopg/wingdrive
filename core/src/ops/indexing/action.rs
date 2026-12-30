@@ -6,7 +6,7 @@
 //! path), but returns only the last handle for API simplicity.
 
 use super::job::{IndexMode, IndexPersistence, IndexScope, IndexerJob, IndexerJobConfig};
-use super::IndexInput;
+use super::{IndexInput, PathResolver};
 use crate::{
 	context::CoreContext,
 	infra::{
@@ -79,10 +79,18 @@ impl LibraryAction for IndexingAction {
 	}
 
 	async fn execute(
-		self,
+		mut self,
 		library: std::sync::Arc<crate::library::Library>,
 		context: Arc<CoreContext>,
 	) -> Result<Self::Output, ActionError> {
+		for path in &mut self.input.paths {
+			*path = PathResolver::local_path(library.db().conn(), path)
+				.await
+				.map_err(|message| ActionError::Validation {
+					field: "paths".to_string(),
+					message,
+				})?;
+		}
 		let mut last_handle: Option<JobHandle> = None;
 
 		// A persistent job stores its entries under a location, so each path must be

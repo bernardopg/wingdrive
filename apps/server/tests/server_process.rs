@@ -255,6 +255,35 @@ fn servers_of_instances_with_the_same_letters_serve_their_own_data() {
 	}
 }
 
+/// The name is part of a path, so `../x` would leave the data folder.
+#[test]
+fn an_instance_name_that_leaves_the_data_folder_is_refused() {
+	let root = tempfile::tempdir().unwrap();
+	let data = root.path().join("data");
+	for name in ["../outside", "a/b", "", "."] {
+		let mut child = Command::new(SERVER)
+			.args(["--host", "127.0.0.1", "--port", &free_port().to_string()])
+			.args(["--instance", name, "--auth", "disabled", "--data-dir"])
+			.arg(&data)
+			.env("HOME", root.path())
+			.env("WING_P2P", "false")
+			.stdout(Stdio::null())
+			.stderr(Stdio::piped())
+			.spawn()
+			.expect("wing-server starts");
+		let deadline = Instant::now() + Duration::from_secs(20);
+		while child.try_wait().unwrap().is_none() && Instant::now() < deadline {
+			std::thread::sleep(Duration::from_millis(50));
+		}
+		let _ = child.kill();
+		let output = child.wait_with_output().unwrap();
+		let error = String::from_utf8_lossy(&output.stderr);
+		assert_eq!(output.status.code(), Some(1), "{name:?}: {error}");
+		assert!(error.contains("nstance name"), "{name:?}: {error}");
+		assert!(!data.exists(), "{name:?} created {data:?}");
+	}
+}
+
 /// The daemon of a folder can be on another port than the one that this server was told.
 #[test]
 fn a_second_server_uses_the_daemon_that_its_folder_has() {

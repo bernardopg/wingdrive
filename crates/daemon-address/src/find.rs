@@ -29,8 +29,8 @@ pub async fn client_address(
 	data_dir: &Path,
 	instance: Option<&str>,
 ) -> Result<Option<String>, String> {
-	if let Some(instance) = instance {
-		return Ok(find_instance(data_dir, instance).await);
+	if instance.is_some() {
+		return find_daemon(data_dir, instance).await;
 	}
 	if let Some(address) = default_address_from(variable().as_deref())? {
 		return Ok(Some(address));
@@ -41,14 +41,23 @@ pub async fn client_address(
 	default_address().map(Some)
 }
 
-/// Where the daemon of a named instance listens, if it runs.
-pub async fn find_instance(data_dir: &Path, instance: &str) -> Option<String> {
+/// Where the daemon of this very folder listens, if it runs.
+///
+/// For the default instance too, unlike `client_address`: whoever stops a daemon must not reach
+/// one of another folder that has the usual port.
+pub async fn find_daemon(
+	data_dir: &Path,
+	instance: Option<&str>,
+) -> Result<Option<String>, String> {
 	if let Some(address) = follow_record(data_dir).await {
-		return Some(address);
+		return Ok(Some(address));
 	}
 	// Without a record it is a daemon of an earlier version, or one that could not write it.
-	let address = loopback(preferred_port(instance));
-	serves(&address, data_dir).await.then_some(address)
+	let address = match instance {
+		Some(instance) => loopback(preferred_port(instance)),
+		None => default_address()?,
+	};
+	Ok(serves(&address, data_dir).await.then_some(address))
 }
 
 /// The address in the record, when the daemon that wrote it still runs.
