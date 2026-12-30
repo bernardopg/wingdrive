@@ -22,15 +22,15 @@ import {useEffect, useMemo, useState} from 'react';
 import {useCoreMutation, useCoreQuery, useWingDriveClient, type WingDriveClient} from '../../contexts/WingDriveContext';
 import {useLibraries} from '../../hooks/useLibraries';
 
-const QUERIES = ['access.devices', 'access.library', 'access.requests'];
+/** The last one says whether a device is connected, which the page of a device shows. */
+const QUERIES = ['access.devices', 'access.library', 'access.requests', 'network.devices.list'];
 
 /** Events after which an answer about access can be another one. */
 const EVENTS = [
 	'AccessChanged',
 	'AccessRequested',
+	// Also when a device connects or goes away.
 	'PairedDevicesChanged',
-	'DeviceConnected',
-	'DeviceDisconnected',
 	'LibraryOpened',
 	'LibraryClosed',
 	// Events were lost, so everything has to be read again.
