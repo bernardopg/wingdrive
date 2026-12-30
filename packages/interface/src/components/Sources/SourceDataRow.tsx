@@ -1,5 +1,6 @@
 import clsx from "clsx";
 import {uiLocale} from "../../i18n";
+import { QuarantineMark } from "./QuarantineMark";
 import { SnippetText } from "./SnippetText";
 
 interface SourceDataRowProps {
@@ -9,6 +10,8 @@ interface SourceDataRowProps {
 	date?: string | null;
 	/** Text around a search match, shown instead of the preview (see `sources.search`). */
 	snippet?: string | null;
+	/** The safety screening found an attack in the item's text. */
+	quarantined?: boolean;
 	selected?: boolean;
 	/** Makes the row a button that opens the item. */
 	onSelect?: () => void;
@@ -38,6 +41,7 @@ export function SourceDataRow({
 	subtitle,
 	date,
 	snippet,
+	quarantined = false,
 	selected = false,
 	onSelect,
 }: SourceDataRowProps) {
@@ -48,6 +52,7 @@ export function SourceDataRow({
 				<span className="text-ink min-w-0 flex-1 truncate text-sm">
 					{title}
 				</span>
+				{quarantined && <QuarantineMark />}
 				{date && (
 					<span className="text-ink-faint shrink-0 text-[11px]">
 						{formatDate(date)}

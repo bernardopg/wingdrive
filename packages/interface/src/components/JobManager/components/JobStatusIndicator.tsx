@@ -49,7 +49,7 @@ function getJobIcon(jobName: string) {
   if (jobName === "thumbnail_generation") {
     return Image;
   }
-  if (jobName.includes("copy") || jobName.includes("move")) {
+  if (jobName.includes("copy") || jobName.includes("move") || jobName === "redundancy_protect") {
     return Files;
   }
   if (jobName === "wingdrop_send") {

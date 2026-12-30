@@ -11,6 +11,7 @@ use crate::{
 		api::SessionContext,
 		query::{CoreQuery, QueryError, QueryResult},
 	},
+	ops::indexing::PathResolver,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -184,6 +185,15 @@ pub fn compare_folders(left: &Path, right: &Path) -> Result<CompareFoldersOutput
 	Ok(out)
 }
 
+fn ensure_absolute(folder: &Path) -> QueryResult<()> {
+	if folder.is_absolute() {
+		return Ok(());
+	}
+	Err(QueryError::InvalidInput(
+		"folders must be absolute paths".to_string(),
+	))
+}
+
 pub struct CompareFoldersQuery {
 	input: CompareFoldersInput,
 }
@@ -193,20 +203,38 @@ impl CoreQuery for CompareFoldersQuery {
 	type Output = CompareFoldersOutput;
 
 	fn from_input(input: Self::Input) -> QueryResult<Self> {
-		if !input.left.is_absolute() || !input.right.is_absolute() {
-			return Err(QueryError::InvalidInput(
-				"folders must be absolute paths".to_string(),
-			));
+		// Which folder an address names is known only with the library.
+		let is_address = |path: &Path| path.to_string_lossy().contains("://");
+		for folder in [&input.left, &input.right] {
+			if !is_address(folder) {
+				ensure_absolute(folder)?;
+			}
 		}
 		Ok(Self { input })
 	}
 
 	async fn execute(
 		self,
-		_context: Arc<CoreContext>,
-		_session: SessionContext,
+		context: Arc<CoreContext>,
+		session: SessionContext,
 	) -> QueryResult<Self::Output> {
-		let CompareFoldersInput { left, right } = self.input;
+		let CompareFoldersInput {
+			mut left,
+			mut right,
+		} = self.input;
+		// The folders need no library, but `local://<slug>/<path>` is one in the library that
+		// gave this device the slug.
+		if let Some(id) = session.current_library_id {
+			if let Some(library) = context.get_library(id).await {
+				for folder in [&mut left, &mut right] {
+					*folder = PathResolver::local_path(library.db().conn(), folder)
+						.await
+						.map_err(QueryError::InvalidInput)?;
+				}
+			}
+		}
+		ensure_absolute(&left)?;
+		ensure_absolute(&right)?;
 		tokio::task::spawn_blocking(move || compare_folders(&left, &right))
 			.await
 			.map_err(|e| QueryError::Internal(e.to_string()))?

@@ -132,7 +132,7 @@ impl CopyStrategy for LocalMoveStrategy {
 			fs::create_dir_all(parent).await?;
 		}
 
-		match fs::rename(source_path, dest_path).await {
+		match rename_item(source_path, dest_path).await {
 			Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
 				// The volume manager takes a disk that it does not know for the volume above it.
 				// The job deletes the source of a move that copied.
@@ -1259,6 +1259,45 @@ pub(crate) fn partial_path(destination: &Path) -> PathBuf {
 	destination.with_file_name(format!(".wing-part-{}", uuid::Uuid::new_v4().simple()))
 }
 
+/// Renames an item, also when only the spelling of its name changes.
+///
+/// Linux takes `photo.JPG` and `photo.jpg` for one item on a disk that ignores case, and a rename
+/// from one to the other then succeeds without doing anything. Such an item goes through a third
+/// name. Two hard links to one file stay as they are, as with any rename.
+pub(crate) async fn rename_item(from: &Path, to: &Path) -> std::io::Result<()> {
+	fs::rename(from, to).await?;
+	if from == to
+		|| from.parent() != to.parent()
+		|| fs::symlink_metadata(from).await.is_err()
+		|| !is_listed(from).await?
+		|| is_listed(to).await?
+	{
+		return Ok(());
+	}
+	// Not the name of a partial copy: those are deleted after a crash.
+	let between = to.with_file_name(format!("wing-rename-{}", uuid::Uuid::new_v4().simple()));
+	fs::rename(from, &between).await?;
+	if let Err(error) = fs::rename(&between, to).await {
+		fs::rename(&between, from).await?;
+		return Err(error);
+	}
+	Ok(())
+}
+
+/// Whether the folder of `path` lists its name in this spelling.
+pub(super) async fn is_listed(path: &Path) -> std::io::Result<bool> {
+	let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+		return Ok(false);
+	};
+	let mut entries = fs::read_dir(folder).await?;
+	while let Some(entry) = entries.next_entry().await? {
+		if entry.file_name() == name {
+			return Ok(true);
+		}
+	}
+	Ok(false)
+}
+
 /// Metadata of a selected path. On Unix a symbolic link is the item itself.
 async fn selection_metadata(path: &Path) -> Result<std::fs::Metadata, std::io::Error> {
 	#[cfg(unix)]
@@ -1351,8 +1390,35 @@ async fn publish_file<'a>(
 	published
 }
 
+/// What tells a folder from every other one, whatever path leads to it. `None` where the
+/// system does not say.
+async fn identity(folder: &Path) -> Option<(u64, u64)> {
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::MetadataExt;
+		let metadata = fs::symlink_metadata(folder).await.ok()?;
+		Some((metadata.dev(), metadata.ino()))
+	}
+	#[cfg(not(unix))]
+	{
+		let _ = folder;
+		None
+	}
+}
+
+fn goes_into_itself(source: &Path, destination: &Path) -> std::io::Error {
+	std::io::Error::new(
+		std::io::ErrorKind::InvalidInput,
+		format!(
+			"{} and {} are one folder on the disk, or one is inside the other",
+			source.display(),
+			destination.display()
+		),
+	)
+}
+
 /// Streams `source` into `destination`, which must be a name nobody else uses.
-async fn write_file_contents<'a>(
+pub(crate) async fn write_file_contents<'a>(
 	source: &Path,
 	destination: &Path,
 	volume_info: Option<(&crate::volume::Volume, &crate::volume::Volume)>,
@@ -1428,6 +1494,7 @@ async fn write_file_contents<'a>(
 
 	if let Some(source_hasher) = source_hasher {
 		let source_hash = source_hasher.finalize();
+		crate::infra::job::hold::at("written", destination).await;
 		verify_written_file(destination, source_hash).await?;
 		ctx.log(format!(
 			"Checksum verification passed for {}: {}",
@@ -1449,7 +1516,7 @@ async fn write_file_contents<'a>(
 
 // Recheck both files on resume. A name, timestamp or sampled hash alone
 // cannot authorize skipping the write before a move deletes its source.
-async fn already_published(
+pub(crate) async fn already_published(
 	source: &Path,
 	dest: &Path,
 	ctx: &JobContext<'_>,
@@ -1523,6 +1590,7 @@ async fn copy_file_streaming<'a>(
 			.await
 			.map_err(std::io::Error::other)?;
 		landing.lock().await.open(destination).await?;
+		let (from, to) = (identity(source).await, identity(destination).await);
 		let mut total_size = 0u64;
 
 		// Collect all files first to avoid holding directory handles during copy.
@@ -1566,8 +1634,16 @@ async fn copy_file_streaming<'a>(
 			if src_path.is_file() {
 				files_to_copy.push((src_path, dest_path));
 			} else if src_path.is_dir() {
+				// A bind mount hides from the check of the paths that one folder is in the
+				// other. The copy would find what it writes, and a move delete it.
+				if to.is_some() && identity(&src_path).await == to {
+					return Err(goes_into_itself(source, destination));
+				}
 				if src_path != source {
 					landing.lock().await.folder(&dest_path).await?;
+					if from.is_some() && identity(&dest_path).await == from {
+						return Err(goes_into_itself(source, destination));
+					}
 				}
 				let mut dir = fs::read_dir(&src_path).await?;
 				let mut names = Vec::new();
@@ -1682,12 +1758,14 @@ async fn copy_file_streaming<'a>(
 /// Compare the file on disk with the hash of the bytes that were written.
 ///
 /// Hashing the written buffer again would only repeat the source hash, so the
-/// destination is read back after `sync_all`. A mismatch removes the copy.
+/// destination is read back after `sync_all`, from the disk where the system
+/// allows it. A mismatch removes the copy.
 async fn verify_written_file(
 	destination: &Path,
 	expected: blake3::Hash,
 ) -> Result<(), std::io::Error> {
 	let mut file = fs::File::open(destination).await?;
+	crate::infra::fs::page_cache::forget(&file);
 	let mut hasher = blake3::Hasher::new();
 	let mut buffer = vec![0u8; 64 * 1024];
 	loop {

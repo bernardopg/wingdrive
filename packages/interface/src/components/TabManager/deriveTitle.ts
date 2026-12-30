@@ -26,6 +26,7 @@ const ROUTE_TITLES: Record<string, string> = {
 	"/daemon": "daemon",
 	"/redundancy": "redundancy",
 	"/redundancy/compare": "compare",
+	"/redundancy/protect": "protect",
 	"/trash": "trash",
 	"/wingbot": "wingbot",
 };

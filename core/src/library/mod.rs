@@ -219,6 +219,7 @@ impl Library {
 				.map_err(|e| {
 					LibraryError::Other(format!("Failed to create source manager: {e}"))
 				})?;
+				source_manager.screen_pending();
 				debug!("Source manager initialized for library {}", self.id());
 				Ok::<_, LibraryError>(Arc::new(source_manager))
 			})
@@ -630,8 +631,7 @@ impl Library {
 
 		// The archive databases use the library password too.
 		if let Some(sources) = self.source_manager() {
-			let pool = sources.engine().registry().pool().clone();
-			if tokio::time::timeout(std::time::Duration::from_secs(5), pool.close())
+			if tokio::time::timeout(std::time::Duration::from_secs(5), sources.stop())
 				.await
 				.is_err()
 			{

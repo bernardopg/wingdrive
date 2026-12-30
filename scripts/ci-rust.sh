@@ -159,6 +159,8 @@ if [ "$(uname -s)" = Linux ]; then
 		# Mounts ext4 images on loop devices, with sudo when the runner is not root.
 		volume_class_test
 		redundancy_test
+		# Also mounts ext4 images, and kills a real wing-daemon at each step of a copy.
+		redundancy_protect_test
 		volume_tracking_with_test_volumes
 		wasm_bridge_test
 		wasm_extension_test
@@ -217,6 +219,7 @@ core_serial_tests=(
 	network_rpc_test
 	peer_frame_limits_test
 	public_share_test
+	redundancy_protect_test
 	redundancy_test
 	sidecar_address_contract_test
 	sidecar_generation_test
@@ -296,6 +299,12 @@ run_full_tests() {
 	if [ "$(uname -s)" = Linux ]; then
 		step "Test the adapter contract harness"
 		cargo test --locked -p wing-archive --lib --test harness_test --test source_search_test
+		# ADAPT-031 and ADAPT-033: the screening of every model, the upgrade of a 3.20.0 library,
+		# and imports that are killed.
+		cargo test --locked -p wing-archive --test source_screening_test --test upgrade_test \
+			--test import_test
+		# The adapter contract with its sandbox, which needs bubblewrap, and the adapter store.
+		cargo test --locked -p wing-archive --test script_adapter_test --test store_test
 	fi
 
 	# ADAPT-027: an adapter update that adds a search field rebuilds the search index.
