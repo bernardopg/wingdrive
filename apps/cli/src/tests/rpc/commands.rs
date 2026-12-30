@@ -315,7 +315,9 @@ async fn trash_lists_restores_and_purges() {
 		)],
 	)
 	.await;
-	assert_eq!(req[1]["original_paths"], json!(["/x/y"]));
+	// Windows adds the drive of the shell.
+	let original = std::path::absolute("/x/y").unwrap();
+	assert_eq!(req[1]["original_paths"], json!([original]));
 	let req = ok(
 		&["wing", "trash", "purge", "--all", "-y"],
 		vec![
@@ -1007,7 +1009,7 @@ async fn file_comparison_commands() {
 		&["wing", "file", "compare", "/a", "/b"],
 		vec![success(
 			"query:files.compare_folders",
-			None,
+			lib(),
 			json!({"entries":[{"relative_path":"x","status":"OnlyLeft","left":{"is_dir":false,"size":1,"modified":null},"right":null}],"identical":2,"unreadable":0}),
 		)],
 	)
@@ -1460,7 +1462,10 @@ async fn mirror_commands_keep_the_reviewed_plan_and_require_explicit_removal() {
 	for (args, expected) in [
 		(
 			vec!["create", "source", "target"],
-			json!({"Create":{"source":"source","target":"target"}}),
+			json!({"Create":{
+				"source": std::path::absolute("source").unwrap(),
+				"target": std::path::absolute("target").unwrap()
+			}}),
 		),
 		(
 			vec!["schedule", TAG, "0"],

@@ -2,16 +2,12 @@ use anyhow::Result;
 use clap::Subcommand;
 use std::path::PathBuf;
 
-fn qualified_service_name(base: &str, instance: Option<&str>) -> String {
-	instance.map_or_else(|| base.to_string(), |instance| format!("{base}.{instance}"))
-}
+#[allow(unused_imports)]
+use wing_core::infra::daemon::address::{
+	launch_agent_label, scheduled_task_name, systemd_unit_name,
+};
 
-fn systemd_service_name(base: &str, instance: Option<&str>) -> String {
-	instance.map_or_else(
-		|| format!("{base}.service"),
-		|instance| format!("{base}@{instance}.service"),
-	)
-}
+pub mod reset;
 
 /// The systemd user unit installed for the daemon of `data_dir`, if any.
 ///
@@ -20,7 +16,7 @@ fn systemd_service_name(base: &str, instance: Option<&str>) -> String {
 /// and nothing restarted the daemon when it crashed.
 #[cfg(target_os = "linux")]
 pub fn installed_service(data_dir: &std::path::Path, instance: Option<&str>) -> Option<String> {
-	let service_name = systemd_service_name("wingdrive-daemon", instance);
+	let service_name = systemd_unit_name(instance);
 	let unit = dirs::home_dir()?
 		.join(".config/systemd/user")
 		.join(&service_name);
@@ -118,7 +114,7 @@ async fn install_launchd_service(data_dir: PathBuf, instance: Option<String>) ->
 	fs::create_dir_all(&launch_agents_dir)?;
 
 	// Determine plist filename based on instance
-	let label = qualified_service_name("com.wingdrive.daemon", instance.as_deref());
+	let label = launch_agent_label(instance.as_deref());
 	let plist_name = format!("{label}.plist");
 	let plist_path = launch_agents_dir.join(&plist_name);
 
@@ -233,37 +229,27 @@ async fn uninstall_launchd_service(instance: Option<String>) -> Result<()> {
 		dirs::home_dir().ok_or_else(|| anyhow::anyhow!("Could not determine home directory"))?;
 	let launch_agents_dir = home.join("Library/LaunchAgents");
 
-	let mut removed = false;
-	for label in [
-		qualified_service_name("com.wingdrive.daemon", instance.as_deref()),
-		qualified_service_name("com.wingdrive.daemon", instance.as_deref()),
-	] {
-		let plist_path = launch_agents_dir.join(format!("{label}.plist"));
-		if !plist_path.exists() {
-			continue;
-		}
-
-		let output = std::process::Command::new("launchctl")
-			.arg("unload")
-			.arg(&plist_path)
-			.output()?;
-
-		if !output.status.success() {
-			let stderr = String::from_utf8_lossy(&output.stderr);
-			println!(
-				"Warning: Failed to unload service (it may not be running): {}",
-				stderr
-			);
-		}
-
-		fs::remove_file(&plist_path)?;
-		removed = true;
-	}
-
-	if !removed {
+	let label = launch_agent_label(instance.as_deref());
+	let plist_path = launch_agents_dir.join(format!("{label}.plist"));
+	if !plist_path.exists() {
 		println!("Daemon auto-start is not installed.");
 		return Ok(());
 	}
+
+	let output = std::process::Command::new("launchctl")
+		.arg("unload")
+		.arg(&plist_path)
+		.output()?;
+
+	if !output.status.success() {
+		let stderr = String::from_utf8_lossy(&output.stderr);
+		println!(
+			"Warning: Failed to unload service (it may not be running): {}",
+			stderr
+		);
+	}
+
+	fs::remove_file(&plist_path)?;
 
 	println!("Daemon auto-start uninstalled successfully!");
 
@@ -276,22 +262,14 @@ async fn check_launchd_status(instance: Option<String>) -> Result<()> {
 		dirs::home_dir().ok_or_else(|| anyhow::anyhow!("Could not determine home directory"))?;
 	let launch_agents_dir = home.join("Library/LaunchAgents");
 
-	let service = [
-		qualified_service_name("com.wingdrive.daemon", instance.as_deref()),
-		qualified_service_name("com.wingdrive.daemon", instance.as_deref()),
-	]
-	.into_iter()
-	.find_map(|label| {
-		let path = launch_agents_dir.join(format!("{label}.plist"));
-		path.exists().then_some((label, path))
-	});
-
-	let Some((label, plist_path)) = service else {
+	let label = launch_agent_label(instance.as_deref());
+	let plist_path = launch_agents_dir.join(format!("{label}.plist"));
+	if !plist_path.exists() {
 		println!("Daemon auto-start: Not installed");
 		println!();
 		println!("To install: wing daemon install");
 		return Ok(());
-	};
+	}
 
 	println!("Daemon auto-start: Installed");
 	println!("LaunchAgent: {}", plist_path.display());
@@ -333,7 +311,7 @@ async fn install_launchd_service(data_dir: PathBuf, instance: Option<String>) ->
 	fs::create_dir_all(&systemd_user_dir)?;
 
 	// Determine service filename based on instance
-	let service_name = systemd_service_name("wingdrive-daemon", instance.as_deref());
+	let service_name = systemd_unit_name(instance.as_deref());
 	let service_path = systemd_user_dir.join(&service_name);
 
 	// Get the current daemon binary path
@@ -445,35 +423,24 @@ async fn uninstall_launchd_service(instance: Option<String>) -> Result<()> {
 		dirs::home_dir().ok_or_else(|| anyhow::anyhow!("Could not determine home directory"))?;
 	let systemd_user_dir = home.join(".config/systemd/user");
 
-	let service_names = [
-		systemd_service_name("wingdrive-daemon", instance.as_deref()),
-		systemd_service_name("wingdrive-daemon", instance.as_deref()),
-	];
-	let mut removed = false;
-	for service_name in service_names {
-		let service_path = systemd_user_dir.join(&service_name);
-		if !service_path.exists() {
-			continue;
-		}
-
-		let _ = std::process::Command::new("systemctl")
-			.arg("--user")
-			.arg("stop")
-			.arg(&service_name)
-			.output();
-		let _ = std::process::Command::new("systemctl")
-			.arg("--user")
-			.arg("disable")
-			.arg(&service_name)
-			.output();
-		fs::remove_file(&service_path)?;
-		removed = true;
-	}
-
-	if !removed {
+	let service_name = systemd_unit_name(instance.as_deref());
+	let service_path = systemd_user_dir.join(&service_name);
+	if !service_path.exists() {
 		println!("Daemon auto-start is not installed.");
 		return Ok(());
 	}
+
+	let _ = std::process::Command::new("systemctl")
+		.arg("--user")
+		.arg("stop")
+		.arg(&service_name)
+		.output();
+	let _ = std::process::Command::new("systemctl")
+		.arg("--user")
+		.arg("disable")
+		.arg(&service_name)
+		.output();
+	fs::remove_file(&service_path)?;
 
 	// Reload systemd daemon
 	let _ = std::process::Command::new("systemctl")
@@ -492,22 +459,14 @@ async fn check_launchd_status(instance: Option<String>) -> Result<()> {
 		dirs::home_dir().ok_or_else(|| anyhow::anyhow!("Could not determine home directory"))?;
 	let systemd_user_dir = home.join(".config/systemd/user");
 
-	let service = [
-		systemd_service_name("wingdrive-daemon", instance.as_deref()),
-		systemd_service_name("wingdrive-daemon", instance.as_deref()),
-	]
-	.into_iter()
-	.find_map(|service_name| {
-		let path = systemd_user_dir.join(&service_name);
-		path.exists().then_some((service_name, path))
-	});
-
-	let Some((service_name, service_path)) = service else {
+	let service_name = systemd_unit_name(instance.as_deref());
+	let service_path = systemd_user_dir.join(&service_name);
+	if !service_path.exists() {
 		println!("Daemon auto-start: Not installed");
 		println!();
 		println!("To install: wing daemon install");
 		return Ok(());
-	};
+	}
 
 	println!("Daemon auto-start: Installed");
 	println!("Service file: {}", service_path.display());
@@ -539,24 +498,23 @@ async fn check_launchd_status(instance: Option<String>) -> Result<()> {
 	Ok(())
 }
 
-/// Name of the scheduled task the WingDrive app registers to start the daemon at login.
-#[cfg(any(target_os = "windows", test))]
-const WINDOWS_DAEMON_TASK: &str = "WingDriveDaemon";
-
 /// What `wing daemon install` says on Windows, where the app owns the login task.
 #[cfg(any(target_os = "windows", test))]
-fn windows_install_message() -> String {
+fn windows_install_message(instance: Option<&str>) -> String {
+	let task = scheduled_task_name(instance);
 	format!(
 		"On Windows the WingDrive app starts the daemon at login: turn on Settings > General > \
-		 \"Start at login\". The app can also register the {WINDOWS_DAEMON_TASK} scheduled task \
+		 \"Start at login\". The app can also register the {task} scheduled task \
 		 from its daemon screen; `wing daemon status` shows that task and `wing daemon uninstall` \
 		 removes it."
 	)
 }
 
 #[cfg(target_os = "windows")]
-async fn install_launchd_service(_data_dir: PathBuf, _instance: Option<String>) -> Result<()> {
-	Err(anyhow::anyhow!(windows_install_message()))
+async fn install_launchd_service(_data_dir: PathBuf, instance: Option<String>) -> Result<()> {
+	Err(anyhow::anyhow!(windows_install_message(
+		instance.as_deref()
+	)))
 }
 
 #[cfg(target_os = "windows")]
@@ -568,35 +526,32 @@ fn run_schtasks(args: &[&str]) -> Result<std::process::Output> {
 }
 
 #[cfg(target_os = "windows")]
-async fn uninstall_launchd_service(_instance: Option<String>) -> Result<()> {
-	if !run_schtasks(&["/Query", "/TN", WINDOWS_DAEMON_TASK])?
-		.status
-		.success()
-	{
-		println!("The {WINDOWS_DAEMON_TASK} scheduled task is not registered.");
+async fn uninstall_launchd_service(instance: Option<String>) -> Result<()> {
+	let task = scheduled_task_name(instance.as_deref());
+	if !run_schtasks(&["/Query", "/TN", &task])?.status.success() {
+		println!("The {task} scheduled task is not registered.");
 		return Ok(());
 	}
-	let output = run_schtasks(&["/Delete", "/TN", WINDOWS_DAEMON_TASK, "/F"])?;
+	let output = run_schtasks(&["/Delete", "/TN", &task, "/F"])?;
 	if !output.status.success() {
 		return Err(anyhow::anyhow!(
-			"Could not remove the {WINDOWS_DAEMON_TASK} scheduled task: {}",
+			"Could not remove the {task} scheduled task: {}",
 			String::from_utf8_lossy(&output.stderr).trim()
 		));
 	}
-	println!(
-		"Removed the {WINDOWS_DAEMON_TASK} scheduled task. The running daemon was left alone."
-	);
+	println!("Removed the {task} scheduled task. The running daemon was left alone.");
 	Ok(())
 }
 
 #[cfg(target_os = "windows")]
-async fn check_launchd_status(_instance: Option<String>) -> Result<()> {
-	let output = run_schtasks(&["/Query", "/TN", WINDOWS_DAEMON_TASK, "/FO", "LIST"])?;
+async fn check_launchd_status(instance: Option<String>) -> Result<()> {
+	let task = scheduled_task_name(instance.as_deref());
+	let output = run_schtasks(&["/Query", "/TN", &task, "/FO", "LIST"])?;
 	if output.status.success() {
 		println!("{}", String::from_utf8_lossy(&output.stdout).trim());
 	} else {
 		println!(
-			"The {WINDOWS_DAEMON_TASK} scheduled task is not registered: the daemon does not start at login."
+			"The {task} scheduled task is not registered: the daemon does not start at login."
 		);
 	}
 	Ok(())
@@ -629,34 +584,14 @@ mod tests {
 
 	#[test]
 	fn windows_install_points_at_the_app_and_its_task() {
-		let message = windows_install_message();
-		assert!(message.contains("WingDriveDaemon"));
+		let message = windows_install_message(Some("dev"));
+		assert!(message.contains("WingDriveDaemon-dev scheduled task"));
 		assert!(message.contains("Start at login"));
 		assert!(!message.contains("only supported"));
 	}
 
 	#[cfg(target_os = "linux")]
 	mod service_matcher;
-
-	#[test]
-	fn preserves_named_service_instances() {
-		assert_eq!(
-			qualified_service_name("com.wingdrive.daemon", Some("photos")),
-			"com.wingdrive.daemon.photos"
-		);
-		assert_eq!(
-			qualified_service_name("com.wingdrive.daemon", None),
-			"com.wingdrive.daemon"
-		);
-		assert_eq!(
-			systemd_service_name("wingdrive-daemon", Some("photos")),
-			"wingdrive-daemon@photos.service"
-		);
-		assert_eq!(
-			systemd_service_name("wingdrive-daemon", None),
-			"wingdrive-daemon.service"
-		);
-	}
 
 	#[test]
 	fn service_active_reports_false_for_unknown_unit() {

@@ -262,7 +262,8 @@ impl IndexerState {
 	/// This prevents the ghost folder bug where subpath reindexing creates entries with the
 	/// wrong parent_id. When indexing a subdirectory, parent lookups must find the existing
 	/// ancestor entries rather than creating duplicates. Seeding ensures the cache is warm
-	/// before processing begins.
+	/// before processing begins. Only folders in the tree of the location count: a paired
+	/// device can hold the same path.
 	pub async fn seed_ancestor_cache<'a>(
 		&mut self,
 		db: &sea_orm::DatabaseConnection,
@@ -270,9 +271,6 @@ impl IndexerState {
 		location_entry_id: i32,
 		target_path: &std::path::Path,
 	) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-		use crate::infra::db::entities::directory_paths;
-		use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
-
 		self.entry_id_cache
 			.insert(location_root_path.to_path_buf(), location_entry_id);
 
@@ -282,16 +280,11 @@ impl IndexerState {
 			for component in relative_path.components() {
 				current_path.push(component);
 
-				if let Ok(Some(dir_record)) = directory_paths::Entity::find()
-					.filter(
-						directory_paths::Column::Path
-							.eq(current_path.to_string_lossy().to_string()),
-					)
-					.one(db)
-					.await
+				if let Some(entry_id) =
+					crate::location::nesting::folder_below(db, location_entry_id, &current_path)
+						.await?
 				{
-					self.entry_id_cache
-						.insert(current_path.clone(), dir_record.entry_id);
+					self.entry_id_cache.insert(current_path.clone(), entry_id);
 				}
 			}
 		}
@@ -366,5 +359,44 @@ mod tests {
 
 		// The preserved UUID should be used
 		assert_eq!(entry_uuid, preserved_uuid);
+	}
+
+	/// Two computers can hold the same path. The folders of the other one came first, so a lookup
+	/// by path alone finds them.
+	#[tokio::test]
+	async fn the_parent_cache_holds_only_folders_of_the_location() {
+		use sea_orm::ConnectionTrait;
+
+		let dir = tempfile::tempdir().unwrap();
+		let database = crate::infra::db::Database::create(&dir.path().join("library.db"))
+			.await
+			.unwrap();
+		database.migrate().await.unwrap();
+		let db = database.conn();
+		// The peer holds /docs (1), /docs/work (2) and /docs/work/deep (3), this device the first
+		// two (4 and 5).
+		db.execute_unprepared(
+			"INSERT INTO entries (id, name, kind, size, aggregate_size, child_count, file_count, created_at, modified_at, parent_id)
+			 VALUES (1, 'docs', 1, 0, 0, 0, 0, '2026-12-27', '2026-12-27', NULL),
+				(2, 'work', 1, 0, 0, 0, 0, '2026-12-27', '2026-12-27', 1),
+				(3, 'deep', 1, 0, 0, 0, 0, '2026-12-27', '2026-12-27', 2),
+				(4, 'docs', 1, 0, 0, 0, 0, '2026-12-27', '2026-12-27', NULL),
+				(5, 'work', 1, 0, 0, 0, 0, '2026-12-27', '2026-12-27', 4);
+			 INSERT INTO entry_closure (ancestor_id, descendant_id, depth)
+			 VALUES (1, 1, 0), (2, 2, 0), (3, 3, 0), (4, 4, 0), (5, 5, 0),
+				(1, 2, 1), (2, 3, 1), (1, 3, 2), (4, 5, 1);
+			 INSERT INTO directory_paths (entry_id, path)
+			 VALUES (1, '/docs'), (2, '/docs/work'), (3, '/docs/work/deep'),
+				(4, '/docs'), (5, '/docs/work');",
+		)
+		.await
+		.unwrap();
+		let docs = std::path::Path::new("/docs");
+		let deep = std::path::Path::new("/docs/work/deep");
+		let mut state = IndexerState::new(&WingPath::local(docs));
+		state.seed_ancestor_cache(db, docs, 4, deep).await.unwrap();
+		assert_eq!(state.entry_id_cache.get(docs), Some(&4));
+		assert_eq!(state.entry_id_cache.get(&docs.join("work")), Some(&5));
+		assert_eq!(state.entry_id_cache.get(deep), None);
 	}
 }
