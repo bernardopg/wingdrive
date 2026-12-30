@@ -11,6 +11,7 @@ import {
 } from '../../contexts/WingDriveContext';
 import {i18n, useTranslation} from '../../i18n';
 import {buttonClass, errorMessage, Notice, SettingsRow, SettingsSection} from '../components';
+import {LibraryAccessSection} from './LibraryAccessSection';
 
 const POLICIES: {value: SharingPolicy; label: string; hint: string}[] = [
 	{value: 'off', label: 'library.sharing.off', hint: 'library.sharing.offHint'},
@@ -130,6 +131,10 @@ export function LibrarySharing({libraryId}: {libraryId: string}) {
 					))}
 				</div>
 			</SettingsSection>
+			{/* A locked library answers no question about its devices. */}
+			{protection.unlocked && (
+				<LibraryAccessSection libraryId={libraryId} policy={protection.sharing_policy} />
+			)}
 			<SettingsSection title={t('library.sharing.protection')}>
 				<SettingsRow
 					label={t('library.sharing.atRest')}
