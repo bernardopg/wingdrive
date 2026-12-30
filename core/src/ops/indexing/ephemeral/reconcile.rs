@@ -70,9 +70,11 @@ pub struct ReconcileResult {
 /// prefix predicate uses an indexed byte range instead of `LIKE` so paths
 /// containing `%`, `_` or `\` need no escaping. An empty map means this
 /// library has no persistent entries under the scanned root on this device: a
-/// folder of another device at the same path holds other files.
+/// folder of another device at the same path holds other files. `this_device` is the
+/// `Library::this_device` of the library.
 pub async fn extract_persistent_uuids_for_path<C: ConnectionTrait>(
 	db: &C,
+	this_device: Uuid,
 	root: &Path,
 ) -> Result<HashMap<PathBuf, Uuid>, DbErr> {
 	let root_str = root.to_string_lossy().to_string();
@@ -91,7 +93,7 @@ pub async fn extract_persistent_uuids_for_path<C: ConnectionTrait>(
 		root_str.clone().into(),
 		prefix.into(),
 		upper.into(),
-		crate::device::get_current_device_id().into(),
+		this_device.into(),
 	];
 	let held = held_by_device();
 
@@ -160,6 +162,7 @@ pub async fn extract_persistent_uuids_for_path<C: ConnectionTrait>(
 /// UUIDs while the background reconciliation traverses a larger volume.
 pub async fn lookup_direct_child_uuids<C: ConnectionTrait>(
 	db: &C,
+	this_device: Uuid,
 	parent: &Path,
 	children: &[PathBuf],
 ) -> Result<HashMap<PathBuf, Uuid>, DbErr> {
@@ -178,7 +181,7 @@ pub async fn lookup_direct_child_uuids<C: ConnectionTrait>(
 		let values = chunk
 			.iter()
 			.map(|path| path.to_string_lossy().to_string().into())
-			.chain([crate::device::get_current_device_id().into()])
+			.chain([this_device.into()])
 			.collect::<Vec<sea_orm::Value>>();
 		let rows = db.query_all_raw(Statement::from_sql_and_values(
 			DbBackend::Sqlite,
@@ -204,7 +207,7 @@ pub async fn lookup_direct_child_uuids<C: ConnectionTrait>(
 			),
 			[
 				parent.to_string_lossy().to_string().into(),
-				crate::device::get_current_device_id().into(),
+				this_device.into(),
 			],
 		))
 		.await?;
@@ -236,11 +239,12 @@ pub trait PersistentUuidLookup: Send + Sync {
 /// [`PersistentUuidLookup`] backed by the library database.
 pub struct DatabaseUuidLookup {
 	conn: sea_orm::DatabaseConnection,
+	this_device: Uuid,
 }
 
 impl DatabaseUuidLookup {
-	pub fn new(conn: sea_orm::DatabaseConnection) -> Self {
-		Self { conn }
+	pub fn new(conn: sea_orm::DatabaseConnection, this_device: Uuid) -> Self {
+		Self { conn, this_device }
 	}
 }
 
@@ -261,10 +265,7 @@ impl PersistentUuidLookup for DatabaseUuidLookup {
 					 JOIN entries e ON e.id = dp.entry_id
 					 WHERE dp.path = ? AND e.uuid IS NOT NULL AND {held}"
 				),
-				[
-					path_str.into(),
-					crate::device::get_current_device_id().into(),
-				],
+				[path_str.into(), self.this_device.into()],
 			))
 			.await
 		{
@@ -304,7 +305,7 @@ impl PersistentUuidLookup for DatabaseUuidLookup {
 		if let Some(ext) = ext_value {
 			values.push(ext.into());
 		}
-		values.push(crate::device::get_current_device_id().into());
+		values.push(self.this_device.into());
 
 		let file_row = self
 			.conn
@@ -419,12 +420,16 @@ pub fn emit_uuid_reconciled_events(
 mod tests {
 	use super::*;
 
+	/// The device that asks in these tests.
+	const HERE: Uuid = Uuid::from_u128(7);
+
 	/// The tables that tie an entry to a device.
 	async fn owner_tables(db: &sea_orm::DatabaseConnection) {
 		db.execute_unprepared(
 			"CREATE TABLE devices (id INTEGER PRIMARY KEY, uuid BLOB);
 			 CREATE TABLE volumes (id INTEGER PRIMARY KEY, device_id BLOB);
-			 CREATE TABLE locations (id INTEGER PRIMARY KEY, entry_id INTEGER, device_id INTEGER);
+			 CREATE TABLE locations
+				(id INTEGER PRIMARY KEY, entry_id INTEGER, device_id INTEGER, volume_id INTEGER);
 			 CREATE TABLE entry_closure (ancestor_id INTEGER, descendant_id INTEGER, depth INTEGER);",
 		)
 		.await
@@ -500,7 +505,9 @@ mod tests {
 			.unwrap();
 		}
 
-		let uuids = extract_persistent_uuids_for_path(&db, &root).await.unwrap();
+		let uuids = extract_persistent_uuids_for_path(&db, HERE, &root)
+			.await
+			.unwrap();
 		assert_eq!(uuids.get(&root), Some(&root_uuid));
 		assert_eq!(uuids.get(&child), Some(&child_uuid));
 		let file = child.join("photo.jpg");
@@ -508,17 +515,18 @@ mod tests {
 		assert_eq!(uuids.len(), 3);
 
 		let root_children =
-			lookup_direct_child_uuids(&db, &root, &[child.clone(), child.join("photo.jpg")])
+			lookup_direct_child_uuids(&db, HERE, &root, &[child.clone(), child.join("photo.jpg")])
 				.await
 				.unwrap();
 		assert_eq!(root_children.len(), 1);
 		assert_eq!(root_children.get(&child), Some(&child_uuid));
-		let nested_children = lookup_direct_child_uuids(&db, &child, std::slice::from_ref(&file))
-			.await
-			.unwrap();
+		let nested_children =
+			lookup_direct_child_uuids(&db, HERE, &child, std::slice::from_ref(&file))
+				.await
+				.unwrap();
 		assert_eq!(nested_children.get(&file), Some(&file_uuid));
 
-		let lookup = DatabaseUuidLookup::new(db.clone());
+		let lookup = DatabaseUuidLookup::new(db.clone(), HERE);
 		assert_eq!(lookup.lookup(&file).await, Some(file_uuid));
 		assert_eq!(lookup.lookup(&child).await, Some(child_uuid));
 		assert_eq!(lookup.lookup(&child.join("missing.jpg")).await, None);
@@ -580,7 +588,9 @@ mod tests {
 		db.execute_unprepared("WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM seq WHERE n<99999) INSERT INTO entries SELECT n+2, 'file_'||n, 'txt', 0, randomblob(16), 1, NULL FROM seq").await.unwrap();
 
 		let start = std::time::Instant::now();
-		let mut overlay = extract_persistent_uuids_for_path(&db, &root).await.unwrap();
+		let mut overlay = extract_persistent_uuids_for_path(&db, HERE, &root)
+			.await
+			.unwrap();
 		assert_eq!(overlay.len(), 100_001);
 		overlay.remove(&root);
 		let result = index.reconcile_with_persistent(library_id, &root, &overlay);
@@ -612,7 +622,7 @@ mod tests {
 			   (2, 'cat', 'jpg', 0, randomblob(16), 1, 7),
 			   (3, 'music', NULL, 1, randomblob(16), NULL, NULL);
 			 INSERT INTO directory_paths VALUES (1, '/home/photos'), (3, '/home/music');
-			 INSERT INTO locations VALUES (1, 3, 1);
+			 INSERT INTO locations VALUES (1, 3, 1, NULL);
 			 INSERT INTO entry_closure VALUES (1, 1, 0), (1, 2, 1), (2, 2, 0), (3, 3, 0);",
 		)
 		.await
@@ -620,15 +630,17 @@ mod tests {
 		let home = Path::new("/home");
 		let photos = home.join("photos");
 		let cat = photos.join("cat.jpg");
-		let found = extract_persistent_uuids_for_path(&db, home).await.unwrap();
+		let found = extract_persistent_uuids_for_path(&db, HERE, home)
+			.await
+			.unwrap();
 		assert!(found.is_empty(), "{found:?}");
 		for (folder, child) in [(home, &photos), (&photos, &cat)] {
-			let found = lookup_direct_child_uuids(&db, folder, std::slice::from_ref(child))
+			let found = lookup_direct_child_uuids(&db, HERE, folder, std::slice::from_ref(child))
 				.await
 				.unwrap();
 			assert!(found.is_empty(), "{found:?}");
 		}
-		let lookup = DatabaseUuidLookup::new(db.clone());
+		let lookup = DatabaseUuidLookup::new(db.clone(), HERE);
 		for path in [&photos, &cat, &home.join("music")] {
 			assert_eq!(lookup.lookup(path).await, None, "{}", path.display());
 		}
@@ -637,9 +649,22 @@ mod tests {
 		db.execute_unprepared("DELETE FROM locations; UPDATE entries SET volume_id = NULL")
 			.await
 			.unwrap();
-		let found = extract_persistent_uuids_for_path(&db, home).await.unwrap();
+		let found = extract_persistent_uuids_for_path(&db, HERE, home)
+			.await
+			.unwrap();
 		assert_eq!(found.len(), 3);
 		assert!(lookup.lookup(&cat).await.is_some());
+
+		// So does a volume whose device is no longer in the library.
+		db.execute_unprepared(
+			"INSERT INTO volumes VALUES (9, randomblob(16)); UPDATE entries SET volume_id = 9",
+		)
+		.await
+		.unwrap();
+		let found = extract_persistent_uuids_for_path(&db, HERE, home)
+			.await
+			.unwrap();
+		assert_eq!(found.len(), 3);
 	}
 
 	#[test]

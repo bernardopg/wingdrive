@@ -9,7 +9,7 @@ use std::sync::{
 	atomic::{AtomicUsize, Ordering},
 	Arc,
 };
-use std::time::Duration;
+use std::{path::Path, time::Duration};
 
 use anyhow::{Context, Result};
 use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set};
@@ -24,10 +24,11 @@ use wing_core::{
 			content_identity, device, directory_paths, entry, entry_closure, location, volume,
 		},
 		event::{Event, EventSubscriber},
+		sync::Syncable,
 	},
 	library::Library,
 	location::{create_location, IndexMode, LocationCreateArgs},
-	ops::indexing::IndexerJob,
+	ops::indexing::{ephemeral::extract_persistent_uuids_for_path, IndexerJob},
 	timestamp::Timestamp,
 	Core,
 };
@@ -531,6 +532,120 @@ async fn a_shortcut_on_this_device_does_not_hide_the_folder_of_another() -> Resu
 	shelf.stop().await
 }
 
+/// The device that asks is the one of the library, and not the last one that a core in this
+/// process started with.
+#[tokio::test]
+async fn a_second_core_in_the_process_leaves_the_folders_of_the_first_in_place() -> Result<()> {
+	let shelf = Shelf::new().await?;
+	let db = shelf.db();
+	let content = add_content(db, "beach").await?;
+	let beach = add_photo(db, shelf.here.volume, shelf.here.folder, "beach", content).await?;
+	let (server, folder) = (shelf.server.volume, shelf.server.folder);
+	add_photo(db, server, folder, "dune", content).await?;
+	let (second, _library, _photos, _temp) = Shelf::open().await?;
+
+	for method in ["query:files.directory_listing", "query:files.media_listing"] {
+		for (device, name, place) in [
+			("local", "beach", shelf.on_this_device("beach.jpg")),
+			(SERVER, "dune", shelf.on_server("dune.jpg")),
+		] {
+			assert_eq!(
+				shelf.listed(method, device, false).await?,
+				[(name.to_string(), json!(place))],
+				"{method} on {device}"
+			);
+		}
+	}
+	let file = shelf
+		.rpc("query:files.by_id", json!({ "file_id": beach.uuid }))
+		.await?;
+	assert_eq!(file["wing_path"], json!(shelf.on_this_device("beach.jpg")));
+	let folder = Path::new(&shelf.photos);
+	let uuids = extract_persistent_uuids_for_path(db, shelf.library.this_device(), folder).await?;
+	assert_eq!(uuids.get(&folder.join("beach.jpg")).copied(), beach.uuid);
+	assert!(!uuids.contains_key(&folder.join("dune.jpg")));
+	second
+		.shutdown()
+		.await
+		.map_err(|e| anyhow::anyhow!("{e}"))?;
+	shelf.stop().await
+}
+
+/// Untracking a volume leaves the entries of a scan of the whole volume, and with no location
+/// above them nothing says any more on which device they are.
+#[tokio::test]
+async fn a_folder_of_an_unknown_device_stays_in_its_listing() -> Result<()> {
+	let shelf = Shelf::new().await?;
+	let db = shelf.db();
+	let content = add_content(db, "dune").await?;
+	let (volume, folder) = (shelf.server.volume, shelf.server.folder);
+	add_photo(db, volume, folder, "dune", content).await?;
+	add_photo(db, shelf.here.volume, shelf.here.folder, "beach", content).await?;
+	location::Entity::delete_many()
+		.filter(location::Column::Uuid.eq(shelf.server.location))
+		.exec(db)
+		.await?;
+	volume::Entity::delete_by_id(volume).exec(db).await?;
+
+	let listing = "query:files.directory_listing";
+	assert_eq!(
+		shelf.listed(listing, SERVER, false).await?,
+		[("dune".to_string(), json!(shelf.on_server("dune.jpg")))]
+	);
+	// The folder that is known to be here still comes before the one that may be.
+	let here = shelf.listed(listing, "local", false).await?;
+	assert_eq!(
+		here,
+		[(
+			"beach".to_string(),
+			json!(shelf.on_this_device("beach.jpg"))
+		)]
+	);
+	shelf.stop().await
+}
+
+/// A Mac makes the UUID of a network volume from its address and mount point.
+/// Two of them with the same share then sync one row, which names the one that wrote it last.
+#[tokio::test]
+async fn a_volume_that_two_devices_share_does_not_move_the_folders_of_one_to_the_other(
+) -> Result<()> {
+	let shelf = Shelf::new().await?;
+	let db = shelf.db();
+	let content = add_content(db, "beach").await?;
+	let beach = add_photo(db, shelf.here.volume, shelf.here.folder, "beach", content).await?;
+	let (volume, folder) = (shelf.server.volume, shelf.server.folder);
+	add_photo(db, volume, folder, "dune", content).await?;
+	let share = volume::Entity::find_by_id(shelf.here.volume)
+		.one(db)
+		.await?
+		.context("volume")?;
+	let mut theirs = share.to_sync_json()?;
+	theirs["device_id"] = json!(shelf.server.device);
+	volume::Model::apply_state_change(theirs, db).await?;
+	let owner = volume::Entity::find_by_id(share.id).one(db).await?;
+	assert_eq!(owner.map(|row| row.device_id), Some(shelf.server.device));
+
+	let listing = "query:files.directory_listing";
+	for (device, name, place) in [
+		("local", "beach", shelf.on_this_device("beach.jpg")),
+		(SERVER, "dune", shelf.on_server("dune.jpg")),
+	] {
+		assert_eq!(
+			shelf.listed(listing, device, false).await?,
+			[(name.to_string(), json!(place))],
+			"{device}"
+		);
+	}
+	let file = shelf
+		.rpc("query:files.by_id", json!({ "file_id": beach.uuid }))
+		.await?;
+	assert_eq!(file["wing_path"], json!(shelf.on_this_device("beach.jpg")));
+	let folder = Path::new(&shelf.photos);
+	let uuids = extract_persistent_uuids_for_path(db, shelf.here.device, folder).await?;
+	assert_eq!(uuids.get(&folder.join("beach.jpg")).copied(), beach.uuid);
+	shelf.stop().await
+}
+
 #[tokio::test]
 async fn a_new_file_is_not_indexed_into_the_folder_of_another_device() -> Result<()> {
 	let (core, library, photos, _temp) = Shelf::open().await?;
@@ -632,7 +747,7 @@ async fn every_query_names_the_place_of_an_entry_the_same_way() -> Result<()> {
 		paths
 	};
 
-	let files = File::from_entry_uuids(db, &ids).await?;
+	let files = File::from_entry_uuids(db, shelf.library.this_device(), &ids).await?;
 	assert_eq!(files.len(), 3);
 	for file in &files {
 		let (_, path) = expected
@@ -835,7 +950,8 @@ async fn statements(db: &DatabaseConnection, ids: &[Uuid]) -> Result<usize> {
 			count.fetch_add(1, Ordering::SeqCst);
 		}
 	});
-	let files = File::from_entry_uuids(&counted, ids).await?;
+	let files =
+		File::from_entry_uuids(&counted, wing_core::device::get_current_device_id(), ids).await?;
 	anyhow::ensure!(files.len() == ids.len(), "every entry becomes a file");
 	Ok(count.load(Ordering::SeqCst))
 }

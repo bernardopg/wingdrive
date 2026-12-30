@@ -190,7 +190,7 @@ impl LibraryQuery for DirectoryListingQuery {
 		let db = library.db();
 
 		// Check if this path's location has IndexMode::None
-		if let Some(should_use_ephemeral) = self.check_location_index_mode(db.conn()).await {
+		if let Some(should_use_ephemeral) = self.check_location_index_mode(&library).await {
 			if should_use_ephemeral {
 				tracing::debug!("IndexMode::None, using ephemeral indexing");
 				return self
@@ -199,7 +199,7 @@ impl LibraryQuery for DirectoryListingQuery {
 			}
 		}
 
-		match PathResolver::find_folder(db.conn(), &self.input.path).await? {
+		match PathResolver::find_folder(db.conn(), library.this_device(), &self.input.path).await? {
 			Some(folder) => {
 				tracing::debug!("Indexed path, entry_id={}", folder.entry_id);
 				self.query_indexed_directory_impl(&folder, db.conn()).await
@@ -773,6 +773,7 @@ impl DirectoryListingQuery {
 			let persistent_uuids = if let Some(library) = &library {
 				match crate::ops::indexing::ephemeral::lookup_direct_child_uuids(
 					library.db().conn(),
+					library.this_device(),
 					&local_path,
 					&children,
 				)
@@ -839,7 +840,9 @@ impl DirectoryListingQuery {
 			if let Some(library) = &library {
 				let ids: Vec<_> = files.iter().map(|file| file.id).collect();
 				for chunk in ids.chunks(250) {
-					match File::from_entry_uuids(library.db().conn(), chunk).await {
+					match File::from_entry_uuids(library.db().conn(), library.this_device(), chunk)
+						.await
+					{
 						Ok(persistent) => persistent_files.extend(persistent),
 						Err(error) => {
 							tracing::warn!(%error, "Could not enrich ephemeral listing")
@@ -1195,10 +1198,13 @@ impl DirectoryListingQuery {
 	/// Whether this path has to be listed from the filesystem: `Some(true)` when every
 	/// location that contains it is in mode `none`, `Some(false)` when one indexes it,
 	/// `None` when no location contains it.
-	async fn check_location_index_mode(&self, db: &DatabaseConnection) -> Option<bool> {
+	async fn check_location_index_mode(&self, library: &crate::library::Library) -> Option<bool> {
+		let db = library.db().conn();
 		match &self.input.path {
 			WingPath::Physical { device_slug, path } => {
-				let device = PathResolver::find_device(db, device_slug).await.ok()?;
+				let device = PathResolver::find_device(db, library.this_device(), device_slug)
+					.await
+					.ok()?;
 				nesting::is_unindexed(db, device, path).await.ok()?
 			}
 			_ => None,

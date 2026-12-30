@@ -148,7 +148,8 @@ impl LibraryQuery for GetFilesByTagQuery {
 		let tags_by_entry =
 			load_tags_for_entries(conn, &entry_uuids, &content_uuids, &rows).await?;
 
-		let mut paths = PathResolver::wing_paths_of_rows(conn, &rows).await?;
+		let mut paths =
+			PathResolver::wing_paths_of_rows(conn, library.this_device(), &rows).await?;
 
 		// Build File objects — skip rows where required fields can't be decoded
 		let mut files = Vec::new();

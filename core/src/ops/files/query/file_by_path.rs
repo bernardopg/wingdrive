@@ -64,7 +64,7 @@ impl LibraryQuery for FileByPathQuery {
 		let wing_path = self.address(db.conn()).await?;
 
 		// Find the entry by WingPath
-		let entry_result = self.find_entry_by_wing_path(&wing_path, db.conn()).await;
+		let entry_result = self.find_entry_by_wing_path(&wing_path, &library).await;
 
 		// If found in database, process and return it
 		if let Ok(entry_model) = entry_result {
@@ -194,7 +194,7 @@ impl LibraryQuery for FileByPathQuery {
 			// Populate alternate paths (other instances of same content)
 			if let Some(content_id) = entry_model.content_id {
 				file.alternate_paths = self
-					.get_alternate_paths(content_id, entry_model.id, db.conn())
+					.get_alternate_paths(content_id, entry_model.id, &library)
 					.await?;
 			}
 
@@ -260,14 +260,15 @@ impl FileByPathQuery {
 		&self,
 		content_id: i32,
 		current_entry_id: i32,
-		db: &DatabaseConnection,
+		library: &crate::library::Library,
 	) -> QueryResult<Vec<WingPath>> {
+		let db = library.db().conn();
 		let copies = entry::Entity::find()
 			.filter(entry::Column::ContentId.eq(content_id))
 			.filter(entry::Column::Id.ne(current_entry_id))
 			.all(db)
 			.await?;
-		let mut paths = PathResolver::wing_paths(db, &copies).await?;
+		let mut paths = PathResolver::wing_paths(db, library.this_device(), &copies).await?;
 		Ok(copies
 			.iter()
 			.filter_map(|copy| paths.remove(&copy.id))
@@ -278,9 +279,9 @@ impl FileByPathQuery {
 	async fn find_entry_by_wing_path(
 		&self,
 		wing_path: &WingPath,
-		db: &DatabaseConnection,
+		library: &crate::library::Library,
 	) -> QueryResult<entry::Model> {
-		PathResolver::resolve_to_entry(db, wing_path)
+		PathResolver::resolve_to_entry(library.db().conn(), library.this_device(), wing_path)
 			.await
 			.map_err(|e| QueryError::Internal(format!("Database error: {}", e)))?
 			.ok_or_else(|| {

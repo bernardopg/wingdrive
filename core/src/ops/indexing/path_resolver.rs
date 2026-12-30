@@ -26,14 +26,24 @@ const ID_CHUNK: usize = 900;
 
 pub struct PathResolver;
 
+/// SQL for "a location of another device is on the volume `v`".
+///
+/// Two devices that mount the same network share can give its volume the same UUID. Sync then
+/// passes one row from one device to the other, and it no longer tells whose entries are on it.
+const SHARED_VOLUME: &str = "EXISTS (
+	SELECT 1 FROM locations o JOIN devices od ON od.id = o.device_id
+	WHERE o.volume_id = v.id AND od.uuid <> v.device_id)";
+
 /// SQL for the device that holds the entry with this table alias, by the same rule as
-/// [`PathResolver::wing_paths`]: the device of the volume, else the one of the location.
+/// [`PathResolver::wing_paths`]: the device of the volume, else the one of the location. NULL
+/// when neither tells, as for the entries that a removed volume leaves behind.
 ///
 /// A lookup by path text needs it, because another device can have a folder at the same path.
 pub(crate) fn owner_sql(entry: &str) -> String {
 	format!(
 		"COALESCE(
-			(SELECT v.device_id FROM volumes v WHERE v.id = {entry}.volume_id),
+			(SELECT v.device_id FROM volumes v JOIN devices vd ON vd.uuid = v.device_id
+			 WHERE v.id = {entry}.volume_id AND NOT {SHARED_VOLUME}),
 			(SELECT d.uuid FROM entry_closure c
 			 JOIN locations l ON l.entry_id = c.ancestor_id
 			 JOIN devices d ON d.id = l.device_id
@@ -90,16 +100,19 @@ struct Devices {
 }
 
 impl Devices {
-	async fn load<C: ConnectionTrait>(db: &C) -> Result<Self, DbErr> {
+	/// `current` is the device that asks, see `Library::this_device`.
+	async fn load<C: ConnectionTrait>(db: &C, current: Uuid) -> Result<Self, DbErr> {
 		let rows = db
 			.query_all_raw(Statement::from_string(
 				db.get_database_backend(),
-				"SELECT d.uuid, d.slug, v.id AS volume_id
-				 FROM devices d LEFT JOIN volumes v ON v.device_id = d.uuid",
+				format!(
+					"SELECT d.uuid, d.slug, v.id AS volume_id FROM devices d
+					 LEFT JOIN volumes v ON v.device_id = d.uuid AND NOT {SHARED_VOLUME}"
+				),
 			))
 			.await?;
 		let mut devices = Self {
-			current: crate::device::get_current_device_id(),
+			current,
 			slugs: HashMap::new(),
 			volumes: HashMap::new(),
 		};
@@ -160,13 +173,23 @@ impl Devices {
 	/// The name paths use for a device. An entry that nothing ties to a device was indexed here.
 	fn name(&self, device: Option<Uuid>) -> String {
 		let device = device.unwrap_or(self.current);
-		let slug = self.slugs.get(&device).map(String::as_str);
-		WingPath::device_name(device, slug.unwrap_or("local"))
+		let slug = self.slugs.get(&device).map_or("local", String::as_str);
+		// The names of "this device" are those of the process, whichever core asks.
+		let device = match device == self.current {
+			true => crate::device::get_current_device_id(),
+			false => device,
+		};
+		WingPath::device_name(device, slug)
 	}
 
 	/// The device a slug names; loading the devices has recorded all their slugs.
 	fn find(&self, slug: &str) -> Option<Uuid> {
-		WingPath::device_named(slug)
+		WingPath::device_named(slug).map(|device| {
+			match device == crate::device::get_current_device_id() {
+				true => self.current,
+				false => device,
+			}
+		})
 	}
 }
 
@@ -266,13 +289,14 @@ impl PathResolver {
 	/// The device comes from the volume that holds the entry, and an entry of a cloud volume
 	/// gets its cloud address. A file of another computer, or of a drive, is then never taken
 	/// for the local file at the same path. An entry whose folder has no stored path is missing
-	/// from the result.
+	/// from the result. `this_device` is the one that asks, see `Library::this_device`.
 	///
 	/// Events call this for a thousand entries at a time, so the folders and the devices are
 	/// read in batches: the number of queries grows by one or two per 900 folders, and not
 	/// with the entries.
 	pub async fn wing_paths<'a, C: ConnectionTrait>(
 		db: &C,
+		this_device: Uuid,
 		entries: impl IntoIterator<Item = &'a entry::Model>,
 	) -> Result<HashMap<i32, WingPath>, DbErr> {
 		let places = entries.into_iter().map(|entry| Place {
@@ -285,7 +309,7 @@ impl PathResolver {
 				entry.extension.as_deref(),
 			)
 		});
-		Self::locate(db, places.collect()).await
+		Self::locate(db, this_device, places.collect()).await
 	}
 
 	/// [`wing_paths`](Self::wing_paths) for the rows of a query that selects the columns
@@ -293,6 +317,7 @@ impl PathResolver {
 	/// `entry_volume_id`.
 	pub async fn wing_paths_of_rows<C: ConnectionTrait>(
 		db: &C,
+		this_device: Uuid,
 		rows: &[sea_orm::QueryResult],
 	) -> Result<HashMap<i32, WingPath>, DbErr> {
 		let places = rows.iter().map(|row| {
@@ -309,11 +334,12 @@ impl PathResolver {
 				)
 			})
 		});
-		Self::locate(db, places.collect::<Result<_, DbErr>>()?).await
+		Self::locate(db, this_device, places.collect::<Result<_, DbErr>>()?).await
 	}
 
 	async fn locate<C: ConnectionTrait>(
 		db: &C,
+		this_device: Uuid,
 		places: Vec<Place>,
 	) -> Result<HashMap<i32, WingPath>, DbErr> {
 		if places.is_empty() {
@@ -336,7 +362,7 @@ impl PathResolver {
 			stored.extend(rows.into_iter().map(|row| (row.entry_id, row.path)));
 		}
 
-		let devices = Devices::load(db).await?;
+		let devices = Devices::load(db, this_device).await?;
 		let owners = devices
 			.owners(db, places.iter().map(|place| (place.id, place.volume)))
 			.await?;
@@ -357,12 +383,17 @@ impl PathResolver {
 	}
 
 	/// Finds the indexed folder at `path` on the device, or the cloud volume, that it names.
+	/// `this_device` is the one that asks, see `Library::this_device`.
 	///
 	/// Two devices can have a folder at the same path, so the text alone does not say which
 	/// one is meant. It is all there is when no device has the name, as in a tab from before a
 	/// rename; the folder of this device is then the first guess.
+	///
+	/// A folder that nothing ties to a device, as after its volume was removed, answers to each
+	/// of them. It would otherwise be in the index and in no listing.
 	pub async fn find_folder<C: ConnectionTrait>(
 		db: &C,
+		this_device: Uuid,
 		path: &WingPath,
 	) -> Result<Option<IndexedFolder>, DbErr> {
 		let forms = path.stored_forms();
@@ -384,15 +415,17 @@ impl PathResolver {
 			return Ok(None);
 		}
 
-		let devices = Devices::load(db).await?;
+		let devices = Devices::load(db, this_device).await?;
 		let owners = devices
 			.owners(db, rows.iter().map(|(id, _, volume)| (*id, *volume)))
 			.await?;
 		let owner = |id: &i32| owners.get(id).copied();
-		let row = match path.device_slug().and_then(|slug| devices.find(slug)) {
-			Some(wanted) => rows
+		let wanted = path.device_slug().and_then(|slug| devices.find(slug));
+		let row = match wanted {
+			Some(_) => rows
 				.iter()
-				.find(|(id, ..)| owner(id).unwrap_or(devices.current) == wanted),
+				.find(|(id, ..)| owner(id) == wanted)
+				.or_else(|| rows.iter().find(|(id, ..)| owner(id).is_none())),
 			// A cloud address names no device, and each device that connects the account
 			// indexes it for itself.
 			None => rows
@@ -402,7 +435,7 @@ impl PathResolver {
 		};
 		Ok(row.map(|(entry_id, path, _)| IndexedFolder {
 			entry_id: *entry_id,
-			device: devices.name(owner(entry_id)),
+			device: devices.name(owner(entry_id).or(wanted)),
 			path: path.clone(),
 		}))
 	}
@@ -410,9 +443,10 @@ impl PathResolver {
 	/// The device of this library that a slug in a path names, by any of its names.
 	pub(crate) async fn find_device<C: ConnectionTrait>(
 		db: &C,
+		this_device: Uuid,
 		slug: &str,
 	) -> Result<Option<Uuid>, DbErr> {
-		Ok(Devices::load(db).await?.find(slug))
+		Ok(Devices::load(db, this_device).await?.find(slug))
 	}
 
 	/// Rewrites the stored path of a moved directory and of every directory below it.
@@ -445,8 +479,10 @@ impl PathResolver {
 
 	/// Resolve an WingPath to its entry in the database (reverse lookup)
 	/// Returns the entry with full metadata (size, file_count, aggregate_size, etc.)
+	/// `this_device` is the one that asks, see `Library::this_device`.
 	pub async fn resolve_to_entry<C: ConnectionTrait>(
 		db: &C,
+		this_device: Uuid,
 		path: &WingPath,
 	) -> Result<Option<entry::Model>, DbErr> {
 		match path {
@@ -456,8 +492,7 @@ impl PathResolver {
 			} => {
 				// The `local` placeholder and the device UUID name this device too
 				let named = if path.is_local() {
-					Condition::all()
-						.add(device::Column::Uuid.eq(crate::device::get_current_device_id()))
+					Condition::all().add(device::Column::Uuid.eq(this_device))
 				} else {
 					Condition::any()
 						.add(device::Column::Slug.eq(device_slug.as_str()))

@@ -876,7 +876,12 @@ impl WingPath {
 					.await
 					.map_err(|e| PathResolutionError::DatabaseError(e.to_string()))?;
 
-				let paths = crate::ops::indexing::PathResolver::wing_paths(db, &entries).await?;
+				let paths = crate::ops::indexing::PathResolver::wing_paths(
+					db,
+					job_ctx.library().this_device(),
+					&entries,
+				)
+				.await?;
 				entries
 					.iter()
 					.filter_map(|entry| paths.get(&entry.id))

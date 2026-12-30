@@ -97,7 +97,7 @@ impl FileSearchQuery {
 
 		let db = library.db();
 		// Determine which index to use (ephemeral or persistent)
-		let index_type = self.determine_index_type(&context, db.conn()).await?;
+		let index_type = self.determine_index_type(&context, &library).await?;
 
 		tracing::info!(
 			"Search scope: {:?}, index: {:?}, mode: {:?}, limit: {}, offset: {}",
@@ -127,10 +127,17 @@ impl FileSearchQuery {
 						.collect();
 					hits.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 					hits.truncate(FTS_MATCH_CAP as usize);
-					self.materialize(db.conn(), "", hits, self.input.pagination.limit)
-						.await?
+					self.materialize(
+						db.conn(),
+						library.this_device(),
+						"",
+						hits,
+						self.input.pagination.limit,
+					)
+					.await?
 				} else {
-					self.search_page(db.conn(), preview).await?
+					self.search_page(db.conn(), library.this_device(), preview)
+						.await?
 				};
 				crate::infra::job::budget::record_search(start_time.elapsed());
 				let execution_time = start_time.elapsed().as_millis() as u64;
@@ -163,17 +170,19 @@ impl FileSearchQuery {
 		db: &DatabaseConnection,
 		_device_slug_map: &std::collections::HashMap<Uuid, String>,
 	) -> QueryResult<SearchPage> {
-		self.search_page(db, None).await
+		self.search_page(db, crate::device::get_current_device_id(), None)
+			.await
 	}
 
 	async fn search_page(
 		&self,
 		db: &DatabaseConnection,
+		this_device: Uuid,
 		preview: Preview<'_>,
 	) -> QueryResult<SearchPage> {
 		// For empty queries (recents view), skip FTS and query entries directly
 		if self.input.query.trim().is_empty() {
-			let results = self.execute_fast_search_no_fts(db).await?;
+			let results = self.execute_fast_search_no_fts(db, this_device).await?;
 			return Ok(SearchPage {
 				total: PaginatorTrait::count(self.no_fts_query(db).await?, db).await?,
 				facets: SearchFacets::from_results(&results),
@@ -201,6 +210,7 @@ impl FileSearchQuery {
 				let first = self
 					.materialize(
 						db,
+						this_device,
 						&fts_query,
 						candidates,
 						self.input.pagination.limit.min(16),
@@ -213,13 +223,20 @@ impl FileSearchQuery {
 		}
 		self.append_substring_matches(db, &mut fts_results, expression.as_ref())
 			.await?;
-		self.materialize(db, &fts_query, fts_results, self.input.pagination.limit)
-			.await
+		self.materialize(
+			db,
+			this_device,
+			&fts_query,
+			fts_results,
+			self.input.pagination.limit,
+		)
+		.await
 	}
 
 	async fn materialize(
 		&self,
 		db: &DatabaseConnection,
+		this_device: Uuid,
 		fts_query: &str,
 		mut fts_results: Vec<(i32, f64)>,
 		limit: u32,
@@ -485,7 +502,7 @@ impl FileSearchQuery {
 				});
 		}
 
-		let mut paths = PathResolver::wing_paths_of_rows(db, &rows).await?;
+		let mut paths = PathResolver::wing_paths_of_rows(db, this_device, &rows).await?;
 
 		// Convert results to FileSearchResult objects
 		let mut results = Vec::new();
@@ -990,6 +1007,7 @@ impl FileSearchQuery {
 	async fn execute_fast_search_no_fts(
 		&self,
 		db: &DatabaseConnection,
+		this_device: Uuid,
 	) -> QueryResult<Vec<crate::ops::search::output::FileSearchResult>> {
 		tracing::info!(
 			"Executing fast search without FTS (empty query), sorting by {:?}",
@@ -1095,7 +1113,7 @@ impl FileSearchQuery {
 		let identities_by_content_id: std::collections::HashMap<i32, &content_identity::Model> =
 			content_identities.iter().map(|ci| (ci.id, ci)).collect();
 
-		let mut paths = PathResolver::wing_paths(db, &entries).await?;
+		let mut paths = PathResolver::wing_paths(db, this_device, &entries).await?;
 
 		// Convert entries to FileSearchResult, hydrating each with content_identity
 		let mut results = Vec::new();
@@ -1473,7 +1491,10 @@ impl FileSearchQuery {
 		&self,
 		db: &DatabaseConnection,
 	) -> QueryResult<Vec<EnhancedFileSearchResult>> {
-		let entry_results = self.search_page(db, None).await?.results;
+		let entry_results = self
+			.search_page(db, crate::device::get_current_device_id(), None)
+			.await?
+			.results;
 
 		if entry_results.is_empty() {
 			return Ok(Vec::new());
@@ -1498,21 +1519,25 @@ impl FileSearchQuery {
 	async fn determine_index_type(
 		&self,
 		context: &Arc<CoreContext>,
-		db: &DatabaseConnection,
+		library: &crate::library::Library,
 	) -> QueryResult<crate::ops::search::IndexType> {
 		use crate::ops::search::IndexType;
+		let db = library.db().conn();
+		let this_device = library.this_device();
 
 		match &self.input.scope {
 			SearchScope::Path { path } => {
 				// Check if location has IndexMode::None
-				if let Some(should_use_ephemeral) = self.check_location_index_mode(path, db).await {
+				if let Some(should_use_ephemeral) =
+					self.check_location_index_mode(path, this_device, db).await
+				{
 					if should_use_ephemeral {
 						return Ok(IndexType::Ephemeral);
 					}
 				}
 
 				// Try to find path in database
-				match PathResolver::find_folder(db, path).await? {
+				match PathResolver::find_folder(db, this_device, path).await? {
 					Some(_) => Ok(IndexType::Persistent),
 					None => {
 						// Path not indexed - check if ephemeral cache has it
@@ -1551,12 +1576,15 @@ impl FileSearchQuery {
 	async fn check_location_index_mode(
 		&self,
 		path: &WingPath,
+		this_device: Uuid,
 		db: &DatabaseConnection,
 	) -> Option<bool> {
 		let WingPath::Physical { device_slug, path } = path else {
 			return None;
 		};
-		let device = PathResolver::find_device(db, device_slug).await.ok()?;
+		let device = PathResolver::find_device(db, this_device, device_slug)
+			.await
+			.ok()?;
 		crate::location::nesting::is_unindexed(db, device, path)
 			.await
 			.ok()?
@@ -1580,8 +1608,10 @@ impl FileSearchQuery {
 		};
 
 		let cache = context.ephemeral_cache();
-		let lookup =
-			crate::ops::indexing::ephemeral::DatabaseUuidLookup::new(library.db().conn().clone());
+		let lookup = crate::ops::indexing::ephemeral::DatabaseUuidLookup::new(
+			library.db().conn().clone(),
+			library.this_device(),
+		);
 		let page = crate::ops::search::ephemeral_search::search_ephemeral_index(
 			&self.input.query,
 			path,

@@ -238,7 +238,8 @@ impl LibraryQuery for AlternateInstancesQuery {
 			None
 		};
 
-		let mut paths = PathResolver::wing_paths(db.conn(), &alternate_entries).await?;
+		let mut paths =
+			PathResolver::wing_paths(db.conn(), library.this_device(), &alternate_entries).await?;
 
 		// Convert each entry to a complete File object
 		let mut instances = Vec::new();

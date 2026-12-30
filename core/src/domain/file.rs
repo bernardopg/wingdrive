@@ -378,7 +378,9 @@ impl crate::domain::resource::Identifiable for File {
 		db: &sea_orm::DatabaseConnection,
 		ids: &[Uuid],
 	) -> crate::common::errors::Result<Vec<Self>> {
-		File::from_entry_uuids(db, ids).await
+		// An event is built from the database alone. The device of the process is that of the
+		// library, unless a test runs several cores.
+		File::from_entry_uuids(db, crate::device::get_current_device_id(), ids).await
 	}
 }
 
@@ -692,9 +694,11 @@ impl File {
 	/// dependencies (Entry, ContentIdentity, Sidecar) change.
 	///
 	/// Efficiently loads all necessary data in batch queries and constructs
-	/// fully-populated File instances.
+	/// fully-populated File instances. `this_device` is the `Library::this_device` of the
+	/// library, which the paths call by its own name.
 	pub async fn from_entry_uuids(
 		db: &sea_orm::DatabaseConnection,
+		this_device: Uuid,
 		entry_uuids: &[Uuid],
 	) -> crate::common::errors::Result<Vec<File>> {
 		use crate::infra::db::entities::{content_identity, entry, sidecar};
@@ -895,6 +899,7 @@ impl File {
 
 		let paths = crate::ops::indexing::PathResolver::wing_paths(
 			db,
+			this_device,
 			entries
 				.iter()
 				.chain(entries_by_content_id.values().flatten()),

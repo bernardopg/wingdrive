@@ -6,15 +6,18 @@
 use crate::{domain::addressing::WingPath, ops::indexing::PathResolver};
 use anyhow::Result;
 use sea_orm::DatabaseConnection;
+use uuid::Uuid;
 
 /// Database query engine for copy preparation
 pub struct CopyDatabaseQuery {
 	db: DatabaseConnection,
+	this_device: Uuid,
 }
 
 impl CopyDatabaseQuery {
-	pub fn new(db: DatabaseConnection) -> Self {
-		Self { db }
+	/// `this_device` is the `Library::this_device` of the library.
+	pub fn new(db: DatabaseConnection, this_device: Uuid) -> Self {
+		Self { db, this_device }
 	}
 
 	/// Get instant estimates for multiple source paths
@@ -25,7 +28,7 @@ impl CopyDatabaseQuery {
 
 		for source in sources {
 			// Use canonical PathResolver for all path types
-			match PathResolver::resolve_to_entry(&self.db, source).await {
+			match PathResolver::resolve_to_entry(&self.db, self.this_device, source).await {
 				Ok(Some(entry)) => {
 					let (file_count, total_size) = match entry.kind {
 						0 => (1u64, entry.size as u64),                              // File

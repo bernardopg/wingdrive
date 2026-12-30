@@ -86,7 +86,7 @@ impl LibraryAction for AddItemAction {
 		// Resolve entry_uuid if this is a Path item
 		let entry_uuid = if let ItemType::Path { ref wing_path } = self.input.item_type {
 			tracing::info!("Resolving WingPath to entry_uuid: {:?}", wing_path);
-			let resolved = resolve_wing_path_to_entry_uuid(wing_path, db).await;
+			let resolved = resolve_wing_path_to_entry_uuid(wing_path, &library).await;
 			tracing::info!("Resolved entry_uuid: {:?}", resolved);
 			resolved
 		} else {
@@ -161,9 +161,12 @@ crate::register_library_action!(AddItemAction, "wings.add_item");
 /// so this uses the path resolver the file queries use.
 async fn resolve_wing_path_to_entry_uuid(
 	wing_path: &WingPath,
-	db: &sea_orm::DatabaseConnection,
+	library: &crate::library::Library,
 ) -> Option<uuid::Uuid> {
-	match crate::ops::indexing::PathResolver::resolve_to_entry(db, wing_path).await {
+	let db = library.db().conn();
+	match crate::ops::indexing::PathResolver::resolve_to_entry(db, library.this_device(), wing_path)
+		.await
+	{
 		Ok(entry) => entry.and_then(|entry| entry.uuid),
 		Err(error) => {
 			tracing::warn!(

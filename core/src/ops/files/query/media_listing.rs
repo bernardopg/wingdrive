@@ -136,7 +136,8 @@ impl LibraryQuery for MediaListingQuery {
 
 		let folder = match &self.input.path {
 			WingPath::Physical { .. } | WingPath::Cloud { .. } => {
-				PathResolver::find_folder(db.conn(), &self.input.path).await?
+				PathResolver::find_folder(db.conn(), library.this_device(), &self.input.path)
+					.await?
 			}
 			WingPath::Sidecar { .. } => {
 				return Err(QueryError::Internal(
@@ -317,7 +318,8 @@ impl LibraryQuery for MediaListingQuery {
 				});
 		}
 
-		let mut paths = PathResolver::wing_paths_of_rows(db.conn(), &rows).await?;
+		let mut paths =
+			PathResolver::wing_paths_of_rows(db.conn(), library.this_device(), &rows).await?;
 
 		// Convert to File objects
 		let mut files = Vec::new();

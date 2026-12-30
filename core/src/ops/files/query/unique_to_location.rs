@@ -98,7 +98,8 @@ impl LibraryQuery for UniqueToLocationQuery {
 		let db = library.db().conn();
 
 		// Execute the query to find unique files
-		self.find_unique_files_in_location(db).await
+		self.find_unique_files_in_location(db, library.this_device())
+			.await
 	}
 }
 
@@ -113,6 +114,7 @@ impl UniqueToLocationQuery {
 	async fn find_unique_files_in_location(
 		&self,
 		db: &DatabaseConnection,
+		this_device: Uuid,
 	) -> QueryResult<UniqueToLocationOutput> {
 		let location_model = location::Entity::find()
 			.filter(location::Column::Uuid.eq(self.input.location_id))
@@ -183,7 +185,7 @@ impl UniqueToLocationQuery {
 			}
 		}
 
-		let mut paths = PathResolver::wing_paths(db, models.values()).await?;
+		let mut paths = PathResolver::wing_paths(db, this_device, models.values()).await?;
 		let files = listed
 			.into_iter()
 			.filter_map(|entry_id| {

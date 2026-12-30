@@ -80,6 +80,7 @@ impl LibraryQuery for FileByIdQuery {
 			};
 			let mut paths = PathResolver::wing_paths(
 				db.conn(),
+				library.this_device(),
 				std::iter::once(&entry_model).chain(copies.iter()),
 			)
 			.await?;

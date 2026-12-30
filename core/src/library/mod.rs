@@ -255,6 +255,17 @@ impl Library {
 		&self.core_context
 	}
 
+	/// The device that opened this library.
+	///
+	/// Lookups take it from here and not from `get_current_device_id`, which is the device of
+	/// the last core that started in the process.
+	pub fn this_device(&self) -> Uuid {
+		self.core_context
+			.device_manager
+			.device_id()
+			.unwrap_or_else(|_| crate::device::get_current_device_id())
+	}
+
 	/// Initialize the sync service (called during library setup)
 	#[cfg_attr(test, allow(dead_code))] // Exposed for integration tests
 	pub async fn init_sync_service(
