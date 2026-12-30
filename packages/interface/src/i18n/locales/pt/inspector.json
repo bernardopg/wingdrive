@@ -62,7 +62,7 @@
 	},
 	"replacedDisk": {
 		"away": "Este local não está disponível. O disco dele não está conectado. O índice foi mantido.",
-		"another": "Em {{path}} está montado outro disco, e não o deste local. O índice foi mantido.",
+		"another": "Outro disco está montado em {{path}}, não o deste local. O índice foi mantido.",
 		"hint": "Você copiou os arquivos para um disco maior? Compare os dois e mantenha o local, com as tags, no disco novo.",
 		"compare": "Comparar os discos"
 	},

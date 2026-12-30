@@ -699,7 +699,7 @@
 	},
 	"acceptDisk": {
 		"title": "Usar o disco novo",
-		"intro": "Em {{path}} está montado outro disco. O WingDrive compara os nomes e tamanhos do índice com os arquivos dele, sem abrir nenhum.",
+		"intro": "Outro disco está montado em {{path}}. O WingDrive compara os nomes e tamanhos do índice com os arquivos dele, sem abrir nenhum.",
 		"before": "Antes",
 		"now": "Agora",
 		"unknownDisk": "Disco desconhecido",

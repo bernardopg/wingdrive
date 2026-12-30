@@ -120,7 +120,7 @@ function AcceptDiskDialog({disk, ...props}: UseDialogProps & {disk: ReplacedDisk
 				</div>
 				<div>
 					<p>{t('acceptDisk.locations', {count: disk.locations.length})}</p>
-					<ul className="text-ink max-h-24 list-disc overflow-y-auto pl-5">
+					<ul className="text-ink max-h-24 overflow-y-auto pl-3">
 						{disk.locations.map((location) => (
 							<li key={location.id} className="truncate" title={location.path}>
 								{location.name}
