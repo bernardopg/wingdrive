@@ -1,0 +1,50 @@
+[adapter]
+id = "tracker"
+name = "Tracker"
+summary = "Prints the lines of a file"
+version = "1.0.0"
+author = "WingDrive"
+license = "MIT"
+contract = 1
+platforms = ["linux", "macos", "windows"]
+
+[adapter.runtime]
+kind = "python3"
+entry = "sync.py"
+
+[adapter.permissions]
+read = ["{config.file}"]
+
+[[adapter.config]]
+key = "file"
+name = "File"
+type = "string"
+required = true
+
+[data_type]
+id = "tracker"
+name = "Tracker"
+
+[models.issue]
+fields.title = "string"
+fields.body = "text"
+fields.updated = "datetime"
+[models.issue.relations]
+many_to_many = ["label"]
+
+[models.comment]
+fields.author = "string"
+fields.body = "text"
+[models.comment.relations]
+belongs_to = ["issue"]
+self_referential = "reply_to"
+
+[models.label]
+fields.name = "string"
+
+[search]
+primary_model = "issue"
+title = "title"
+preview = "body"
+search_fields = ["title", "body"]
+date_field = "updated"

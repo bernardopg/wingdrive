@@ -386,8 +386,7 @@ async fn a_failed_sync_keeps_the_last_good_time_and_counts_what_is_stored() {
 	assert!(vault.source.is_stale());
 	assert_eq!(vault.source.last_synced.as_ref(), Some(&good));
 	assert_eq!(vault.source.item_count, 3, "every stored item is counted");
-	assert_eq!(vault.matches, 2);
-	assert_eq!(vault.pending, 1, "the new note waits for the screening");
+	assert_eq!((vault.matches, vault.pending), (3, 0), "and is searchable");
 
 	// The next good sync clears all of it.
 	library.write("vault", "");

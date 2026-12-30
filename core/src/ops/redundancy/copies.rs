@@ -6,7 +6,11 @@
 //! volume can be unknown, and a disconnected disk cannot be read. Those cases have their own
 //! status, so no caller can add them to the redundant total by accident.
 
-use sea_orm::{ConnectionTrait, DbErr, EntityTrait, QueryOrder};
+use std::collections::HashMap;
+
+use sea_orm::{
+	ConnectionTrait, DbBackend, DbErr, EntityTrait, FromQueryResult, QueryOrder, Statement,
+};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use uuid::Uuid;
@@ -77,7 +81,7 @@ impl CopyIndex {
 		))
 	}
 
-	fn new(
+	pub(super) fn new(
 		volumes: Vec<volume::Model>,
 		this_device: Uuid,
 		is_connected: impl Fn(Uuid) -> bool,
@@ -166,12 +170,79 @@ impl CopyIndex {
 	/// The unary plus keeps SQLite on `idx_entries_content_volume`, which returns the groups in
 	/// order. Without it, the planner reads the entries by volume and sorts them.
 	pub fn copies_from_sql(&self) -> String {
+		self.copies_of_sql("e.content_id IS NOT NULL")
+	}
+
+	fn copies_of_sql(&self, contents: &str) -> String {
 		format!(
-			"FROM entries e WHERE e.content_id IS NOT NULL AND e.volume_id IS NOT NULL \
+			"FROM entries e WHERE {contents} AND e.volume_id IS NOT NULL \
 			 AND +e.volume_id IN ({volumes}) AND +e.kind = {file} GROUP BY e.content_id",
 			volumes = self.volume_ids_sql(),
 			file = entry::EntryKind::File as i32,
 		)
+	}
+
+	/// Contents with this status, from the one with this ID on and in the order of the IDs. With a
+	/// volume, only those that it holds.
+	///
+	/// The index returns the groups in this order, so a page costs only the contents that it reads.
+	pub(super) fn contents_sql(
+		&self,
+		status: RedundancyStatus,
+		volume: Option<i32>,
+		from: i32,
+		limit: usize,
+	) -> String {
+		let held = volume.map_or(String::new(), |volume| {
+			format!(" AND MAX(e.volume_id = {volume})")
+		});
+		format!(
+			"SELECT e.content_id {copies} HAVING {found} = {status}{held} \
+			 ORDER BY e.content_id LIMIT {limit}",
+			copies = self.copies_of_sql(&format!("e.content_id >= {from}")),
+			found = self.status_sql(),
+			status = status.code(),
+		)
+	}
+
+	/// Status of each of these contents, by the row ID of the content identity. One that no
+	/// tracked volume holds is not in the answer.
+	///
+	/// It costs an index lookup for each content, so a caller that needs a few does not read
+	/// the copies of the whole library.
+	pub async fn statuses(
+		&self,
+		db: &impl ConnectionTrait,
+		contents: &[i32],
+	) -> Result<HashMap<i32, RedundancyStatus>, DbErr> {
+		#[derive(FromQueryResult)]
+		struct Row {
+			content_id: i32,
+			status: i32,
+		}
+		let mut statuses = HashMap::with_capacity(contents.len());
+		for chunk in contents.chunks(500) {
+			let ids = chunk
+				.iter()
+				.map(i32::to_string)
+				.collect::<Vec<_>>()
+				.join(",");
+			let rows = Row::find_by_statement(Statement::from_string(
+				DbBackend::Sqlite,
+				format!(
+					"SELECT e.content_id AS content_id, {status} AS status {copies}",
+					status = self.status_sql(),
+					copies = self.copies_of_sql(&format!("e.content_id IN ({ids})")),
+				),
+			))
+			.all(db)
+			.await?;
+			statuses.extend(rows.iter().filter_map(|row| {
+				let status = RedundancyStatus::ALL.get(usize::try_from(row.status).ok()?)?;
+				Some((row.content_id, *status))
+			}));
+		}
+		Ok(statuses)
 	}
 
 	/// Condition on `entries` for the files that have one of these statuses.
@@ -226,14 +297,18 @@ impl CopyIndex {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
 	use super::*;
 	use crate::timestamp::Timestamp;
 
 	const HERE: Uuid = Uuid::from_u128(1);
 	const PEER: Uuid = Uuid::from_u128(2);
 
-	fn volume(id: i32, device_id: Uuid, is_removable: Option<bool>) -> volume::Model {
+	pub(in crate::ops::redundancy) fn volume(
+		id: i32,
+		device_id: Uuid,
+		is_removable: Option<bool>,
+	) -> volume::Model {
 		let now = Timestamp::now();
 		volume::Model {
 			id,

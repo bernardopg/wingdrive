@@ -23,7 +23,7 @@
 use std::path::Path;
 
 /// Bytes deliberately left unused on the destination volume.
-const RESERVE_BYTES: u64 = 256 * 1024 * 1024;
+pub const RESERVE_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Free space on the volume containing `path`, or `None` when no mount matches.
 ///

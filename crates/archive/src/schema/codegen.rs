@@ -111,7 +111,10 @@ pub fn generate_ddl(schema: &DataTypeSchema) -> Vec<String> {
 		statements.push(sql);
 	}
 
-	statements.extend(relation_ddl(schema).into_iter().map(|object| object.sql));
+	let objects = relation_ddl(schema)
+		.into_iter()
+		.chain(screening_ddl(schema));
+	statements.extend(objects.map(|object| object.sql));
 	statements.extend(search_ddl(schema));
 
 	statements.push(
@@ -138,19 +141,19 @@ pub fn generate_ddl(schema: &DataTypeSchema) -> Vec<String> {
 /// The ids of deleted records that others may still name as their parent.
 pub const DELETED_PARENTS: &str = "_deleted_parents";
 
-/// A table or index that relations need, and the statement that creates it.
-pub struct RelationObject {
+/// A table or index that relations or the screening need, and the statement that creates it.
+pub struct SchemaObject {
 	pub name: String,
 	pub sql: String,
 }
 
 /// The junction tables of `many_to_many`, the index that finds the records of a parent or a link
 /// without reading the whole table, and [`DELETED_PARENTS`].
-pub fn relation_ddl(schema: &DataTypeSchema) -> Vec<RelationObject> {
-	let mut objects: Vec<RelationObject> = Vec::new();
+pub fn relation_ddl(schema: &DataTypeSchema) -> Vec<SchemaObject> {
+	let mut objects: Vec<SchemaObject> = Vec::new();
 	let mut add = |name: String, sql: String| {
 		if objects.iter().all(|object| object.name != name) {
-			objects.push(RelationObject { name, sql });
+			objects.push(SchemaObject { name, sql });
 		}
 	};
 	let index = |table: &str, column: &str| {
@@ -205,12 +208,35 @@ pub const PREFIX_INDEX: &str = "search_prefix";
 /// Finds the records that wait for screening without reading every record's text.
 pub const VERDICT_INDEX: &str = "search_verdict";
 
+/// What [`VERDICT_INDEX`] does, for the models that search does not index: their records are
+/// screened too, because the app opens them.
+pub fn screening_ddl(schema: &DataTypeSchema) -> Vec<SchemaObject> {
+	schema
+		.models
+		.keys()
+		.filter(|model| {
+			**model != schema.search.primary_model || schema.search.indexed_fields().is_empty()
+		})
+		.map(|model| {
+			let table = pluralize(model);
+			let name = format!("verdict_{table}");
+			let sql =
+				format!("CREATE INDEX IF NOT EXISTS \"{name}\" ON \"{table}\"(_safety_verdict)");
+			SchemaObject { name, sql }
+		})
+		.collect()
+}
+
 /// The statements that create both full-text indexes of the primary model, their triggers and the
 /// index on the screening verdict; none when the schema names no search field.
 ///
 /// Only records screened as safe or flagged are indexed. The triggers check the verdict for
 /// deletions too: telling FTS5 to delete a row it never indexed corrupts the index, and SQLite
 /// then fails with "database disk image is malformed".
+///
+/// An update runs the trigger only when it writes a column that decides what the indexes hold.
+/// Without that limit, storing when a record was embedded took its words out of both indexes and
+/// put them back.
 pub fn search_ddl(schema: &DataTypeSchema) -> Vec<String> {
 	let fields = schema.search.indexed_fields();
 	if fields.is_empty() {
@@ -244,9 +270,13 @@ pub fn search_ddl(schema: &DataTypeSchema) -> Vec<String> {
 			 content=\"{table}\", content_rowid=rowid, tokenize='{tokenizer}')"
 		));
 		for (suffix, event, body) in [
-			("ai", "INSERT", insert.clone()),
-			("ad", "DELETE", delete.clone()),
-			("au", "UPDATE", format!("{delete} {insert}")),
+			("ai", "INSERT".to_string(), insert.clone()),
+			("ad", "DELETE".to_string(), delete.clone()),
+			(
+				"au",
+				format!("{UPDATE_OF_VERDICT}, {columns}"),
+				format!("{delete} {insert}"),
+			),
 		] {
 			statements.push(format!(
 				"CREATE TRIGGER IF NOT EXISTS {index}_{suffix} AFTER {event} ON \"{table}\" \
@@ -255,6 +285,16 @@ pub fn search_ddl(schema: &DataTypeSchema) -> Vec<String> {
 		}
 	}
 	statements
+}
+
+const UPDATE_OF_VERDICT: &str = "UPDATE OF _safety_verdict";
+
+/// The form an update trigger of [`search_ddl`] had in 3.20 and earlier, which ran for every
+/// column; `None` for any other statement.
+pub fn unbounded_update_trigger(sql: &str) -> Option<String> {
+	let (event, body) = sql.split_once(" ON \"")?;
+	let (create, _) = event.split_once(UPDATE_OF_VERDICT)?;
+	Some(format!("{create}UPDATE ON \"{body}"))
 }
 
 #[cfg(test)]
