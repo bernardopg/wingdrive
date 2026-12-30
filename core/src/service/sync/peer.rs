@@ -206,6 +206,8 @@ pub struct DeviceState {
 	pub records: Vec<StateRecord>,
 	/// Records that cannot be sent
 	pub left_out: Vec<LeftOut>,
+	/// Every record that was read, also those that cannot be sent
+	pub read: Vec<(Uuid, crate::timestamp::Timestamp)>,
 	/// The last record that was read, if there can be more after it
 	pub next: Option<(crate::timestamp::Timestamp, Uuid)>,
 }
@@ -2743,6 +2745,7 @@ impl PeerSync {
 					timestamp,
 				}));
 			state.left_out.extend(page.left_out);
+			state.read.extend(page.read);
 			state.next = page.next;
 		}
 		Ok(state)

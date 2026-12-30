@@ -883,7 +883,8 @@ impl BackfillManager {
 	/// Only records last written here before the pass started are removed: one the
 	/// peer created or changed during the pass may have arrived in real time after
 	/// the page that would have held it. Each removal goes through the model's
-	/// deletion, so an entry takes its subtree with it.
+	/// deletion. That of an entry leaves alone what is in it, so the list has to name
+	/// every copy, also one that this device could not send itself.
 	async fn reconcile_device_owned_model(
 		&self,
 		peer: Uuid,
@@ -908,12 +909,10 @@ impl BackfillManager {
 			cursor = local.next;
 			stale.extend(
 				local
-					.records
+					.read
 					.into_iter()
-					.filter(|record| {
-						!received.contains(&record.uuid) && record.timestamp < pass_started
-					})
-					.map(|record| record.uuid),
+					.filter(|(uuid, at)| !received.contains(uuid) && *at < pass_started)
+					.map(|(uuid, _)| uuid),
 			);
 			if cursor.is_none() {
 				break;

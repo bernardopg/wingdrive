@@ -47,6 +47,8 @@ impl LeftOut {
 pub struct SyncPage {
 	pub records: Vec<(Uuid, Value, Timestamp)>,
 	pub left_out: Vec<LeftOut>,
+	/// Every record that was read, also those that are left out
+	pub read: Vec<(Uuid, Timestamp)>,
 	/// The last record that was read, if there can be more after it
 	pub next: Option<(Timestamp, Uuid)>,
 }
@@ -67,7 +69,8 @@ pub(crate) async fn page_of<M: Syncable>(
 	let next = (found.len() >= limit)
 		.then(|| found.last().map(|(uuid, at, _)| (*at, *uuid)))
 		.flatten();
-	let times: HashMap<Uuid, Timestamp> = found.iter().map(|(uuid, at, _)| (*uuid, *at)).collect();
+	let read: Vec<_> = found.iter().map(|(uuid, at, _)| (*uuid, *at)).collect();
+	let times: HashMap<Uuid, Timestamp> = read.iter().copied().collect();
 	let found = found
 		.into_iter()
 		.map(|(uuid, _, json)| (uuid, json.map_err(|e| e.to_string())))
@@ -79,6 +82,7 @@ pub(crate) async fn page_of<M: Syncable>(
 			.map(|(uuid, data)| (uuid, data, times[&uuid]))
 			.collect(),
 		left_out,
+		read,
 		next,
 	})
 }

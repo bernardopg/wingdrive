@@ -23,7 +23,8 @@ use tempfile::TempDir;
 use uuid::Uuid;
 use wing_core::{
 	infra::{
-		db::entities::{content_identity, user_metadata_tag},
+		db::entities::{content_identity, entry, user_metadata_tag},
+		event::Event,
 		sync::{ChangeType, LogCursor, HLC},
 	},
 	service::{
@@ -103,6 +104,44 @@ async fn index_files(device: &Device, files: u32) {
 		[now(), files.into()],
 	)
 	.await;
+}
+
+/// Puts an entry into a folder. Kind 0 is a file and 1 a folder.
+async fn add_entry(device: &Device, name: &str, kind: i32, folder: &str) {
+	run(
+		device,
+		"INSERT INTO entries (uuid, name, kind, size, aggregate_size, child_count, file_count,
+			created_at, modified_at, indexed_at, parent_id, volume_id)
+		 SELECT randomblob(16), ?1, ?2, 1, 0, 0, 0, ?3, ?3, ?3, id, volume_id
+			FROM entries WHERE name = ?4",
+		[
+			name.into(),
+			kind.into(),
+			Timestamp::now().into(),
+			folder.into(),
+		],
+	)
+	.await;
+}
+
+/// Each entry with the folder it is in and the number of folders that the closure puts above it.
+async fn tree(device: &Device) -> Vec<(String, Option<String>, i64)> {
+	let statement = Statement::from_string(
+		DbBackend::Sqlite,
+		"SELECT e.name, p.name, (SELECT COUNT(*) FROM entry_closure c
+			WHERE c.descendant_id = e.id AND c.depth > 0)
+		 FROM entries e LEFT JOIN entries p ON p.id = e.parent_id ORDER BY e.name",
+	);
+	let db = device.library.db().conn();
+	let rows = db.query_all_raw(statement).await.unwrap();
+	let row = |row: &sea_orm::QueryResult| {
+		Ok::<_, sea_orm::DbErr>((
+			row.try_get_by_index(0)?,
+			row.try_get_by_index(1)?,
+			row.try_get_by_index(2)?,
+		))
+	};
+	rows.iter().map(|found| row(found).unwrap()).collect()
 }
 
 /// Links a file to a content that does not exist, so no other device could store the file.
@@ -635,6 +674,79 @@ async fn changes_that_a_backfill_had_no_room_for_come_with_the_next_catch_up() {
 			bob.catch_up(owner).await;
 			let received = count(&bob, renamed).await;
 			assert_eq!(received, 5, "from Carol: {from_carol}");
+		}
+	})
+	.await;
+}
+
+/// Alice removed a folder that had two levels, and kept one file of it in another folder. No
+/// deletion tells Bob. He has a file in there that he could not send himself.
+#[tokio::test]
+async fn a_full_comparison_removes_and_reports_each_entry_of_a_folder_that_is_gone() {
+	within_limit(async {
+		for folder_first in [true, false] {
+			let dir = TempDir::new().unwrap();
+			let (_, [alice, bob]) = devices(&dir, false).await;
+			index_files(&alice, 1).await;
+			add_entry(&alice, "old", 1, "root").await;
+			add_entry(&alice, "deep", 1, "old").await;
+			for (name, folder) in [
+				("a", "old"),
+				("b", "deep"),
+				("broken", "deep"),
+				("kept", "deep"),
+			] {
+				add_entry(&alice, name, 0, folder).await;
+			}
+			bob.catch_up(&alice).await;
+			break_link(&bob, "broken").await;
+			let kept = || async {
+				let db = bob.library.db().conn();
+				let kept = entry::Entity::find().filter(entry::Column::Name.eq("kept"));
+				kept.one(db).await.unwrap().unwrap().id
+			};
+			let row = kept().await;
+
+			run(
+				&alice,
+				"UPDATE entries SET parent_id = (SELECT id FROM entries WHERE name = 'root'),
+					indexed_at = ? WHERE name = 'kept'",
+				[Timestamp::now().into()],
+			)
+			.await;
+			const GONE: [&str; 5] = ["old", "deep", "a", "b", "broken"];
+			let mut gone = HashSet::new();
+			// The comparison removes them in the order of the time Bob stored them.
+			for (name, depth) in GONE.into_iter().zip([1, 2, 2, 3, 3]) {
+				let second = if folder_first { depth } else { 9 - depth };
+				let time = format!("2026-12-01T00:00:0{second}+00:00");
+				let sql = "UPDATE entries SET indexed_at = ? WHERE name = ?";
+				run(&bob, sql, [time.into(), name.into()]).await;
+				let found = entry::Entity::find().filter(entry::Column::Name.eq(name));
+				let found = found.one(bob.library.db().conn()).await.unwrap().unwrap();
+				gone.insert(found.uuid.unwrap());
+			}
+			let sql = "DELETE FROM entries WHERE name IN ('old', 'deep', 'a', 'b', 'broken')";
+			run(&alice, sql, []).await;
+
+			let mut events = bob.core.events.subscribe();
+			let manager = bob.sync().backfill_manager().clone();
+			manager.reconcile_with_peer(alice.id).await.unwrap();
+			let root = || Some("root".to_string());
+			let left = [
+				("file 00001".into(), root(), 1),
+				("kept".into(), root(), 1),
+				("root".into(), None, 0),
+			];
+			assert_eq!(tree(&bob).await, left, "folder first: {folder_first}");
+			assert_eq!(kept().await, row, "the file is still the same row");
+			let mut reported = HashSet::new();
+			while let Ok(event) = events.try_recv() {
+				if let Event::ResourceDeleted { resource_id, .. } = event {
+					reported.insert(resource_id);
+				}
+			}
+			assert_eq!(reported, gone, "folder first: {folder_first}");
 		}
 	})
 	.await;
