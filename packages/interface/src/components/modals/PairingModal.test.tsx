@@ -1,9 +1,14 @@
-import {afterEach, expect, test} from 'bun:test';
-import {button, cleanup, click, fakeDaemon, mount, type, waitForText, type Answer} from '../../__tests__/harness';
+import {afterEach, describe, expect, test} from 'bun:test';
+import {allByRole, button, cleanup, click, fakeDaemon, mount, settle, type, waitFor, waitForText, type Answer} from '../../__tests__/harness';
+import {deviceAccess, DEVICES, pairedDevice, pairedDevices, SET_DEVICE, unknownMethod} from '../../__tests__/accessFixtures';
 
 const {PairingModal} = await import('./PairingModal');
+const {seenQuestions} = await import('../Access/questionQueue');
 
-afterEach(cleanup);
+afterEach(() => {
+	cleanup();
+	seenQuestions.reset();
+});
 
 const words = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abuot';
 const failWith = (message: string): Answer => () => {
@@ -72,4 +77,90 @@ test('a failed session leaves the form usable, a running one locks it', async ()
 	await open('join', failWith('unused'), [{id: 'session-1', state: 'Connecting'}]);
 	await waitForText('Cancel');
 	expect(codeField().disabled).toBe(true);
+});
+
+describe('the question at the end of a pairing', () => {
+	const PHONE = '0f8fad5b-d9cb-469f-a165-70867728950e';
+	const phone = deviceAccess({device_id: PHONE});
+	const radios = () => [...document.body.querySelectorAll<HTMLInputElement>('input[type=radio]')];
+
+	async function pair(mode: 'generate' | 'join', answers: Record<string, Answer> = {}) {
+		let closed = 0;
+		const daemon = fakeDaemon({
+			// A pairing of another day is still in the list. It is not the one of this dialog.
+			'query:network.pair.status': {sessions: [{id: 'old', state: 'Completed', remote_device_id: 'old-device'}]},
+			'action:network.pair.generate.input': {code: words, session_id: 'session-1', qr_json: '{}', expires_at: '2026-12-29T10:05:00Z', node_id: null},
+			'action:network.pair.join.input': {paired_device_id: PHONE, device_name: 'Phone'},
+			'action:network.pair.cancel.input': {cancelled: true},
+			'query:network.devices.list': pairedDevices(pairedDevice({id: PHONE})),
+			[DEVICES]: [phone],
+			...answers
+		});
+		await mount(<PairingModal isOpen onClose={() => closed++} mode={mode} />, {daemon});
+		if (mode === 'join') {
+			await type(codeField(), words);
+			await click(button('Join'));
+		} else {
+			await click(button('Generate Pairing Code'));
+			await waitForText(words);
+			daemon.answer('query:network.pair.status', {
+				sessions: [
+					{id: 'old', state: 'Completed', remote_device_id: 'old-device'},
+					{id: 'session-1', state: 'Completed', remote_device_id: PHONE}
+				]
+			});
+		}
+		return {daemon, closed: () => closed};
+	}
+
+	test('comes on the device that types the code', async () => {
+		const {daemon, closed} = await pair('join', {[SET_DEVICE]: {access: {...phone, choice: 'nothing'}, unchanged: []}});
+		await waitForText('What may this device see?');
+		await waitForText('Phone is paired with this computer now.');
+		expect(radios().map((radio) => radio.checked)).toEqual([false, false, false]);
+		expect((button('Save') as HTMLButtonElement).disabled).toBe(true);
+		await click(radios()[2]!);
+		await click(button('Save'));
+		await waitForText('Saved. Phone sees none of your libraries.');
+		expect(daemon.callsTo(SET_DEVICE)).toEqual([{device_id: PHONE, choice: {type: 'nothing'}}]);
+		await click(button('Done'));
+		expect(closed()).toBe(1);
+	});
+
+	test('comes on the device that shows the code, and not for an older session', async () => {
+		const {daemon, closed} = await pair('generate');
+		expect(document.body.textContent).not.toContain('What may this device see?');
+		// The dialog reads the session every second.
+		await waitFor(() => document.body.textContent?.includes('Phone is paired with this computer now.'), 'the question', 4000);
+		await click(button('Not now'));
+		expect(closed()).toBe(1);
+		// Closing gives nothing, and the notice about older devices leaves this one out.
+		expect(daemon.callsTo(SET_DEVICE)).toEqual([]);
+		expect(seenQuestions.has(`device:${PHONE}`)).toBe(true);
+	});
+
+	test('waits for a device that the core does not list yet', async () => {
+		const {daemon} = await pair('join', {[DEVICES]: []});
+		await waitForText('What may this device see?');
+		await waitForText('Loading…');
+		expect(document.body.textContent).not.toContain('not paired with this computer');
+		daemon.answer(DEVICES, [phone]);
+		await waitFor(() => radios().length === 3, 'the answers', 4000);
+	});
+
+	test('stays open while the session ends', async () => {
+		const {daemon, closed} = await pair('join');
+		await waitFor(() => radios().length === 3, 'the answers');
+		daemon.answer('query:network.pair.status', {sessions: []});
+		await settle(5);
+		expect(radios()).toHaveLength(3);
+		expect(closed()).toBe(0);
+	});
+
+	test('an older core says that it needs an update, and the pairing still worked', async () => {
+		await pair('join', {[DEVICES]: unknownMethod('query:access.devices')});
+		await waitForText('This window is connected to an older WingDrive.');
+		expect(document.body.textContent).toContain('Pairing successful!');
+		expect(allByRole('button', 'Save')).toHaveLength(0);
+	});
 });

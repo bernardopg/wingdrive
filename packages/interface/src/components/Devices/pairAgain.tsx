@@ -10,7 +10,12 @@ export function pairAgain(name: string, isForgottenHere = false): void {
 	void dialogManager.create((props: UseDialogProps) => <PairAgain {...props} name={name} isForgottenHere={isForgottenHere} />);
 }
 
-function PairAgain(props: UseDialogProps & {name: string; isForgottenHere: boolean}) {
+/** Opens the pairing dialog for a device that was never paired with this one. Resolves when it closes. */
+export function pairDevice(): Promise<void> {
+	return dialogManager.create((props: UseDialogProps) => <PairAgain {...props} />);
+}
+
+function PairAgain(props: UseDialogProps & {name?: string; isForgottenHere?: boolean}) {
 	const dialog = useDialog(props);
 	return (
 		<PairingModal

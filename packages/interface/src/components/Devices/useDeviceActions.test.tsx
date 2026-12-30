@@ -77,6 +77,7 @@ describe('device actions', () => {
 			'---',
 			'Send files with Wingdrop…',
 			'Browse files',
+			'What may this device see?',
 			'Accept its files automatically…',
 			'Wingdrop settings…',
 			'---',

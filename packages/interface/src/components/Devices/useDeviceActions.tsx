@@ -1,5 +1,6 @@
 import {
 	ArrowsClockwise,
+	Eye,
 	FolderOpen,
 	GearSix,
 	LinkBreak,
@@ -20,6 +21,7 @@ import type {ContextMenuItem} from '../../hooks/useContextMenu';
 import {useTranslation} from '../../i18n';
 import {useWingdrop} from '../../routes/explorer/hooks/useWingdrop';
 import {openSettings} from '../../util/openSettings';
+import {openDeviceAccess} from '../Access/DeviceAccessDialog';
 import {confirmDialog} from '../modals/ConfirmDialog';
 import {usePickFiles} from '../Wingdrop/filesToSend';
 import {useWingdropTrust} from '../Wingdrop/useWingdropTrust';
@@ -27,9 +29,9 @@ import {pairAgain} from './pairAgain';
 import {describeDevice, useDeviceHealth} from './useDeviceHealth';
 
 /**
- * What you can do with another device: send it files, see its files, decide whether its files need
- * your answer, and end the pairing. The sidebar, the overview and the Wingdrop window show the
- * same menu.
+ * What you can do with another device: send it files, see its files, choose what it may see here,
+ * decide whether its files need your answer, and end the pairing. The sidebar, the overview and
+ * the Wingdrop window show the same menu.
  */
 export function useDeviceActions({
 	onBrowse,
@@ -114,6 +116,9 @@ export function useDeviceActions({
 			});
 		}
 		menu.push({icon: FolderOpen, label: t('devices.browse'), onClick: () => onBrowse(device)});
+		if (device.is_paired && !needsPairing) {
+			menu.push({icon: Eye, label: t('devices.access'), onClick: () => void openDeviceAccess(device.id, device.name)});
+		}
 		const peer = peers?.find(({device_id}) => device_id === device.id);
 		if (peer?.auto_accept) {
 			menu.push({

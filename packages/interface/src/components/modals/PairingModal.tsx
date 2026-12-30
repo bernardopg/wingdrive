@@ -10,14 +10,21 @@ import {
   CaretDown,
 } from "@phosphor-icons/react";
 import * as Dialog from "@radix-ui/react-dialog";
+import { Button } from "@wingdrive/primitives";
 import { motion, AnimatePresence } from "framer-motion";
 import clsx from "clsx";
 import type { TFunction } from "i18next";
 import QRCode from "qrcode";
 import { pairingProblem } from "@wingdrive/ts-client";
+import { DeviceChoiceForm } from "../Access/DeviceChoiceForm";
+import { seenQuestions, useHoldQuestions } from "../Access/questionQueue";
+import { useDeviceChoice } from "../Access/useAccess";
 import { useCoreMutation, useCoreQuery } from "../../contexts/WingDriveContext";
 import { useTranslation } from "../../i18n";
 import { useInterfaceSound } from "../../hooks/useNotificationSettings";
+
+/** The core sends this for a device whose ID it does not know. */
+const NIL_ID = "00000000-0000-0000-0000-000000000000";
 
 interface PairingModalProps {
   isOpen: boolean;
@@ -46,17 +53,20 @@ const { t } = useTranslation("dialogs");
   });
 
   // Poll status when in active pairing
+  const isPaired = joinPairing.isSuccess;
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || isPaired) return;
 
     const interval = setInterval(() => {
       refetchStatus();
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [isOpen, refetchStatus]);
+  }, [isOpen, isPaired, refetchStatus]);
 
-  const currentSession = pairingStatus?.sessions?.[0];
+  // The core keeps a finished session for a while. One of an earlier pairing says nothing here.
+  const ownSession = pairingStatus?.sessions?.find((session) => session.id === generatePairing.data?.session_id);
+  const currentSession = ownSession ?? pairingStatus?.sessions?.find((session) => session.state !== "Completed");
 
   const handleGenerate = () => {
     generatePairing.mutate({});
@@ -82,6 +92,7 @@ const { t } = useTranslation("dialogs");
 
   const handleClose = () => {
     handleCancel();
+    setPaired(null);
     onClose();
   };
 
@@ -91,18 +102,30 @@ const { t } = useTranslation("dialogs");
     }
   };
 
-  // Check if pairing completed
-  const isCompleted = currentSession?.state === "Completed" || joinPairing.isSuccess;
-
+  // Kept, because the core drops the session while the question below still waits.
+  const [paired, setPaired] = useState<{ id: string; name: string | null } | null>(null);
+  const joined = joinPairing.data;
+  const isCompleted = joinPairing.isSuccess || ownSession?.state === "Completed";
+  const newId = joined?.paired_device_id ?? (ownSession?.state === "Completed" ? ownSession.remote_device_id : null);
+  const pairedId = newId === NIL_ID ? null : newId;
   useEffect(() => {
-    if (isCompleted) {
-      playSound("pairing");
-      const timer = setTimeout(() => {
-        handleClose();
-      }, 2000);
-      return () => clearTimeout(timer);
-    }
+    if (!pairedId) return;
+    // It is asked about right here, so the notice about older pairings leaves it out.
+    seenQuestions.add(`device:${pairedId}`);
+    setPaired({ id: pairedId, name: joined?.device_name ?? null });
+  }, [pairedId]);
+  useEffect(() => {
+    if (!isCompleted) return;
+    playSound("pairing");
+    // Without an ID there is no device to ask about. The list of what waits has it.
+    if (pairedId) return;
+    const timer = setTimeout(handleClose, 2000);
+    return () => clearTimeout(timer);
   }, [isCompleted]);
+  useEffect(() => {
+    if (!isOpen) setPaired(null);
+  }, [isOpen]);
+  useHoldQuestions(isOpen);
 
   if (!isOpen) return null;
 
@@ -122,8 +145,9 @@ const { t } = useTranslation("dialogs");
                 initial={{ scale: 0.95 }}
                 animate={{ scale: 1 }}
                 transition={{ duration: 0.2 }}
-                className="relative w-full max-w-xl max-h-full bg-app-box border border-app-line rounded-xl shadow-2xl overflow-y-auto outline-none"
+                className="relative flex w-full max-w-xl max-h-full flex-col bg-app-box border border-app-line rounded-xl shadow-2xl overflow-hidden outline-none"
               >
+                {paired ? <PairedQuestion key={paired.id} paired={paired} onClose={handleClose} /> : <>
                 {/* Header */}
                 <div className="flex items-center justify-between px-6 py-4 border-b border-app-line">
                   <div className="flex items-center gap-3">
@@ -169,7 +193,7 @@ const { t } = useTranslation("dialogs");
                 </div>
 
                 {/* Content */}
-                <div className="p-6 space-y-6">
+                <div className="min-h-0 overflow-y-auto p-6 space-y-6">
                   {mode === "generate" ? (
                     <GenerateMode
                       generatePairing={generatePairing}
@@ -208,12 +232,52 @@ const { t } = useTranslation("dialogs");
                     </motion.div>
                   )}
                 </div>
+                </>}
               </motion.div>
             </Dialog.Content>
           </motion.div>
         </Dialog.Overlay>
       </Dialog.Portal>
     </Dialog.Root>
+  );
+}
+
+/** The end of a pairing, on both devices: what may the new one see? Closing it gives nothing. */
+function PairedQuestion({ paired, onClose }: { paired: { id: string; name: string | null }; onClose: () => void }) {
+  const { t } = useTranslation("dialogs");
+  const state = useDeviceChoice(paired.id, true);
+  const content = useRef<HTMLDivElement>(null);
+  // The form that had the focus is gone.
+  useEffect(() => content.current?.focus(), []);
+  return (
+    <form
+      className="flex min-h-0 flex-col"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void state.submit();
+      }}
+    >
+      <div className="flex items-center gap-3 border-b border-app-line px-5 py-3">
+        <Check className="size-5 shrink-0 text-status-success" weight="bold" aria-hidden="true" />
+        <div className="min-w-0">
+          <Dialog.Title className="text-base font-semibold text-ink">{t("access.question")}</Dialog.Title>
+          <Dialog.Description className="text-xs text-ink-dull">{t("pairing.success")}</Dialog.Description>
+        </div>
+      </div>
+      <div ref={content} tabIndex={-1} className="min-h-0 overflow-y-auto p-5 outline-none">
+        <DeviceChoiceForm state={state} name={paired.name ?? ""} intro="paired" />
+      </div>
+      <div className="flex justify-end gap-2 border-t border-app-line px-5 py-3">
+        <Button type="button" size="md" variant="gray" onClick={onClose}>
+          {t(state.saved ? "access.done" : "access.notNow")}
+        </Button>
+        {state.access && !state.saved && (
+          <Button type="submit" size="md" variant="accent" disabled={!state.isChanged || state.isSaving}>
+            {t("access.save")}
+          </Button>
+        )}
+      </div>
+    </form>
   );
 }
 
