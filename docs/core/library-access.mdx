@@ -56,6 +56,30 @@ A question waits until you answer it or until WingDrive restarts. `wing access l
 
 A device that you paired yourself may put a copy of its library here without a question, unless you chose "nothing" for it. Such a copy shows nothing of your own libraries.
 
+### On a Phone
+
+The app for Android and the iPhone embeds the core, so a phone answers for its own libraries and can manage one.
+
+| Where | What it does |
+| --- | --- |
+| Any screen | Asks what a new device may see, also one that another device introduced. Asks about a manager with the code, and about a library from an introduced device |
+| A device on the Network tab | Shows the answer, the libraries with the role in each and where it comes from, and changes it |
+| Settings > Library > Who may use this library | The manager, the code, the switch for every paired device, and the devices |
+| Overview | One entry while something waits. It opens the questions one after the other, then the library |
+
+- One question is on the screen at a time. An offer of a Wingdrop that comes during a question waits behind it, and no question covers an offer. An offer goes first when both wait, because it ends after five minutes.
+- Closing a question sends nothing. A question about a device is not asked again by itself, and stays open on the page of the device. A question of another device comes back after a restart, because the core keeps questions in memory.
+- After an answer the screen shows what the core gave back. A library in which another role counts is named with the reason.
+- The phone names no manager with one press. "These are all mine" selects the devices on the screen that are paired, and a second button sends exactly those. A device that registers itself in between is therefore not confirmed. This is why the app does not send `all`.
+- Paired devices that lost their access through the update are named once. The app keeps that, and the devices whose question was closed, in its own storage (`wingdrive-access`). Neither gives or takes access.
+- While networking is off, the core knows no paired device and reports each one as not paired. The app says that networking is off and does not send anybody to pair again.
+
+Still missing on a phone:
+
+- It cannot say whether another device has accepted it as the manager. `access.library` does not tell.
+- It does not show the sharing policy of a library. With the policy `off` nobody gets anything, also when the page shows a role.
+- It sends no notification for a question while the app is closed. The question waits.
+
 ## After an Update
 
 Being registered in a library was never a choice of its owner: a paired device could register itself. So the update gives access to nobody. A library that is on several devices waits for two answers:
@@ -73,6 +97,8 @@ Being registered in a library was never a choice of its owner: a paired device c
    ```sh
    wing access accept
    ```
+
+A phone does both without the command line. The overview shows "Waiting for your answer". To accept a computer, compare the digits in the question. To manage the library on the phone itself, open the entry and choose "Manage it on this phone". A computer that is often on is the better manager, because a phone breaks or gets lost more easily and nobody can replace a manager yet.
 
 Until then the devices do not synchronize and do not open files of each other. Each one goes on with its own copy. When both have answered, each device asks the other one for everything once, so that changes of the time between arrive.
 

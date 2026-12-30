@@ -200,6 +200,25 @@ Without the service the file does not arrive and the desktop lists the phone as 
 - The app asks for the permission after the first job the person started ends in the open app, or when they turn notifications on. Both systems ask once. After a refusal, the settings screen links to the system settings.
 - JavaScript decides what to announce, so nothing is announced while the app's process is stopped. On Android, "Keep running in the background" prevents that, except after Android restarts the service without the app. iOS suspends the app about 30 seconds after it leaves the screen; a job that ends later is not announced.
 
+## Questions on any screen
+
+The app asks some things by itself, wherever the person is: whether to accept a Wingdrop (`WingdropGate`), and who may see what (`AccessGate`, see [Library Access](/docs/core/library-access#on-a-phone)). Both are mounted once in `src/app/_layout.tsx`, next to the navigator.
+
+They share one queue in `src/stores/questions.ts`, so that no question covers another one. An asker passes the ids of everything it wants to ask to `useQuestionTurn` and draws a question only when that id comes back:
+
+```tsx
+const turn = useQuestionTurn("access", questions.map(({ id }) => id));
+```
+
+- The question on screen keeps its turn until it is answered or closed, also when a more urgent one arrives.
+- The core's list is the only source of what is open. The app stores what was put aside, and nothing about the answer.
+- Draw it in `QuestionOverlay` and `QuestionSheet` (`src/components/QuestionSheet.tsx`). The first one goes over an open `Modal` on iOS too, where a second `Modal` cannot open. The second one has no button behind it, so a stray tap answers nothing.
+- Never use `Alert` for a question that can arrive at any time. An alert covers what is on screen.
+
+A new asker needs a name in `ASKERS`, at the place that says how urgent it is.
+
+The core of the phone reads an empty input object of a query as no input. Name the fields of an optional input, as `useDevicesAccess` does with `{ device_id: null }`.
+
 ## Debugging
 
 JavaScript logs and red-box errors appear in the Metro terminal. Press `j` in Metro to open the React Native DevTools. Native logs come from logcat:

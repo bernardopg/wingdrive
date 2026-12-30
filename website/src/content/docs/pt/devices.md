@@ -93,9 +93,15 @@ wing access grant "Tablet" --library Fotos --role viewer
 wing access revoke "Tablet"                 # nada, só Wingdrop
 ```
 
+No celular, o WingDrive pergunta **O que este dispositivo pode ver?** quando um emparelhamento termina. Escolha **Tudo. Este dispositivo é meu.**, **Só o que eu escolher** ou **Nada, só Wingdrop**. Se você fechar a pergunta, o dispositivo não recebe mais nada. Você pode mudar a resposta depois, nos detalhes do dispositivo, na aba **Rede**. **Configurações → Biblioteca → Quem pode usar esta biblioteca** mostra quem gerencia a biblioteca e quais dispositivos a usam.
+
+Um dispositivo fica com o que já copiou, mesmo depois que você tira o acesso dele.
+
 Um **viewer** (leitor) lê. Um **editor** também adiciona, altera e exclui. Compartilhar uma biblioteca com um dispositivo faz dele um editor.
 
 Depois de atualizar da versão 3.20 ou anterior, uma biblioteca que está em vários dispositivos espera duas respostas. Em um computador, execute `wing access manage <biblioteca> --all` para gerenciá-la e confirmar os dispositivos que são seus. Em cada um dos outros, compare o código e execute `wing access accept`. Até lá, os dispositivos não sincronizam nem abrem arquivos uns dos outros. Nada se perde, e as mudanças desse período chegam depois.
+
+No celular você não precisa da linha de comando. Quando um computador quer gerenciar a biblioteca, o celular mostra o nome dele e doze números. Aceite só se o computador mostrar os mesmos números. Para gerenciar a biblioteca no próprio celular, abra **Esperando a sua resposta** na visão geral, escolha **Gerenciar neste celular** e marque os dispositivos que são seus. Seus arquivos continuam abrindo no celular enquanto a biblioteca espera. Um computador que fica sempre ligado gerencia melhor: se o único dispositivo que gerencia quebrar ou se perder, os acessos ficam como estão e ninguém pode mudá-los.
 
 ## Sincronização da biblioteca
 
