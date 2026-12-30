@@ -381,6 +381,15 @@ async fn reindex(library: &std::sync::Arc<Library>, id: Uuid, path: &Path) -> Re
 	Ok(())
 }
 
+async fn has_active_job(library: &Library) -> Result<bool> {
+	use wing_core::infra::job::types::JobStatus;
+	let mut active = false;
+	for status in [JobStatus::Queued, JobStatus::Running, JobStatus::Paused] {
+		active |= !library.jobs().list_jobs(Some(status)).await?.is_empty();
+	}
+	Ok(active)
+}
+
 async fn is_available(db: &DatabaseConnection, id: Uuid) -> Result<bool> {
 	use wing_core::domain::{resource::Identifiable, Location};
 	let found = Location::from_ids(db, &[id]).await?;
@@ -702,6 +711,122 @@ async fn a_disk_that_fails_to_read_deletes_nothing() -> Result<()> {
 	disk.unmount_lazily()?;
 	tokio::time::sleep(REACT).await;
 	assert_kept(db, handle.uuid, &before).await?;
+	harness.shutdown().await
+}
+
+/// A scan that finds nothing deletes the entries of the files that are gone (INDEX-015), and an
+/// empty mount point has none either. With the disk on record the scan does not even start. A
+/// location from before the disks were saved, or added before its disk was detected, has no
+/// record, so nothing may be deleted until its own folder is there again.
+#[tokio::test]
+async fn an_empty_mount_point_never_empties_a_location() -> Result<()> {
+	if !can_mount() {
+		return Ok(());
+	}
+	let disk = Disk::new()?;
+	let root = disk.mount_point.clone();
+	write(&root, &FILES)?;
+	let harness = IndexingHarnessBuilder::new("empty_mount_point")
+		.disable_watcher()
+		.build()
+		.await?;
+	let handle = harness
+		.add_and_index_location(&root, "Disk", IndexMode::Shallow)
+		.await?;
+	let db = harness.library.db().conn();
+	let before = entries(db).await?;
+
+	disk.unmount()?;
+	assert_eq!(std::fs::read_dir(&root)?.count(), 0);
+	for recorded in [true, false] {
+		if !recorded {
+			db.execute_unprepared(
+				"UPDATE location_watcher_state SET mounts = NULL;
+				 UPDATE volumes SET mount_point = '/'
+				 WHERE id IN (SELECT volume_id FROM locations);",
+			)
+			.await?;
+		}
+		// The check for changes made offline has rules of its own for when it starts.
+		let check = wing_core::service::stale::trigger(&harness.library, handle.uuid).await;
+		assert_eq!(check.is_err(), recorded, "{check:?}");
+		eventually("the check to end", || async {
+			Ok(!has_active_job(&harness.library).await?)
+		})
+		.await?;
+		assert_kept(db, handle.uuid, &before).await?;
+		// Twice, because the first scan must not take the empty folder for the location.
+		for _ in 0..2 {
+			let rescan = reindex(&harness.library, handle.uuid, &root).await;
+			assert_kept(db, handle.uuid, &before).await?;
+			assert!(rescan.is_err(), "recorded: {recorded}");
+		}
+	}
+
+	disk.mount()?;
+	reindex(&harness.library, handle.uuid, &root).await?;
+	assert_kept(db, handle.uuid, &before).await?;
+	// Now the files are really deleted. mkfs gave one folder to root alone.
+	root_command(&["rmdir", arg(&root.join("lost+found"))])?;
+	for entry in std::fs::read_dir(&root)? {
+		let path = entry?.path();
+		match path.is_dir() {
+			true => std::fs::remove_dir_all(path)?,
+			false => std::fs::remove_file(path)?,
+		}
+	}
+	reindex(&harness.library, handle.uuid, &root).await?;
+	assert_eq!(entries(db).await?.len(), 1, "only the root folder stays");
+	harness.shutdown().await
+}
+
+/// Formats such as exFAT number their folders anew with each mount. The identity file that
+/// WingDrive keeps on external disks still tells that the folder is the one that was indexed, for
+/// the root of the location. A folder inside it could belong to another disk.
+#[tokio::test]
+async fn the_identity_of_a_disk_proves_that_its_empty_folder_was_emptied() -> Result<()> {
+	if !can_mount() {
+		return Ok(());
+	}
+	let disk = Disk::new()?;
+	write(&disk.mount_point, &FILES)?;
+	let identity = wing_core::domain::volume::WingDriveVolumeId {
+		id: Uuid::new_v4(),
+		created: wing_core::timestamp::Timestamp::now(),
+		device_name: None,
+		volume_name: "disk".into(),
+		device_id: Uuid::new_v4(),
+		library_id: Uuid::nil(),
+	};
+	std::fs::write(
+		wing_core::branding::volume_id_file(&disk.mount_point),
+		serde_json::to_vec(&identity)?,
+	)?;
+	let root = disk.mount_point.join("album");
+	let harness = IndexingHarnessBuilder::new("disk_identity")
+		.disable_watcher()
+		.build()
+		.await?;
+	let handle = harness
+		.add_and_index_location(&root, "Album", IndexMode::Shallow)
+		.await?;
+	let db = harness.library.db().conn();
+	assert!(has_entry(db, "three").await?);
+	db.execute_unprepared("UPDATE entries SET inode = inode + 1 WHERE kind = 1")
+		.await?;
+
+	std::fs::remove_file(root.join("deep").join("three.txt"))?;
+	let error = reindex(&harness.library, handle.uuid, &root.join("deep"))
+		.await
+		.unwrap_err();
+	assert!(error.to_string().contains("is empty"), "{error}");
+	assert!(has_entry(db, "three").await?);
+
+	std::fs::remove_dir_all(root.join("deep"))?;
+	std::fs::remove_file(root.join("one.txt"))?;
+	std::fs::remove_file(root.join("two.txt"))?;
+	reindex(&harness.library, handle.uuid, &root).await?;
+	assert_eq!(entries(db).await?.len(), 1, "only the root folder stays");
 	harness.shutdown().await
 }
 

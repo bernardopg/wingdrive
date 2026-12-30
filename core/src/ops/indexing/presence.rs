@@ -111,6 +111,7 @@ impl Expected {
 		};
 		let volumes = &library.core_context().volume_manager;
 		Path::new(point) == seen.point
+			&& !is_system_root(&seen.point)
 			&& volumes
 				.volume_at(&seen.point)
 				.await
@@ -125,6 +126,28 @@ struct Seen {
 	nested: Vec<(Mount, Disk)>,
 }
 
+/// How well the disk that is there is known to be the one the index was read from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recorded {
+	/// Nothing was saved, as before WATCH-009 and on platforms without a mount table.
+	No,
+	/// The same mount point.
+	Place,
+	/// The identity file on it.
+	Identity,
+}
+
+impl Recorded {
+	fn of(disk: Option<&Disk>, seen: &Disk) -> Self {
+		match disk {
+			// An older snapshot of the system is accepted without the file, which proves less.
+			Some(disk) if disk.id.is_some() && disk.id == seen.id => Self::Identity,
+			Some(_) => Self::Place,
+			None => Self::No,
+		}
+	}
+}
+
 /// A location whose root folder is there, with the disks inside it that are not.
 #[derive(Debug)]
 pub struct Presence {
@@ -132,6 +155,7 @@ pub struct Presence {
 	root: PathBuf,
 	/// `None` on platforms without a mount table.
 	seen: Option<Seen>,
+	recorded: Recorded,
 	/// Disks inside the location that are not mounted.
 	missing: Vec<Disk>,
 	/// Their mount points.
@@ -145,6 +169,7 @@ impl Presence {
 		let expected = expected(library.db().conn(), location).await?;
 		let seen = look(root).await?;
 		let mut missing = Vec::new();
+		let mut recorded = Recorded::No;
 		if let Some(seen) = &seen {
 			let indexed: Option<IndexedDisks> = expected
 				.mounts
@@ -168,6 +193,7 @@ impl Presence {
 				}
 				.into());
 			}
+			recorded = Recorded::of(disk, &seen.root.1);
 			missing = indexed.map(|disks| disks.nested).unwrap_or_default();
 			for disk in inner_disks(library.db().conn(), location, root).await? {
 				if !missing.iter().any(|known| known.point == disk.point) {
@@ -180,6 +206,7 @@ impl Presence {
 			location,
 			root: root.to_path_buf(),
 			seen,
+			recorded,
 			away: missing.iter().map(|disk| disk.point.clone()).collect(),
 			missing,
 		})
@@ -188,6 +215,12 @@ impl Presence {
 	/// The location this is about.
 	pub fn location(&self) -> Uuid {
 		self.location
+	}
+
+	/// Whether the disk under the root is on record. Without it, the root may be the folder that
+	/// a missing disk left behind.
+	pub fn recorded(&self) -> Recorded {
+		self.recorded
 	}
 
 	/// Whether `path` can be missing only because a disk inside the location is away. That
@@ -533,6 +566,8 @@ mod tests {
 			mismatch(Path::new("/data"), &seen, Some(&marked), None),
 			None
 		);
+		assert_eq!(Recorded::of(Some(&marked), &marked), Recorded::Identity);
+		assert_eq!(Recorded::of(Some(&marked), &seen), Recorded::Place);
 	}
 
 	#[test]
@@ -621,6 +656,7 @@ mod tests {
 			location: Uuid::nil(),
 			root: root.clone(),
 			seen: Some(seen.clone()),
+			recorded: Recorded::Place,
 			missing: Vec::new(),
 			away: Vec::new(),
 		};
