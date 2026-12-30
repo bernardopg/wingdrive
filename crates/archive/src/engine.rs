@@ -3,18 +3,27 @@
 //! This is what consumers instantiate. The Engine manages sources (archived data),
 //! adapters, search, and the processing pipeline.
 
+use std::collections::HashMap;
+use std::future::Future;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use crate::adapter::script::ScriptAdapter;
 use crate::adapter::{Adapter, AdapterRegistry, SyncReport};
 use crate::embed::EmbeddingModel;
 use crate::error::{Error, Result};
-use crate::registry::{NewSource, Registry, SourceInfo};
-use crate::safety::{SafetyModel, SafetyPolicy, TrustTier, SAFETY_MODEL_VERSION};
+use crate::registry::{NewSource, Registry, SourceInfo, SyncPhase, SyncProgress};
+use crate::safety::{SafetyModel, SafetyPolicy, Screener, TrustTier};
 use crate::search::router::SearchRouter;
 use crate::search::{SearchFilter, SearchOutcome};
 use crate::source::SourceManager;
+use crate::writer::Screened;
+
+/// How often a running sync says how far it is.
+const PROGRESS_INTERVAL: Duration = Duration::from_secs(1);
+/// Texts the screening reads at once.
+const SCREENING_BATCH: usize = 64;
 
 /// Configuration for initializing the engine.
 pub struct EngineConfig {
@@ -30,7 +39,72 @@ pub struct Engine {
 	adapters: AdapterRegistry,
 	search: SearchRouter,
 	embedding: Arc<EmbeddingModel>,
-	safety: Option<Arc<SafetyModel>>,
+	safety: Option<Arc<dyn Screener>>,
+	/// How far each running sync is, by source.
+	running: Arc<Mutex<HashMap<String, SyncProgress>>>,
+	/// Who writes to each source.
+	work: Mutex<HashMap<String, Arc<SourceWork>>>,
+}
+
+/// Takes turns between those who write to a source, and lets a deletion go before all of them.
+#[derive(Default)]
+struct SourceWork {
+	/// Held by whoever writes to the source: a verdict must be stored for the text that was read,
+	/// not for one that a sync put in its place meanwhile.
+	turn: tokio::sync::Mutex<()>,
+	/// How many callers want to delete the source. Work on it ends when there is one.
+	deletions: tokio::sync::watch::Sender<usize>,
+}
+
+impl SourceWork {
+	/// Returns when somebody wants to delete the source.
+	async fn deletion(&self) {
+		// The sender is a field, so it cannot be gone.
+		let _ = self
+			.deletions
+			.subscribe()
+			.wait_for(|wanted| *wanted > 0)
+			.await;
+	}
+
+	fn announce_deletion(&self) -> Deletion<'_> {
+		self.deletions.send_modify(|wanted| *wanted += 1);
+		Deletion(self)
+	}
+}
+
+/// A deletion that is wanted until this is dropped. One that fails leaves the source, which may
+/// then sync again.
+struct Deletion<'a>(&'a SourceWork);
+
+impl Drop for Deletion<'_> {
+	fn drop(&mut self) {
+		self.0.deletions.send_modify(|wanted| *wanted -= 1);
+	}
+}
+
+/// The progress of one sync, gone when the sync ends, also when it is cancelled.
+struct Running {
+	source_id: String,
+	running: Arc<Mutex<HashMap<String, SyncProgress>>>,
+}
+
+impl Running {
+	fn set(&self, phase: SyncPhase, done: u64, total: Option<u64>) {
+		self.running
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.insert(self.source_id.clone(), SyncProgress { phase, done, total });
+	}
+}
+
+impl Drop for Running {
+	fn drop(&mut self) {
+		self.running
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.remove(&self.source_id);
+	}
 }
 
 impl Engine {
@@ -68,9 +142,9 @@ impl Engine {
 		// Initialize safety screening model (optional — non-fatal if it fails)
 		let models_dir = data_dir.join("models");
 		std::fs::create_dir_all(&models_dir)?;
-		let safety = match SafetyModel::new(&models_dir) {
+		let safety: Option<Arc<dyn Screener>> = match SafetyModel::new(&models_dir) {
 			Ok(model) => {
-				tracing::info!("safety screening model loaded (Prompt Guard 2 22M)");
+				tracing::info!(version = model.version(), "safety screening model loaded");
 				Some(Arc::new(model))
 			}
 			Err(e) => {
@@ -96,9 +170,59 @@ impl Engine {
 			search,
 			embedding,
 			safety,
+			running: Arc::default(),
+			work: Mutex::default(),
 		};
 		engine.fail_interrupted_syncs().await?;
+		engine.count_items_again().await?;
 		Ok(engine)
+	}
+
+	/// Use `screener` instead of the built-in safety screening.
+	pub fn with_screener(mut self, screener: Arc<dyn Screener>) -> Self {
+		self.safety = Some(screener);
+		self
+	}
+
+	/// Replaces, once, the item counts of 3.20 and earlier: they added comments and other
+	/// records that the source's list does not show.
+	async fn count_items_again(&self) -> Result<()> {
+		if !self.registry.counts_every_model().await? {
+			return Ok(());
+		}
+		for source in self.registry.list_sources().await? {
+			match self.sources.item_count(&source.id).await {
+				Ok(count) => self.registry.set_item_count(&source.id, count).await?,
+				// Its next sync counts it.
+				Err(e) => {
+					tracing::warn!(source_id = %source.id, error = %e, "cannot count the source's items")
+				}
+			}
+		}
+		self.registry.counted_items().await
+	}
+
+	fn work_on(&self, source_id: &str) -> Arc<SourceWork> {
+		self.work
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.entry(source_id.to_string())
+			.or_default()
+			.clone()
+	}
+
+	/// How far the sync of a source is; `None` when none runs.
+	pub fn progress(&self, source_id: &str) -> Option<SyncProgress> {
+		self.running
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.get(source_id)
+			.copied()
+	}
+
+	fn with_progress(&self, mut source: SourceInfo) -> SourceInfo {
+		source.progress = self.progress(&source.id);
+		source
 	}
 
 	/// Mark the syncs a restart cut short as failed.
@@ -118,8 +242,8 @@ impl Engine {
 	/// Mark a source's last sync as failed and count what it holds. `last_synced` keeps the time
 	/// of the last sync that finished.
 	async fn record_failed_sync(&self, source_id: &str) -> Result<()> {
-		let count = match self.sources.open(source_id).await {
-			Ok(db) => Self::count_records(&db).await.ok(),
+		let count = match self.sources.item_count(source_id).await {
+			Ok(count) => Some(count),
 			Err(e) => {
 				tracing::warn!(source_id, error = %e, "cannot count the source's items");
 				None
@@ -128,14 +252,6 @@ impl Engine {
 		self.registry
 			.update_source_status(source_id, "error", count, None)
 			.await
-	}
-
-	async fn count_records(db: &crate::db::SourceDb) -> Result<i64> {
-		let mut total = 0;
-		for model_name in db.schema().models.keys() {
-			total += db.count(model_name).await?;
-		}
-		Ok(total)
 	}
 
 	/// Load all script adapters from the adapters directory.
@@ -203,7 +319,11 @@ impl Engine {
 
 	/// Cross-source search.
 	pub async fn search(&self, query: &str, filter: Option<SearchFilter>) -> Result<SearchOutcome> {
-		self.search.search(query, filter).await
+		let mut outcome = self.search.search(query, filter).await?;
+		for searched in &mut outcome.sources {
+			searched.source = self.with_progress(searched.source.clone());
+		}
+		Ok(outcome)
 	}
 
 	/// Create a new source from an adapter and config.
@@ -254,15 +374,27 @@ impl Engine {
 	/// or a file that cannot be removed leaves the source in the list, empty or in part, where
 	/// deleting it again finishes the work. The other order would leave the person's data in a
 	/// folder that no list shows and no id reaches, and that library backups would still copy.
+	///
+	/// A sync or a screening of the source ends first, wherever it is: the deletion does not wait
+	/// for an import, and nobody writes to the folder or holds a file of it.
 	pub async fn delete_source(&self, source_id: &str) -> Result<()> {
 		let source = self.registry.get_source(source_id).await?;
+		let work = self.work_on(&source.id);
+		let _deletion = work.announce_deletion();
+		let _turn = work.turn.lock().await;
 		self.sources.delete(&source.id).await?;
-		self.registry.delete_source(&source.id).await
+		self.registry.delete_source(&source.id).await?;
+		self.work
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.remove(&source.id);
+		Ok(())
 	}
 
 	/// One source from the registry.
 	pub async fn get_source(&self, source_id: &str) -> Result<SourceInfo> {
-		self.registry.get_source(source_id).await
+		let source = self.registry.get_source(source_id).await?;
+		Ok(self.with_progress(source))
 	}
 
 	/// Rename a source or replace its config. `None` leaves that field as it is.
@@ -284,51 +416,105 @@ impl Engine {
 	///
 	/// Secret config values (tokens, passwords) are kept out of the registry; the caller
 	/// reads them from its own encrypted store and hands them over here.
+	///
+	/// A second sync of the same source waits for the first. While it runs, the source's
+	/// `progress` says how far it is and its `item_count` follows what was stored.
 	pub async fn sync_with(
 		&self,
 		source_id: &str,
 		secrets: serde_json::Map<String, serde_json::Value>,
 	) -> Result<SyncReport> {
+		self.sync_until(source_id, secrets, std::future::pending())
+			.await
+	}
+
+	/// Like [`Self::sync_with`], but ends with [`Error::Stopped`] as soon as `stop` completes.
+	///
+	/// The adapter is killed and the batch it was filling is discarded, which the cursor of the
+	/// source does not cover either. What was stored before stays. It is not searchable until
+	/// [`Self::screen_pending`] or the next sync has screened it, because that can take longer
+	/// than whoever stops a sync wants to wait.
+	pub async fn sync_until(
+		&self,
+		source_id: &str,
+		secrets: serde_json::Map<String, serde_json::Value>,
+		stop: impl Future<Output = ()> + Send,
+	) -> Result<SyncReport> {
+		self.registry.get_source(source_id).await?;
+		let work = self.work_on(source_id);
+		let mut stop = std::pin::pin!(stop);
+		let _turn = tokio::select! {
+			turn = work.turn.lock() => turn,
+			() = &mut stop => return Err(Error::Stopped),
+		};
+		// The one who had the turn may have deleted the source.
 		let source_info = self.registry.get_source(source_id).await?;
-		let result = self.run_sync(&source_info, secrets).await;
+		let running = Running {
+			source_id: source_id.to_string(),
+			running: self.running.clone(),
+		};
+		running.set(SyncPhase::Importing, 0, None);
+		self.registry
+			.update_source_status(source_id, "syncing", None, None)
+			.await?;
+		let result = match self.open_for_sync(&source_info).await {
+			Ok((adapter, db)) => {
+				let result = tokio::select! {
+					result = self.run_sync(&source_info, &*adapter, &db, secrets, &running) => result,
+					() = &mut stop => Err(Error::Stopped),
+					() = work.deletion() => Ok(SyncReport {
+						error: Some("the source is being deleted".to_string()),
+						..Default::default()
+					}),
+				};
+				db.close().await;
+				result
+			}
+			Err(e) => Err(e),
+		};
 		if !matches!(&result, Ok(report) if report.error.is_none()) {
 			self.record_failed_sync(source_id).await?;
 		}
 		result
 	}
 
-	async fn run_sync(
+	/// The adapter of a source, and its database with the schema that the adapter needs.
+	async fn open_for_sync(
 		&self,
 		source_info: &SourceInfo,
-		secrets: serde_json::Map<String, serde_json::Value>,
-	) -> Result<SyncReport> {
+	) -> Result<(Arc<dyn Adapter>, crate::db::SourceDb)> {
 		let source_id = source_info.id.as_str();
-
-		// Find adapter
 		let adapter = self
 			.adapters
 			.get(&source_info.adapter_id)
 			.ok_or_else(|| Error::AdapterNotFound(source_info.adapter_id.clone()))?;
-
-		// Open database with migration check
-		let db = if let Some(current_schema) = adapter.schema() {
-			let (db, migration_result) = self
-				.sources
-				.open_with_migration(source_id, current_schema)
-				.await?;
-
-			if !migration_result.applied.is_empty() {
-				tracing::info!(
-					source_id,
-					actions = ?migration_result.applied,
-					"schema migration applied during sync"
-				);
-			}
-
-			db
-		} else {
-			self.sources.open(source_id).await?
+		let Some(current_schema) = adapter.schema() else {
+			let db = self.sources.open(source_id).await?;
+			return Ok((adapter, db));
 		};
+		let (db, migration_result) = self
+			.sources
+			.open_with_migration(source_id, current_schema)
+			.await?;
+		if !migration_result.applied.is_empty() {
+			tracing::info!(
+				source_id,
+				actions = ?migration_result.applied,
+				"schema migration applied during sync"
+			);
+		}
+		Ok((adapter, db))
+	}
+
+	async fn run_sync(
+		&self,
+		source_info: &SourceInfo,
+		adapter: &dyn Adapter,
+		db: &crate::db::SourceDb,
+		secrets: serde_json::Map<String, serde_json::Value>,
+		running: &Running,
+	) -> Result<SyncReport> {
+		let source_id = source_info.id.as_str();
 
 		// Build config with secrets resolved at the library level
 		let mut config = source_info.config.clone();
@@ -345,47 +531,33 @@ impl Engine {
 			);
 		}
 
-		// Update status to syncing
-		self.registry
-			.update_source_status(source_id, "syncing", None, None)
-			.await?;
+		let imported = self.import(adapter, db, &config, running).await;
 
-		// Run sync
-		let report = adapter.sync(&db, &config).await?;
-
-		// Post-sync: screen new records for prompt injection
-		let safety_policy = SafetyPolicy {
-			mode: source_info.safety_mode,
-			quarantine_threshold: source_info.quarantine_threshold,
-			flag_threshold: source_info.flag_threshold,
-			skip_screening: source_info.trust_tier == TrustTier::Authored
-				&& source_info.safety_mode != crate::safety::SafetyMode::Strict,
-		};
-
-		if report.error.is_none() {
-			match self
-				.screen_new_records(source_id, &db, &safety_policy)
-				.await
-			{
-				Ok(count) if count > 0 => {
-					tracing::info!(
-						source_id,
-						screened = count,
-						trust_tier = %source_info.trust_tier,
-						mode = %safety_policy.mode,
-						"safety screening after sync"
-					);
-				}
-				Ok(_) => {}
-				Err(e) => {
-					tracing::warn!(source_id, error = %e, "post-sync safety screening failed (non-fatal)");
-				}
+		// Post-sync: screen new records for prompt injection. Also after an import that failed: a
+		// record it changed left the search when its text did, and would stay out of it.
+		match self
+			.screen_new_records(source_info, db, Some(running))
+			.await
+		{
+			Ok(count) if count > 0 => {
+				tracing::info!(
+					source_id,
+					screened = count,
+					trust_tier = %source_info.trust_tier,
+					mode = %source_info.safety_mode,
+					"safety screening after sync"
+				);
+			}
+			Ok(_) => {}
+			Err(e) => {
+				tracing::warn!(source_id, error = %e, "post-sync safety screening failed (non-fatal)");
 			}
 		}
+		let report = imported?;
 
 		// Post-sync: embed new/updated records
 		if report.error.is_none() {
-			match self.embed_new_records(source_id, &db).await {
+			match self.embed_new_records(source_id, db).await {
 				Ok(count) if count > 0 => {
 					tracing::info!(
 						source_id,
@@ -401,7 +573,7 @@ impl Engine {
 		}
 
 		if report.error.is_none() {
-			let total_count = Self::count_records(&db).await?;
+			let total_count = db.item_count().await?;
 			let now = wing_time::now_rfc3339();
 			self.registry
 				.update_source_status(source_id, "idle", Some(total_count), Some(&now))
@@ -411,97 +583,166 @@ impl Engine {
 		Ok(report)
 	}
 
-	/// Screen records that haven't been through safety screening yet.
-	async fn screen_new_records(
+	/// Runs the adapter, and says once a second how many items the source holds.
+	async fn import(
 		&self,
-		source_id: &str,
+		adapter: &dyn Adapter,
 		db: &crate::db::SourceDb,
-		policy: &SafetyPolicy,
-	) -> Result<usize> {
-		// Fast path: skip screening entirely for authored sources
-		if policy.skip_screening {
-			return self
-				.mark_all_unscreened_safe(source_id, db, "skipped")
-				.await;
-		}
-
-		let safety = match &self.safety {
-			Some(s) => s.clone(),
-			None => return self.mark_all_unscreened_safe(source_id, db, "none").await,
-		};
-
-		const BATCH_SIZE: usize = 64;
-		let mut total_screened = 0;
-
+		config: &serde_json::Value,
+		running: &Running,
+	) -> Result<SyncReport> {
+		let mut sync = adapter.sync(db, config);
+		let mut tick = tokio::time::interval(PROGRESS_INTERVAL);
+		tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 		loop {
-			let records = db.records_needing_screening(BATCH_SIZE).await?;
-			if records.is_empty() {
-				break;
-			}
-
-			let count = records.len();
-			let texts: Vec<String> = records.iter().map(|r| r.content.clone()).collect();
-			let verdicts = safety.screen_batch(texts).await?;
-
-			for (record, verdict) in records.iter().zip(verdicts.iter()) {
-				let verdict_str =
-					verdict.verdict_string(policy.quarantine_threshold, policy.flag_threshold);
-
-				db.mark_screened(&record.id, verdict.score, verdict_str, SAFETY_MODEL_VERSION)
-					.await?;
-
-				if verdict_str == "quarantined" {
-					tracing::warn!(
-						source_id,
-						record_id = %record.id,
-						score = verdict.score,
-						trust_tier = %policy.mode,
-						"record quarantined — suspected prompt injection"
-					);
+			tokio::select! {
+				report = &mut sync => return report,
+				_ = tick.tick() => {
+					// Best effort, no reason to stop the import: the sync counts again when it ends.
+					let counted = async {
+						let items = db.item_count().await?;
+						running.set(SyncPhase::Importing, items as u64, None);
+						self.registry.set_item_count(&running.source_id, items).await
+					};
+					if let Err(e) = counted.await {
+						tracing::debug!(error = %e, "items not counted during the sync");
+					}
 				}
 			}
-
-			total_screened += count;
-
-			if count < BATCH_SIZE {
-				break;
-			}
 		}
-
-		Ok(total_screened)
 	}
 
-	/// Mark all unscreened records as 'safe' without running the model.
-	async fn mark_all_unscreened_safe(
+	/// Screens the records that syncs stored without a verdict, and returns how many: those of
+	/// models that earlier versions did not screen, and those of a sync that failed or was cut
+	/// short. No adapter runs. A source that is syncing is left to its sync, and one that is being
+	/// deleted to its deletion.
+	pub async fn screen_pending(&self) -> Result<usize> {
+		let mut screened = 0;
+		for source in self.registry.list_sources().await? {
+			let work = self.work_on(&source.id);
+			let Ok(_turn) = work.turn.try_lock() else {
+				continue;
+			};
+			let db = match self.open_registered(&source.id).await {
+				Ok(db) => db,
+				// Deleted since the list was read.
+				Err(Error::SourceNotFound(_)) => continue,
+				Err(e) => {
+					tracing::warn!(source_id = %source.id, error = %e, "stored records not screened");
+					continue;
+				}
+			};
+			let result = tokio::select! {
+				result = self.screen_new_records(&source, &db, None) => result,
+				() = work.deletion() => Ok(0),
+			};
+			db.close().await;
+			match result {
+				Ok(count) => screened += count,
+				Err(e) => {
+					tracing::warn!(source_id = %source.id, error = %e, "stored records not screened")
+				}
+			}
+		}
+		Ok(screened)
+	}
+
+	/// Screen the records of every model that have no verdict yet.
+	async fn screen_new_records(
 		&self,
-		source_id: &str,
+		source: &SourceInfo,
 		db: &crate::db::SourceDb,
-		version: &str,
+		running: Option<&Running>,
 	) -> Result<usize> {
-		let mut total = 0;
-		loop {
-			let records = db.records_needing_screening(64).await?;
-			if records.is_empty() {
-				break;
-			}
-			let count = records.len();
-			for record in &records {
-				db.mark_screened(&record.id, 0, "safe", version).await?;
-			}
-			total += count;
-			if count < 64 {
-				break;
+		let total = db.unscreened_count().await?;
+		if total == 0 {
+			return Ok(0);
+		}
+		let policy = SafetyPolicy {
+			mode: source.safety_mode,
+			quarantine_threshold: source.quarantine_threshold,
+			flag_threshold: source.flag_threshold,
+			skip_screening: source.trust_tier == TrustTier::Authored
+				&& source.safety_mode != crate::safety::SafetyMode::Strict,
+		};
+		// Without a screener, or for a source that only the person writes, no text is read.
+		let unread = match &self.safety {
+			_ if policy.skip_screening => Some("skipped"),
+			None => Some("none"),
+			Some(_) => None,
+		};
+		let mut screened = 0;
+		let mut writer = db.writer().await?;
+		for model in db.schema().models.keys() {
+			loop {
+				if let Some(running) = running {
+					let done = (screened as u64).min(total);
+					running.set(SyncPhase::Screening, done, Some(total));
+				}
+				let count = match (unread, &self.safety) {
+					(None, Some(screener)) => {
+						Self::screen_batch(&**screener, &policy, source, &mut writer, model).await?
+					}
+					(version, _) => {
+						let version = version.unwrap_or("none");
+						writer.mark_unread_as_safe(model, version).await? as usize
+					}
+				};
+				if count == 0 {
+					break;
+				}
+				screened += count;
 			}
 		}
-		if total > 0 {
-			tracing::debug!(
-				source_id,
-				total,
-				version,
-				"marked records as safe (screening skipped)"
-			);
+		writer.finish().await?;
+		Ok(screened)
+	}
+
+	/// Reads the next records of `model` that wait and stores their verdicts.
+	async fn screen_batch(
+		screener: &dyn Screener,
+		policy: &SafetyPolicy,
+		source: &SourceInfo,
+		writer: &mut crate::writer::SourceWriter<'_>,
+		model: &str,
+	) -> Result<usize> {
+		let records = writer.unscreened(model, SCREENING_BATCH).await?;
+		if records.is_empty() {
+			return Ok(0);
 		}
-		Ok(total)
+		let texts: Vec<String> = records.iter().map(|r| r.content.clone()).collect();
+		let verdicts = screener.screen_batch(texts).await?;
+		if verdicts.len() != records.len() {
+			return Err(Error::Safety(format!(
+				"{} verdicts for {} records",
+				verdicts.len(),
+				records.len()
+			)));
+		}
+		let screened: Vec<Screened<'_>> = records
+			.iter()
+			.zip(&verdicts)
+			.map(|(record, verdict)| Screened {
+				id: &record.id,
+				score: verdict.score,
+				verdict: verdict.verdict_string(policy.quarantine_threshold, policy.flag_threshold),
+				version: screener.version(),
+			})
+			.collect();
+		for record in &screened {
+			if record.verdict == "quarantined" {
+				tracing::warn!(
+					source_id = %source.id,
+					model,
+					record_id = record.id,
+					score = record.score,
+					trust_tier = %source.trust_tier,
+					"record quarantined — suspected prompt injection"
+				);
+			}
+		}
+		writer.mark_screened(model, &screened).await?;
+		Ok(records.len())
 	}
 
 	/// Embed records that are new or updated since their last embedding.
@@ -552,7 +793,11 @@ impl Engine {
 
 	/// List all sources.
 	pub async fn list_sources(&self) -> Result<Vec<SourceInfo>> {
-		self.registry.list_sources().await
+		let sources = self.registry.list_sources().await?;
+		Ok(sources
+			.into_iter()
+			.map(|source| self.with_progress(source))
+			.collect())
 	}
 
 	/// List items from a source's primary model table.
@@ -562,8 +807,19 @@ impl Engine {
 		limit: usize,
 		offset: usize,
 	) -> Result<Vec<crate::db::ItemRow>> {
+		self.list_items_after(source_id, None, limit, offset).await
+	}
+
+	/// The items of a source below a position, see [`crate::db::SourceDb::list_items_after`].
+	pub async fn list_items_after(
+		&self,
+		source_id: &str,
+		after: Option<i64>,
+		limit: usize,
+		offset: usize,
+	) -> Result<Vec<crate::db::ItemRow>> {
 		let db = self.open_registered(source_id).await?;
-		db.list_items(limit, offset).await
+		db.list_items_after(after, limit, offset).await
 	}
 
 	/// Open a source that this library registered.

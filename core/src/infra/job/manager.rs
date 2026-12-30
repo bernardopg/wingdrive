@@ -75,6 +75,7 @@ const AUTO_RESUME_AFTER_RESTART: &[&str] = &[
 	"cloud_sync",
 	"google_photos_upload",
 	"google_photos_import",
+	"redundancy_protect",
 	"wingdrop_send",
 ];
 

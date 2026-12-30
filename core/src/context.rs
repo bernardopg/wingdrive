@@ -16,7 +16,10 @@ use crate::{
 	service::watcher::FsWatcherService,
 	volume::VolumeManager,
 };
-use std::{path::PathBuf, sync::Arc};
+use std::{
+	path::PathBuf,
+	sync::{Arc, OnceLock},
+};
 use tokio::sync::{Mutex, RwLock};
 
 #[derive(Clone)]
@@ -45,6 +48,8 @@ pub struct CoreContext {
 	pub job_logging_config: Option<JobLoggingConfig>,
 	// Data directory path (for reset and cleanup operations)
 	pub data_dir: PathBuf,
+	/// The name of the instance, set by its daemon. The default instance has none.
+	pub instance: Arc<OnceLock<String>>,
 	/// Serialize partial updates so independent settings pages cannot overwrite each other.
 	pub(crate) app_settings_write: Arc<std::sync::Mutex<()>>,
 	// Wingdrop offers and drops in flight
@@ -88,6 +93,7 @@ impl CoreContext {
 				data_dir.clone(),
 			)),
 			data_dir,
+			instance: Arc::default(),
 			app_settings_write: Arc::default(),
 			wingdrop: Arc::new(crate::service::wingdrop::WingdropState::new()),
 		}

@@ -10,6 +10,8 @@
 
 mod helpers;
 
+#[path = "files_rpc/addresses.rs"]
+mod addresses;
 #[path = "files_rpc/browsing.rs"]
 mod browsing;
 #[path = "files_rpc/filesystem.rs"]

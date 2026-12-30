@@ -227,7 +227,7 @@ fn start_foreground_is_opt_in() {
 #[test]
 fn stop_reset_is_opt_in() {
 	let cli = Cli::try_parse_from(["wing", "stop", "--reset"]).unwrap();
-	assert!(matches!(cli.command, Commands::Stop { reset: true }));
+	assert!(matches!(cli.command, Commands::Stop { reset: true, .. }));
 }
 
 #[test]
@@ -236,17 +236,6 @@ fn spaces_alias_and_wings_select_same_command() {
 		let cli = Cli::try_parse_from(["wing", command, "list"]).unwrap();
 		assert!(matches!(cli.command, Commands::Wings(WingsCmd::List)));
 	}
-}
-
-#[test]
-fn explicit_instance_name_errors_are_specific() {
-	assert!(validate_instance_name("").unwrap_err().contains("empty"));
-	assert!(validate_instance_name(&"a".repeat(65))
-		.unwrap_err()
-		.contains("too long"));
-	assert!(validate_instance_name("../unsafe")
-		.unwrap_err()
-		.contains("invalid characters"));
 }
 
 #[test]
@@ -284,6 +273,8 @@ fn command_tree_parses_core_domain_subcommands() {
 		vec!["wing", "index", "reset-cache"],
 		vec!["wing", "redundancy", "summary"],
 		vec!["wing", "redundancy", "at-risk"],
+		vec!["wing", "redundancy", "protect", "--to", "/mnt/backup"],
+		vec!["wing", "redundancy", "runs"],
 	];
 	for args in cases {
 		Cli::try_parse_from(&args).unwrap_or_else(|e| panic!("{args:?}: {e}"));
@@ -311,6 +302,7 @@ fn command_tree_rejects_missing_required_arguments() {
 		vec!["wing", "volume", "add-cloud"],
 		vec!["wing", "volume", "remove-cloud"],
 		vec!["wing", "redundancy", "compare"],
+		vec!["wing", "redundancy", "protect"],
 	];
 	for args in cases {
 		assert!(

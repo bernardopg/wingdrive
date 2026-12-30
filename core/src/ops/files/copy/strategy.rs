@@ -1309,7 +1309,7 @@ async fn publish_file<'a>(
 }
 
 /// Streams `source` into `destination`, which must be a name nobody else uses.
-async fn write_file_contents<'a>(
+pub(crate) async fn write_file_contents<'a>(
 	source: &Path,
 	destination: &Path,
 	volume_info: Option<(&crate::volume::Volume, &crate::volume::Volume)>,
@@ -1385,6 +1385,7 @@ async fn write_file_contents<'a>(
 
 	if let Some(source_hasher) = source_hasher {
 		let source_hash = source_hasher.finalize();
+		crate::infra::job::hold::at("written", destination).await;
 		verify_written_file(destination, source_hash).await?;
 		ctx.log(format!(
 			"Checksum verification passed for {}: {}",
@@ -1406,7 +1407,7 @@ async fn write_file_contents<'a>(
 
 // Recheck both files on resume. A name, timestamp or sampled hash alone
 // cannot authorize skipping the write before a move deletes its source.
-async fn already_published(
+pub(crate) async fn already_published(
 	source: &Path,
 	dest: &Path,
 	ctx: &JobContext<'_>,
@@ -1639,12 +1640,14 @@ async fn copy_file_streaming<'a>(
 /// Compare the file on disk with the hash of the bytes that were written.
 ///
 /// Hashing the written buffer again would only repeat the source hash, so the
-/// destination is read back after `sync_all`. A mismatch removes the copy.
+/// destination is read back after `sync_all`, from the disk where the system
+/// allows it. A mismatch removes the copy.
 async fn verify_written_file(
 	destination: &Path,
 	expected: blake3::Hash,
 ) -> Result<(), std::io::Error> {
 	let mut file = fs::File::open(destination).await?;
+	crate::infra::fs::page_cache::forget(&file);
 	let mut hasher = blake3::Hasher::new();
 	let mut buffer = vec![0u8; 64 * 1024];
 	loop {

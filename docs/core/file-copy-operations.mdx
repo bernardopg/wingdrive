@@ -197,7 +197,7 @@ A job in which no item arrived whole or was skipped ends as `Failed`, with the r
 For move operations, if the copy succeeds but source deletion fails, the operation logs the error but doesn't mark the file as failed. The file exists at the destination, which is the primary goal of the operation.
 
 <Warning>
-When using checksum verification, corrupted copies are automatically deleted to prevent partial or incorrect files from persisting.
+When using checksum verification, corrupted copies are automatically deleted to prevent partial or incorrect files from persisting. The copy is read back after it was flushed. On Linux and Android its pages are dropped from memory first, so the read comes from the disk.
 </Warning>
 
 ### Cloud transfers and the network

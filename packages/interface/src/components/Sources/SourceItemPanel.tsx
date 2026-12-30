@@ -3,6 +3,7 @@ import { CircleButton } from "@wingdrive/primitives";
 import { useEffect, useRef, useState } from "react";
 import { useLibraryQuery } from "../../contexts/WingDriveContext";
 import { uiLocale, useTranslation } from "../../i18n";
+import { QuarantineMark } from "./QuarantineMark";
 import { countRelated, LoadFailed, RelatedGroup, useRelatedGroups } from "./SourceRelations";
 import { useRestoredScroll, type SourceView } from "./sourceViews";
 
@@ -19,14 +20,20 @@ function formatDateTime(iso: string): string {
 /** What the panel shows of the item: how far it is scrolled and which related pages are open. */
 export type PanelView = Pick<SourceView, "panelTop" | "pages">;
 
+/** The item a person came from, as the button that goes back names it. */
+export interface OpenedFrom {
+	title: string;
+	quarantined: boolean;
+}
+
 interface SourceItemPanelProps {
 	sourceId: string;
 	itemId: string;
 	onClose: () => void;
-	/** Opens an item related to this one, which is `title`, now shown as `view`. */
-	onOpenRelated: (itemId: string, title: string, view: PanelView) => void;
+	/** Opens an item related to this one, which is `from`, now shown as `view`. */
+	onOpenRelated: (itemId: string, from: OpenedFrom, view: PanelView) => void;
 	/** The item this one was opened from; adds a button that goes back to it. */
-	back?: { title: string; onBack: () => void };
+	back?: OpenedFrom & { onBack: () => void };
 	/** How the panel was when the person left it. */
 	restored?: PanelView;
 	/** Moves the keyboard here, when what the person activated is gone with the previous item. */
@@ -78,10 +85,11 @@ export function SourceItemPanel({
 				setPages((open) => ({ ...open, [group.key]: (open[group.key] ?? 0) + 1 }))
 			}
 			onOpen={(relatedId) =>
-				onOpenRelated(relatedId, item?.title ?? "", {
-					panelTop: scrollRef.current?.scrollTop ?? 0,
-					pages,
-				})
+				onOpenRelated(
+					relatedId,
+					{ title: item?.title ?? "", quarantined: item?.quarantined ?? false },
+					{ panelTop: scrollRef.current?.scrollTop ?? 0, pages },
+				)
 			}
 		/>
 	);
@@ -98,13 +106,17 @@ export function SourceItemPanel({
 					<CircleButton
 						icon={ArrowLeft}
 						onClick={back.onBack}
-						title={t("sources.backToItem", { title: back.title })}
+						title={t(back.quarantined ? "sources.backToQuarantinedItem" : "sources.backToItem", {
+							title: back.title,
+						})}
 					/>
 				)}
 				<div className="min-w-0 flex-1">
 					{item ? (
 						<>
 							<h2 className="text-ink text-base font-semibold break-words">{item.title}</h2>
+							{/* With the title, which stays in view while the text below scrolls. */}
+							{item.quarantined && <QuarantineMark />}
 							{item.subtitle && <p className="text-ink-dull mt-1 text-sm break-words">{item.subtitle}</p>}
 						</>
 					) : (
@@ -122,6 +134,11 @@ export function SourceItemPanel({
 			{item && (
 				<div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
 					<div className="space-y-5 px-5 py-4">
+						{item.quarantined && (
+							<p role="note" className="text-ink-dull border-status-error/30 rounded-lg border p-3 text-xs">
+								{t("sources.quarantinedHint")}
+							</p>
+						)}
 						<dl className="text-ink-faint grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
 							{item.date && (
 								<>

@@ -1,16 +1,14 @@
 import { CaretRight, Database } from "@phosphor-icons/react";
 import { useNavigate } from "react-router";
+import type { SourceInfo } from "@wingdrive/ts-client";
 import { useTranslation } from "../../i18n";
+import { itemCountText } from "./sourceFreshness";
 
 interface SourcePathBarProps {
-	sourceName: string;
-	itemCount: number;
+	source: SourceInfo;
 }
 
-export function SourcePathBar({
-	sourceName,
-	itemCount,
-}: SourcePathBarProps) {
+export function SourcePathBar({ source }: SourcePathBarProps) {
 	const { t } = useTranslation("navigation");
 	const navigate = useNavigate();
 
@@ -30,11 +28,11 @@ export function SourcePathBar({
 			<CaretRight size={12} className="text-symbol shrink-0 opacity-50" />
 
 			<span className="text-sidebar-ink whitespace-nowrap text-xs font-medium">
-				{sourceName}
+				{source.name}
 			</span>
 
 			<span className="text-ink-faint ml-1 whitespace-nowrap text-[11px]">
-				{t("ui.itemCount", {count: itemCount, formattedCount: itemCount.toLocaleString()})}
+				{itemCountText(source)}
 			</span>
 		</div>
 	);

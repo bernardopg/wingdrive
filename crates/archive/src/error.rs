@@ -47,6 +47,10 @@ pub enum Error {
 	#[error("adapter sync error: {0}")]
 	AdapterSync(String),
 
+	/// Whoever asked for the work ended it.
+	#[error("stopped")]
+	Stopped,
+
 	#[error("adapter store: {0}")]
 	Store(String),
 

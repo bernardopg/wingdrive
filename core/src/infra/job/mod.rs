@@ -9,6 +9,7 @@ pub mod error;
 pub mod executor;
 pub mod generic_progress;
 pub mod handle;
+pub(crate) mod hold;
 pub(crate) mod lifecycle;
 pub mod logger;
 pub mod manager;
