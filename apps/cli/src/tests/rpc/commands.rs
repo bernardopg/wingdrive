@@ -691,7 +691,7 @@ async fn location_rename_index_run_and_suggestions() {
 	let accepted = success(
 		"action:locations.accept_disk.input",
 		lib(),
-		json!({"locations":ids,"jobs":[TAG]}),
+		json!({"locations":ids,"jobs":[TAG],"unscanned":[]}),
 	);
 	let req = ok_json(
 		&[&preview[..], &["--apply"]].concat(),

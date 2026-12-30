@@ -394,6 +394,8 @@ keeps its UUID, so tags, collections and the settings of the location stay, and 
 full scan. A file that the new disk does not have leaves the index like any deleted file, with its
 tags. Your other devices learn about it through the usual sync. The old disk stays in your library
 without these locations. A location whose folder is not on the new disk stays with the old one.
+If a scan cannot start, the answer names the location in `unscanned`. Rescan it by hand: the check for
+changes made offline trusts the dates of the folders, and would not notice a file that the copy missed.
 
 This also works when a folder of the system disk moves to a disk of its own. Three things do not work
 this way:

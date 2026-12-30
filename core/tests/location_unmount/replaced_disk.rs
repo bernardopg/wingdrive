@@ -450,3 +450,53 @@ async fn a_paired_device_learns_about_the_new_disk() -> Result<()> {
 	drop(second);
 	Ok(())
 }
+
+/// The locations are on the new disk before the first scan is asked for. One that cannot start does
+/// not undo that, and the answer says whose it was.
+#[tokio::test]
+async fn a_scan_that_does_not_start_is_no_failure_of_the_change() -> Result<()> {
+	if !can_mount() {
+		return Ok(());
+	}
+	let first = Disk::new()?;
+	let root = first.mount_point.clone();
+	write(&root, &FILES)?;
+	let harness = harness("scan_does_not_start").await?;
+	let outer = index(&harness, &root).await?.uuid;
+	let inner = harness
+		.add_and_index_location(root.join("album"), "Album", IndexMode::Shallow)
+		.await?
+		.uuid;
+	let db = harness.library.db().conn();
+	first.unmount()?;
+	let second = Disk::sized(tempfile::tempdir()?, root.clone(), 24)?;
+	write(&root, &FILES)?;
+	let found = find(&harness, outer).await?;
+
+	// The scan of the outer location starts, and the job database refuses the next one.
+	let path = harness.library.path().join("jobs.db");
+	let jobs = sea_orm::Database::connect(format!("sqlite://{}?mode=rw", path.display())).await?;
+	let scans = count(&jobs, "SELECT COUNT(*) FROM jobs WHERE name = 'indexer'").await?;
+	jobs.execute_unprepared(&format!(
+		"CREATE TRIGGER one_scan BEFORE INSERT ON jobs
+		 WHEN NEW.name = 'indexer' AND (SELECT COUNT(*) FROM jobs WHERE name = 'indexer') > {scans}
+		 BEGIN SELECT RAISE(ABORT, 'no room for another job'); END"
+	))
+	.await?;
+	let accepted = accept(&harness, &found).await?;
+	assert_eq!(accepted["locations"], json!([outer, inner]));
+	assert_eq!(accepted["jobs"].as_array().unwrap().len(), 1);
+	assert_eq!(accepted["unscanned"], json!([inner]));
+	for id in [outer, inner] {
+		let volume = volume_of(db, id).await?;
+		assert_eq!(json!(volume.fingerprint), found["new_disk"]);
+	}
+
+	// The rescan that the answer asks for works.
+	jobs.execute_unprepared("DROP TRIGGER one_scan").await?;
+	jobs.close().await?;
+	reindex(&harness.library, inner, &root.join("album")).await?;
+	harness.shutdown().await?;
+	drop(second);
+	Ok(())
+}

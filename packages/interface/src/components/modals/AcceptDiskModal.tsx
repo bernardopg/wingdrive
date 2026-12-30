@@ -88,11 +88,18 @@ function AcceptDiskDialog({disk, ...props}: UseDialogProps & {disk: ReplacedDisk
 
 	const save = async () => {
 		try {
-			await accept.mutateAsync({
+			const {unscanned} = await accept.mutateAsync({
 				locations: disk.locations.map((location) => location.id),
 				new_disk: disk.new_disk
 			});
-			toast.success(t('acceptDisk.done'));
+			if (unscanned.length > 0) {
+				const names = disk.locations
+					.filter((location) => unscanned.includes(location.id))
+					.map((location) => location.name);
+				toast.warning(t('acceptDisk.unscanned', {names: names.join(', ')}));
+			} else {
+				toast.success(t('acceptDisk.done'));
+			}
 			dialogManager.setState(props.id, {open: false});
 		} catch (reason) {
 			toast.error(t('acceptDisk.failed', {error: String(reason)}));
