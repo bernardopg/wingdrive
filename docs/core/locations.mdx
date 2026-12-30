@@ -347,6 +347,9 @@ to your other devices.
   (`location_watcher_state.mounts`). This covers an unmount, a lazy unmount that the watcher never
   hears about, a pulled disk whose mount fails to read, and a share that stops answering. An empty
   mount point left behind, with or without stray files in it, is not taken for the location.
+- **Another disk that takes the same place during a scan** is noticed too. Linux gives the mount ID
+  and the device number of a disk that left to the next one, so WingDrive compares a number that is
+  never given twice: the one of the mount since Linux 6.8, the one of the disk since Linux 5.15.
 - **An empty folder is not proof.** A location indexed before its disk was on record has nothing to
   compare. If its folder is empty and is not the one that was indexed, the scan fails with "is empty
   and may not be the folder that was indexed" and keeps the index. A folder that you deleted and

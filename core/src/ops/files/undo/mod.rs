@@ -290,7 +290,7 @@ pub(crate) fn rename_no_replace_blocking(source: &Path, destination: &Path) -> s
 /// The copy is built under a temporary name, so a failure leaves `source`
 /// whole and nothing half-written under the real name.
 fn copy_back(source: &Path, destination: &Path) -> std::io::Result<()> {
-	let partial = destination.with_file_name(format!(".wing-part-{}", Uuid::new_v4().simple()));
+	let partial = crate::ops::files::copy::strategy::partial_path(destination);
 	let copied = copy_tree(source, &partial)
 		.and_then(|()| rename_no_replace_blocking(&partial, destination));
 	if let Err(error) = copied {
@@ -315,11 +315,21 @@ fn copy_tree(source: &Path, destination: &Path) -> std::io::Result<()> {
 		return std::os::unix::fs::symlink(std::fs::read_link(source)?, destination);
 	}
 	if metadata.is_dir() {
+		// The permissions of a folder protect the files in it, so it gets them only when it is
+		// complete, and nobody else can look into it until then.
+		#[cfg(unix)]
+		{
+			use std::os::unix::fs::DirBuilderExt;
+			std::fs::DirBuilder::new().mode(0o700).create(destination)?;
+		}
+		#[cfg(not(unix))]
 		std::fs::create_dir(destination)?;
 		for entry in std::fs::read_dir(source)? {
 			let entry = entry?;
 			copy_tree(&entry.path(), &destination.join(entry.file_name()))?;
 		}
+		#[cfg(unix)]
+		std::fs::set_permissions(destination, metadata.permissions())?;
 	} else {
 		std::fs::copy(source, destination)?;
 	}
@@ -508,6 +518,41 @@ mod tests {
 		.await
 		.is_err());
 		assert_eq!(std::fs::read(&path).unwrap(), b"new data");
+	}
+
+	/// Undo builds a folder from another disk under a temporary name. A private folder lost its
+	/// permissions there, and with them the protection of every file in it.
+	#[cfg(unix)]
+	#[test]
+	fn a_folder_that_comes_back_is_private_until_it_is_complete() {
+		use std::os::unix::fs::PermissionsExt;
+
+		let root = tempfile::tempdir().unwrap();
+		let [source, partial, back] = ["source", "partial", "back"].map(|n| root.path().join(n));
+		let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+		let allow = |path: &Path, mode| {
+			std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+		};
+		std::fs::create_dir_all(source.join("inner")).unwrap();
+		std::fs::write(source.join("inner/letter.txt"), "text").unwrap();
+		allow(&source, 0o750);
+		allow(&source.join("inner"), 0o700);
+
+		// A socket cannot be copied, so this stops before the folder is complete.
+		let socket = std::os::unix::net::UnixListener::bind(source.join("socket")).unwrap();
+		copy_tree(&source, &partial).unwrap_err();
+		assert_eq!(mode(&partial), 0o700);
+		drop(socket);
+		std::fs::remove_file(source.join("socket")).unwrap();
+
+		copy_back(&source, &back).unwrap();
+		assert_eq!(mode(&back), 0o750);
+		assert_eq!(mode(&back.join("inner")), 0o700);
+		assert_eq!(
+			std::fs::read(back.join("inner/letter.txt")).unwrap(),
+			b"text"
+		);
+		assert!(!source.exists());
 	}
 
 	#[cfg(unix)]

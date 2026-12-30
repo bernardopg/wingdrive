@@ -453,7 +453,14 @@ impl IndexerJob {
 						)
 						.await?;
 					} else if self.config.is_current_scope() {
-						Self::run_current_scope_discovery_static(state, &ctx, root_path).await?;
+						let for_library = !self.config.is_ephemeral();
+						Self::run_current_scope_discovery_static(
+							state,
+							&ctx,
+							root_path,
+							for_library,
+						)
+						.await?;
 					} else {
 						phases::run_discovery_phase(
 							state,
@@ -1043,14 +1050,21 @@ impl IndexerJob {
 		state: &mut IndexerState,
 		ctx: &JobContext<'_>,
 		root_path: &std::path::Path,
+		for_library: bool,
 	) -> JobResult<()> {
 		use super::database_storage::DatabaseStorage;
+		use super::rules::{build_default_ruler, RuleToggles, RulerDecision};
 		use super::state::{DirEntry, EntryKind};
 		use tokio::fs;
 
 		let mut entries = fs::read_dir(root_path)
 			.await
 			.map_err(|e| JobError::execution(format!("Failed to read directory: {}", e)))?;
+		// A folder that is only opened shows everything in it, also what a killed copy left behind.
+		let ruler = match for_library {
+			true => Some(build_default_ruler(RuleToggles::complete(), root_path, root_path).await),
+			false => None,
+		};
 
 		while let Some(entry) = entries
 			.next_entry()
@@ -1062,6 +1076,13 @@ impl IndexerJob {
 				.metadata()
 				.await
 				.map_err(|e| JobError::execution(format!("Failed to read metadata: {}", e)))?;
+			if let Some(ruler) = &ruler {
+				let decision = ruler.evaluate_path(&path, &metadata).await;
+				if matches!(decision, Ok(RulerDecision::Reject)) {
+					state.stats.skipped += 1;
+					continue;
+				}
+			}
 
 			let entry_kind = if metadata.is_dir() {
 				EntryKind::Directory

@@ -268,6 +268,15 @@ A copy or move never leaves a damaged file behind and never loses the one it rep
   destination and renamed into place when it is complete. A cancelled or failed copy removes the
   temporary file, so the destination keeps its previous content, or stays absent. A daemon that is
   killed mid-copy can leave a `.wing-part-*` file behind; it is safe to delete.
+- **Verified before it gets its name.** With checksum verification on, both the streaming and the
+  fast copy compare the temporary file with the source. A damaged copy never replaces a file.
+- **Not a file until then.** No scan and no watcher adds a `.wing-part-<id>` file to the library, so
+  it does not count as a second copy of its source. A location therefore does not show one that a
+  killed daemon left behind. Look for it in a file manager with hidden files on.
+- **Private while it is written.** On Linux and macOS only its owner can read the temporary file. A
+  local copy gets the permissions of its source just before the rename. A file from another device
+  gets the ones that any new file has in that folder, because the sender does not tell its own. The
+  fast copy has the permissions of the source from the start.
 - **Cancel and pause stop the job**, also in the middle of a file, and also while another device sends
   nothing. The item being copied is not counted as failed, the job ends as cancelled (or paused), and a
   resumed job copies that item again from the start.
@@ -364,7 +373,8 @@ source has, what only the target has, what changed and how many entries match. I
 folders into the ephemeral index every time, clearing earlier entries first, so a diff after a
 copy sees the copied files (the ephemeral watcher is shallow and does not keep a recursive
 listing current). `use_index_rules: false` scans with every browsing rule off; undo stashes
-(`.wing-undo-*`) and, on Unix, `/dev`, `/sys` and `/proc` are never listed.
+(`.wing-undo-*`), unfinished copies (`.wing-part-<id>`) and, on Unix, `/dev`, `/sys` and `/proc` are
+never listed.
 
 | Strategy | Compares | Hashes |
 |---|---|---|

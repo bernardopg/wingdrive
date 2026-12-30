@@ -270,18 +270,11 @@ impl CopyStrategy for FastCopyStrategy {
 				return Err(error.into());
 			}
 		};
-		if let Err(error) = fs::rename(&partial, dest_path).await {
+		let published =
+			publish_fast_copy(source_path, &partial, dest_path, request.verify_checksum).await;
+		if let Err(error) = published {
 			let _ = fs::remove_file(&partial).await;
-			return Err(error.into());
-		}
-
-		// Post-copy verification detects CoW bugs and hardware errors (bit flips, bad sectors).
-		if request.verify_checksum {
-			let source_checksum = calculate_file_checksum(source_path).await?;
-			let dest_checksum = calculate_file_checksum(dest_path).await?;
-			if source_checksum != dest_checksum {
-				return Err(anyhow::anyhow!("Checksum verification failed"));
-			}
+			return Err(error);
 		}
 
 		// Signal file completion to aggregator
@@ -1250,13 +1243,46 @@ pub(crate) fn is_interruption(error: &anyhow::Error) -> bool {
 	})
 }
 
+/// Starts the name of a copy in progress. No index lists it, see `NO_UNFINISHED_COPIES`.
+pub(crate) const PARTIAL_PREFIX: &str = ".wing-part-";
+
 /// Name for a copy in progress, next to its final name.
 ///
 /// A copy is written here and renamed into place when it is complete, so a
 /// cancelled or failed copy leaves neither a truncated file under the real
 /// name nor a hole where the file it was replacing used to be.
 pub(crate) fn partial_path(destination: &Path) -> PathBuf {
-	destination.with_file_name(format!(".wing-part-{}", uuid::Uuid::new_v4().simple()))
+	let id = uuid::Uuid::new_v4().simple();
+	destination.with_file_name(format!("{PARTIAL_PREFIX}{id}"))
+}
+
+/// Options that create the file behind a [`partial_path`].
+///
+/// On Unix only its owner can open it. Its content can be private, and the permissions it ends up
+/// with come just before the rename: with the usual ones, everyone could read it until then.
+pub(crate) fn new_partial() -> std::fs::OpenOptions {
+	let mut options = std::fs::OpenOptions::new();
+	options.write(true).create_new(true);
+	#[cfg(unix)]
+	std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+	options
+}
+
+/// Moves a finished copy into place. A copy that has to match its source is compared before that,
+/// so that a damaged one never gets the name, nor replaces what had it.
+async fn publish_fast_copy(
+	source: &Path,
+	partial: &Path,
+	destination: &Path,
+	verify_checksum: bool,
+) -> Result<()> {
+	if verify_checksum
+		&& calculate_file_checksum(source).await? != calculate_file_checksum(partial).await?
+	{
+		anyhow::bail!("Checksum verification failed");
+	}
+	fs::rename(partial, destination).await?;
+	Ok(())
 }
 
 /// Renames an item, also when only the spelling of its name changes.
@@ -1429,7 +1455,9 @@ pub(crate) async fn write_file_contents<'a>(
 	stop: &AtomicBool,
 ) -> Result<u64, std::io::Error> {
 	let mut source_file = fs::File::open(source).await?;
-	let mut dest_file = fs::File::create(destination).await?;
+	let mut dest_file = fs::OpenOptions::from(new_partial())
+		.open(destination)
+		.await?;
 
 	// Use smaller of source/dest optimal sizes to avoid overwhelming slower device.
 	let chunk_size = if let Some((source_vol, dest_vol)) = volume_info {
@@ -2099,6 +2127,29 @@ async fn stream_file_data<'a>(
 #[cfg(test)]
 mod tests {
 	use super::verify_written_file;
+
+	/// The fast copy compared the two files after the rename, when the old one was gone.
+	#[tokio::test]
+	async fn a_damaged_fast_copy_does_not_take_the_place_of_the_old_file() {
+		let dir = tempfile::tempdir().unwrap();
+		let [source, destination] = ["source", "destination"].map(|name| dir.path().join(name));
+		let partial = super::partial_path(&destination);
+		std::fs::write(&source, "content").unwrap();
+		std::fs::write(&destination, "old").unwrap();
+		std::fs::write(&partial, "contenT").unwrap();
+		let error = super::publish_fast_copy(&source, &partial, &destination, true)
+			.await
+			.unwrap_err();
+		assert!(error.to_string().contains("verification"), "{error}");
+		assert_eq!(std::fs::read(&destination).unwrap(), b"old");
+
+		std::fs::write(&partial, "content").unwrap();
+		super::publish_fast_copy(&source, &partial, &destination, true)
+			.await
+			.unwrap();
+		assert_eq!(std::fs::read(&destination).unwrap(), b"content");
+		assert!(!partial.exists());
+	}
 
 	#[cfg(unix)]
 	#[tokio::test]

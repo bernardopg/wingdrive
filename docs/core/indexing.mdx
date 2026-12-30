@@ -320,6 +320,11 @@ The `IndexerRuler` applies filtering rules during discovery to skip unwanted fil
 - `NO_DEV_DIRS`: Skip `node_modules`, `target`, `dist`
 - `NO_SYSTEM`: Skip OS folders (`System32`, `Windows`)
 
+**Fixed Rules** apply whatever the toggles say:
+- `NEVER_INDEX`: Skip `/dev`, `/sys` and `/proc` on Unix
+- `NO_UNDO_STASHES`: Skip `.wing-undo-*`, the files that undo can bring back
+- `NO_UNFINISHED_COPIES`: Skip `.wing-part-<id>`, the file of a copy that is still written
+
 **Git Integration**: When indexing inside a Git repository, rules are dynamically loaded from `.gitignore` files. This automatically excludes build artifacts and local configuration.
 
 Rules return a `RulerDecision` (Accept/Reject) for each path during discovery, preventing unwanted entries from ever reaching the processing phase.

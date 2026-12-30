@@ -392,6 +392,62 @@ async fn is_available(db: &DatabaseConnection, id: Uuid) -> Result<bool> {
 	Ok(found.first().context("no such location")?.is_available)
 }
 
+/// Linux gives the mount ID and the device number of a disk that left to the next one, so the two
+/// had equal lines in the mount table. A scan that saw the first one start and the second one end
+/// then deleted what only the first one has.
+#[tokio::test]
+async fn a_disk_that_takes_the_place_of_another_during_a_scan_is_noticed() -> Result<()> {
+	use wing_core::ops::indexing::presence::Presence;
+
+	if !can_mount() {
+		return Ok(());
+	}
+	let first = Disk::new()?;
+	let place = first.mount_point.clone();
+	write(&place, &FILES)?;
+	let second = Disk::new()?;
+	second.unmount()?;
+	let harness = IndexingHarnessBuilder::new("disk_swap")
+		.disable_watcher()
+		.build()
+		.await?;
+	let on_disk = harness
+		.add_and_index_location(&place, "Disk", IndexMode::Shallow)
+		.await?;
+	let outer = place.parent().context("no parent")?.to_path_buf();
+	let around = harness
+		.add_and_index_location(&outer, "Outer", IndexMode::Shallow)
+		.await?;
+	let line = || -> Result<String> {
+		let table = std::fs::read_to_string("/proc/self/mountinfo")?;
+		let found = table.lines().find(|line| line.contains(arg(&place)));
+		Ok(found.context("not mounted")?.to_string())
+	};
+
+	// The IDs are free for anyone, so another program can take them now and then.
+	let mut equal = 0;
+	for _ in 0..5 {
+		let mut root = Presence::check(&harness.library, on_disk.uuid, &place).await?;
+		let mut inside = Presence::check(&harness.library, around.uuid, &outer).await?;
+		root.recheck().await?;
+		inside.recheck().await?;
+		assert!(!inside.is_away(&place));
+
+		let before = line()?;
+		first.unmount()?;
+		second.mount_at(&place)?;
+		equal += usize::from(line()? == before);
+		assert!(root.recheck().await.is_err(), "took it for the first disk");
+		inside.recheck().await?;
+		assert!(inside.is_away(&place.join("top.txt")), "its files are gone");
+
+		first.unmount()?;
+		first.mount()?;
+	}
+	eprintln!("{equal} of 5 swaps left an equal line in the mount table");
+	harness.shutdown().await
+}
+
 /// A program still uses the disk, so a lazy unmount hides it and sends the watcher nothing. The
 /// folder left behind even has a file in it: a rescan must not take that for the location.
 #[tokio::test]

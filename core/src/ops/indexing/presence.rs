@@ -174,13 +174,16 @@ impl Presence {
 		let (Some(before), Some(now)) = (&mut self.seen, now) else {
 			return Ok(());
 		};
-		if before.root.0 != now.root.0 {
+		let same = |(mount, disk): &(Mount, Disk), (other, seen): &(Mount, Disk)| {
+			mount == other && disk.is(seen)
+		};
+		if !same(&before.root, &now.root) {
 			return Err(Unavailable {
 				root: self.root.clone(),
 				reason: "its disk was disconnected meanwhile".into(),
 			});
 		}
-		let left = |disk: &(Mount, Disk)| !now.nested.iter().any(|(mount, _)| *mount == disk.0);
+		let left = |disk: &(Mount, Disk)| !now.nested.iter().any(|seen| same(disk, seen));
 		for (_, disk) in before.nested.extract_if(.., |disk| left(disk)) {
 			self.away.push(disk.point.clone());
 			self.missing.push(disk);
@@ -342,12 +345,18 @@ fn read_root(root: &Path) -> io::Result<Option<Seen>> {
 	if table.lost_its_device(mount) {
 		return Err(io::Error::other("its disk was removed"));
 	}
+	let with_serial = |(mount, disk): (Mount, Disk)| (table.with_serial(&mount), disk);
 	Ok(Some(Seen {
-		root: with_disk(mount),
+		// Its folder has just answered, so this asks also when it is a share.
+		root: with_serial(with_disk(mount)),
 		nested: table
 			.below(&real)
 			.filter(|mount| !table.lost_its_device(mount))
 			.map(with_disk)
+			.map(|seen| match seen.0.is_local_disk {
+				true => with_serial(seen),
+				false => seen,
+			})
 			.collect(),
 	}))
 }
@@ -502,6 +511,14 @@ mod tests {
 		presence.recheck().await.unwrap();
 		assert!(presence.is_away(&nested.join("photo.jpg")));
 		assert_eq!(presence.away(), [nested]);
+
+		// The identity file says it where the mount table does not.
+		let seen = presence.seen.as_mut().unwrap();
+		let disk = std::mem::replace(&mut seen.root.1.id, Some(Uuid::from_u128(1)));
+		let error = presence.recheck().await.unwrap_err();
+		assert!(error.to_string().contains("disconnected"));
+		presence.seen.as_mut().unwrap().root.1.id = disk;
+		presence.recheck().await.unwrap();
 
 		let other = MountTable::read().unwrap();
 		let other = other.holder(Path::new("/proc")).unwrap().clone();

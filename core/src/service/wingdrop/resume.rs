@@ -20,6 +20,7 @@ use super::{
 	remove_reserved, Incoming, IncomingStatus, ReceivedFile, ReceivedItem, Receiving,
 	WingdropError, WingdropMessage, WingdropOffer, WingdropState, WriteGrant,
 };
+use crate::ops::files::copy::strategy::{new_partial, partial_path};
 use crate::service::network::protocol::staged_receive::is_staging_name;
 
 /// Where a file may continue is a multiple of this, the size of one chunk.
@@ -216,7 +217,7 @@ impl WingdropState {
 				if let Some(parent) = grant.path.parent() {
 					std::fs::create_dir_all(parent).map_err(failed)?;
 				}
-				let partial = crate::ops::files::copy::strategy::partial_path(&grant.path);
+				let partial = partial_path(&grant.path);
 				self.with_file(grant, |file| file.partial = Some(partial.clone()))?;
 				self.note(
 					grant.drop_id,
@@ -226,11 +227,7 @@ impl WingdropState {
 						partial: partial.clone(),
 					},
 				);
-				std::fs::OpenOptions::new()
-					.write(true)
-					.create_new(true)
-					.open(&partial)
-					.map_err(failed)?;
+				new_partial().open(&partial).map_err(failed)?;
 				(partial, 0)
 			}
 		};
@@ -1003,6 +1000,11 @@ pub(super) mod tests {
 			.await
 			.unwrap();
 		let partial = staged.path().to_path_buf();
+		#[cfg(unix)]
+		assert_eq!(
+			crate::service::network::protocol::staged_receive::tests::mode(&partial),
+			0o600
+		);
 		std::mem::drop(staged);
 		assert!(partial.exists());
 		state.discard_partial(&grant);

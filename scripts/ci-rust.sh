@@ -93,6 +93,7 @@ if [ "$(uname -s)" = Linux ]; then
 		delete_strategy_test
 		copy_failure_test
 		cloud_copy_test
+		unfinished_copy_test
 		# Mounts images of disks that ignore case, with sudo when the runner is not root.
 		folder_copy_test
 		file_ops_safety_test
@@ -232,6 +233,7 @@ core_serial_tests=(
 	storage_class_test
 	sync_catch_up_test
 	typescript_bridge_test
+	unfinished_copy_test
 	volume_class_test
 	volume_cloud_add_test
 	wasm_bridge_test
