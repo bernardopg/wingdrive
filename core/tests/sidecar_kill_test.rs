@@ -191,12 +191,22 @@ async fn a_killed_daemon_leaves_no_partial_sidecar_and_makes_each_request_once()
 	let library = libraries[0]["id"].as_str().unwrap().parse()?;
 	let library_path = PathBuf::from(libraries[0]["path"].as_str().unwrap());
 	daemon.library = Some(library);
-	daemon
+	let location = daemon
 		.rpc(
 			"action:locations.add.input",
 			json!({ "path": WingPath::local(&media), "name": "Media", "mode": "Content", "job_policies": null }),
 		)
 		.await?;
+	// Files become visible before the indexer finishes. Killing it too would pause a third job.
+	let indexer = location["job_id"].as_str().context("the indexing job")?;
+	eventually("the indexer has recorded completion", async || {
+		jobs(&daemon, &["completed"])
+			.await
+			.unwrap()
+			.iter()
+			.any(|job| job["id"] == indexer && !job["completed_at"].is_null())
+	})
+	.await;
 	let photo_file = indexed(&daemon, &photo).await?;
 	let room = indexed(&daemon, &media.join("room.png")).await?;
 	let clip = indexed(&daemon, &media.join("clip.mp4")).await?;
@@ -295,7 +305,12 @@ async fn a_killed_daemon_leaves_no_partial_sidecar_and_makes_each_request_once()
 
 	// The interrupted jobs go on at the same time as two new requests for each file.
 	let interrupted = jobs(&daemon, &["paused"]).await?;
-	assert_eq!(interrupted.len(), 2, "{interrupted:?}");
+	let mut names: Vec<_> = interrupted
+		.iter()
+		.map(|job| job["name"].as_str().unwrap())
+		.collect();
+	names.sort_unstable();
+	assert_eq!(names, ["gaussian_splat", "thumbnail_generation"]);
 	for job in &interrupted {
 		daemon
 			.rpc("action:jobs.resume.input", json!({ "job_id": job["id"] }))

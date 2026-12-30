@@ -723,6 +723,15 @@ The framework provides comprehensive test helpers in `core/tests/helpers/`:
 	helpers including usage examples and migration guides.
 </Tip>
 
+### Interrupting a daemon during a test
+
+When you add a location over RPC, keep the `job_id` from `locations.add`.
+Files can appear in `files.by_path` while the indexer is still running.
+Before you kill the daemon to test another job, wait for that ID in
+`jobs.list` to show `completed` with a `completed_at` timestamp.
+Otherwise the indexer can also appear as paused after restart.
+See `core/tests/sidecar_kill_test.rs` for an example.
+
 ### Test Volumes
 
 For volume-related tests, use the test volume utilities:
