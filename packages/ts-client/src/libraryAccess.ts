@@ -275,8 +275,13 @@ export type AccessProblem =
 export function accessProblem(error: unknown): AccessProblem {
 	const text = String(error instanceof Error ? error.message : error);
 	if (/Unknown method: (?:query|action):access\./.test(text)) return {kind: 'old_version'};
-	const manager = /Only the computer that manages this library can change who has access(?:: (.+))?$/s.exec(text);
-	if (manager) return {kind: 'not_manager', name: manager[1] ?? ''};
+	const manager = 'Only the computer that manages this library can change who has access';
+	const named = manager + ': ';
+	const start = text.indexOf(named);
+	if (start !== -1 && start + named.length < text.length) {
+		return {kind: 'not_manager', name: text.slice(start + named.length)};
+	}
+	if (text.endsWith(manager)) return {kind: 'not_manager', name: ''};
 	if (text.includes('nobody manages it yet')) return {kind: 'no_manager_yet'};
 	if (text.includes('Waiting for an answer on the other device')) return {kind: 'waiting'};
 	if (text.includes('does not give this device access to the library') || text.endsWith('Access denied')) {

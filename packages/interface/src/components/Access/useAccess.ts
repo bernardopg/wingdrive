@@ -2,6 +2,7 @@ import {useQueries, useQueryClient} from '@tanstack/react-query';
 import {
 	accessProblem,
 	currentChoice,
+	eventName,
 	everythingRole,
 	givenRoles,
 	onlyLibraries,
@@ -11,6 +12,7 @@ import {
 	type DeviceAccess,
 	type DeviceChoice,
 	type Event,
+	type EventVariant,
 	type GivenRole,
 	type LibraryAccess,
 	type LibraryRoles,
@@ -26,7 +28,7 @@ import {useLibraries} from '../../hooks/useLibraries';
 const QUERIES = ['access.devices', 'access.library', 'access.requests', 'network.devices.list'];
 
 /** Events after which an answer about access can be another one. */
-const EVENTS = [
+const EVENTS: EventVariant[] = [
 	'AccessChanged',
 	'AccessRequested',
 	// Also when a device connects or goes away.
@@ -53,14 +55,13 @@ export function useAccessEvents() {
 			const refresh = () => {
 				for (const query of QUERIES) void queryClient.invalidateQueries({queryKey: [query]});
 			};
-			const listen = (events: string[], resource_type?: string) => {
+			const listen = (events: readonly EventVariant[], resource_type?: string) => {
 				let stopped = false;
 				let stop: (() => void) | undefined;
 				client
 					.subscribeFiltered({event_types: events, resource_type}, (event: Event) => {
 						// One connection can carry the events of several subscriptions.
-						const name = typeof event === 'string' ? event : (Object.keys(event)[0] ?? '');
-						if (events.includes(name)) refresh();
+						if (events.includes(eventName(event))) refresh();
 					})
 					.then((unsubscribe) => {
 						if (stopped) unsubscribe();
@@ -135,16 +136,17 @@ export function useWaitingAnswers(): WaitingAnswer[] {
 					library_id: id
 				}),
 			...FRESH
-		}))
+		})),
+		combine: (results) => ({
+			loading: results.some((query) => query.isLoading),
+			known: results.flatMap(({data}) => data === undefined ? [] : [data])
+		})
 	});
-	const settled = [libraries, requests, devices, ...access].every((query) => !query.isLoading);
-	const known = access.map(({data}) => data).filter((data) => data !== undefined);
+	const settled = !libraries.isLoading && !requests.isLoading && !devices.isLoading && !access.loading;
 	return useMemo(
 		() =>
-			settled ? waitingAnswers({requests: requests.data, devices: devices.data, libraries: known}) : NONE,
-		// `known` is a new list in every render; its parts are not.
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-		[settled, requests.data, devices.data, ...known]
+			settled ? waitingAnswers({requests: requests.data, devices: devices.data, libraries: access.known}) : NONE,
+		[settled, requests.data, devices.data, access.known]
 	);
 }
 

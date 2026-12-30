@@ -28,7 +28,7 @@ use wing_core::{
 		sync::{ChangeType, LogCursor, HLC},
 	},
 	service::{
-		network::protocol::sync::messages::SyncMessage,
+		network::protocol::{sync::messages::SyncMessage, ProtocolHandler},
 		sync::{
 			metrics::{snapshot::SyncMetricsSnapshot, types::ErrorEvent},
 			state::{DeviceSyncState, PeerInfo},
@@ -252,7 +252,6 @@ async fn send_live(from: &Device, to: &Device, name: &str) {
 }
 
 async fn send_record_live(from: &Device, to: &Device, model: &str, uuid: Uuid) {
-	let handler = from.hub.handler(to.id, from.id).unwrap();
 	let request = SyncMessage::StateRequest {
 		library_id: from.library.id(),
 		model_types: vec![model.into()],
@@ -261,8 +260,10 @@ async fn send_record_live(from: &Device, to: &Device, model: &str, uuid: Uuid) {
 		checkpoint: None,
 		batch_size: 1000,
 	};
-	let answer = handler.handle_sync_message(to.id, request).await.unwrap();
-	let Some(SyncMessage::StateResponse { records, .. }) = answer else {
+	let bytes = serde_json::to_vec(&request).unwrap();
+	let answer = from.hub.ask(to.id, from.id, &bytes).await.unwrap();
+	let answer: SyncMessage = serde_json::from_slice(&answer).unwrap();
+	let SyncMessage::StateResponse { records, .. } = answer else {
 		panic!("no answer: {answer:?}");
 	};
 	let record = records.into_iter().find(|r| r.uuid == uuid).unwrap();
@@ -275,11 +276,12 @@ async fn send_record_live(from: &Device, to: &Device, model: &str, uuid: Uuid) {
 		timestamp: record.timestamp,
 	};
 	let handler = from.hub.handler(from.id, to.id).unwrap();
+	from.hub.node(from.id, to.id).await;
 	assert!(handler
-		.handle_sync_message(from.id, live)
+		.handle_request(from.id, serde_json::to_vec(&live).unwrap())
 		.await
 		.unwrap()
-		.is_none());
+		.is_empty());
 }
 
 /// Renames a volume and tells `to` about it as it happens.

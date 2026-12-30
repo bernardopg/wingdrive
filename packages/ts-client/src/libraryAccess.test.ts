@@ -288,6 +288,14 @@ describe('why something about access did not work', () => {
 		expect(kind('Internal error: Networking not initialized')).toEqual({kind: 'network_off'});
 	});
 
+	test('keeps the entire manager name, including a repeated prefix and a newline', () => {
+		const prefix = 'Only the computer that manages this library can change who has access';
+		const name = prefix + ': office\nPC';
+		expect(kind(prefix + ': ' + name)).toEqual({kind: 'not_manager', name});
+		expect(kind(prefix + ': ').kind).toBe('other');
+		expect(kind(prefix + ' elsewhere').kind).toBe('other');
+	});
+
 	test('keeps any other text', () => {
 		expect(accessProblem('disk full')).toEqual({kind: 'other', text: 'disk full'});
 	});

@@ -25,7 +25,7 @@ const EVENT_TYPES = [
 	"ResourceChangedBatch",
 	// The app missed events, and nobody knows which.
 	"Refresh",
-];
+] as const;
 
 type Prompt =
 	| { id: string; kind: "device"; access: DeviceAccess }

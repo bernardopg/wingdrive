@@ -478,6 +478,7 @@ fn rules() -> Vec<(&'static str, &'static str, Rule)> {
 					device_id: peer.id,
 					records: vec![],
 					deleted_uuids: vec![],
+					left_out: vec![],
 					checkpoint: None,
 					has_more: false,
 				})]
@@ -528,7 +529,8 @@ fn rules() -> Vec<(&'static str, &'static str, Rule)> {
 					has_more: false,
 					position: None,
 					deleted: vec![],
-					start_over: false,
+					state: None,
+					left_out: vec![],
 				})]
 			}),
 		),
@@ -1773,5 +1775,25 @@ async fn no_operation_names_a_second_manager() {
 	let method = "action:access.set_every_paired_device.input";
 	assert!(try_rpc(&f.core, None, method, payload).await.is_err());
 	assert!(!f.can_read(friend).await);
+	f.core.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_joining_device_waits_for_the_manager_records() {
+	let f = fixture().await;
+	let friend = f.pair(PairingType::Direct).await;
+	let registry = f.core.networking().unwrap().device_registry();
+	let peer = registry.read().await.paired_peer(friend.id).unwrap();
+	let access = &f.core.context.access;
+	access.joined(&f.library, &peer).await.unwrap();
+	for alone in [false, true] {
+		assert!(access.manage(&f.library, alone).await.is_err());
+		assert!(access
+			.overview(f.library.id())
+			.await
+			.unwrap()
+			.decision
+			.is_none());
+	}
 	f.core.shutdown().await.unwrap();
 }
