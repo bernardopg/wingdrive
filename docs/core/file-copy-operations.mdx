@@ -246,6 +246,8 @@ A copy works in a fixed order: the selected items one after the other, and the n
 
 A source that is gone when a job goes on proves nothing: its disk can be unplugged, or somebody renamed the folder. So a move also records that the new item is complete, right before it removes the source, and which of the folders around it are finished with it. Only with that record does the item count as moved, and only then does an old item that is aside go. Otherwise the missing item is a failure and the old one stays or gets its name back.
 
+The volume of a selected item can also be disconnected when a job goes on. An item that an earlier run got past keeps the result that it had. The item that the run stopped in is a failure, unless the record says that all of it arrived.
+
 A job that WingDrive 3.20 or older began has no position. It takes a file of the same size as finished. A move does not: it deletes each source that it finished, so a source that is still there was not copied. It also never replaces an item that has another spelling, since the first run may have moved that one there.
 
 ### Cloud transfers and the network

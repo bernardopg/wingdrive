@@ -45,7 +45,7 @@ struct World {
 	fake: FakeGoogle,
 	library: Arc<Library>,
 	dir: TempDir,
-	_core: Core,
+	core: Core,
 	_env: tokio::sync::MutexGuard<'static, ()>,
 }
 
@@ -88,7 +88,7 @@ async fn world() -> Result<World> {
 		fake,
 		library,
 		dir,
-		_core: core,
+		core,
 		_env: env,
 	})
 }
@@ -247,6 +247,22 @@ impl World {
 		}
 		found.sort();
 		found
+	}
+
+	/// Takes the volume of an account away, as when it is removed from the library.
+	async fn disconnect(&self, place: Place) {
+		let WingPath::Cloud {
+			service,
+			identifier,
+			..
+		} = self.path(place, "")
+		else {
+			unreachable!("a cloud path");
+		};
+		let volumes = &self.core.context.volume_manager;
+		if let Some(volume) = volumes.find_cloud_volume(service, &identifier).await {
+			volumes.unregister_cloud_volume(&volume.fingerprint).await;
+		}
 	}
 
 	fn faults(&self, faults: Faults) {
@@ -750,6 +766,61 @@ async fn a_resumed_move_of_several_items_counts_each_once() -> Result<()> {
 	assert_eq!(counts(&ended.await?), (3, 0, 0, bytes));
 	assert!(world.files(Here, "from").is_empty());
 	assert_eq!(world.files(Ana, "to0").len(), 4);
+	Ok(())
+}
+
+/// A selected item is on a volume that is not connected, or was moved before its volume went
+/// away. A job that is paused and goes on counts it once, and names it once.
+#[tokio::test]
+async fn a_volume_that_is_not_connected_counts_once() -> Result<()> {
+	let world = world().await?;
+	for (number, was_connected) in [false, true].into_iter().enumerate() {
+		let (source, destination) = (format!("from{number}"), format!("to{number}"));
+		world.put(Here, &format!("{source}/big.bin"), &long(b'n'));
+		world.put(Bruno, &format!("{source}/a.txt"), b"a");
+		world.faults(Faults {
+			uploads_stall_at: Some(TRANSFER_CHUNK_SIZE),
+			..Default::default()
+		});
+		let mut job = world.job(Way::Upload, &[], &destination, true);
+		let away = match was_connected {
+			true => world.path(Bruno, &format!("{source}/a.txt")),
+			false => WingPath::Cloud {
+				service: CloudServiceType::GoogleDrive,
+				identifier: "nobody@example.com".into(),
+				path: format!("{source}/a.txt"),
+			},
+		};
+		let big = world.path(Here, &format!("{source}/big.bin"));
+		job.sources = WingPathBatch::new(vec![away, big]);
+		let (id, ended) = world.start(job).await?;
+		for _ in 0..2 {
+			// Paused twice in the same file
+			world.until_stalled().await?;
+			world.pause(id).await?;
+			if was_connected {
+				world.disconnect(Bruno).await;
+			}
+			world.faults(Faults {
+				uploads_stall_at: Some(TRANSFER_CHUNK_SIZE),
+				..Default::default()
+			});
+			world.library.jobs().resume_job(id).await?;
+		}
+		world.until_stalled().await?;
+		world.pause(id).await?;
+		world.library.jobs().resume_job(id).await?;
+
+		let ended = ended.await?;
+		let (moved, failed, ..) = counts(&ended);
+		let expected = if was_connected { (2, 0) } else { (1, 1) };
+		assert_eq!((moved, failed), expected, "{was_connected}: {ended:?}");
+		let Ok(JobOutput::FileMove { errors, .. }) = &ended else {
+			unreachable!("a move");
+		};
+		assert_eq!(errors.len(), failed, "{errors:?}");
+		assert_eq!(world.files(Ana, &destination).len(), moved);
+	}
 	Ok(())
 }
 

@@ -450,6 +450,25 @@ impl<'a> TransferJournal<'a> {
 		way.is_some_and(|(at, way)| way.components().count() <= at.closes)
 	}
 
+	/// Whether the earlier run got past the selected item at work. The totals have what came of it.
+	pub(super) fn is_past(&self) -> bool {
+		let earlier = self.earlier.as_ref();
+		earlier.is_some_and(|at| self.source < at.source)
+	}
+
+	/// Whether the earlier run moved all of the selected item at work, by the record alone.
+	/// `depth` is how deep the place of a selected item is.
+	pub(super) fn has_moved_all(&self, depth: usize) -> bool {
+		let at = self.earlier.as_ref().filter(|_| self.passed);
+		at.is_some_and(|at| {
+			let below = Path::new(&at.place)
+				.components()
+				.count()
+				.saturating_sub(depth);
+			at.source == self.source && below <= at.closes
+		})
+	}
+
 	/// The name in `folder` of the item that the earlier run stopped at or in.
 	pub(super) fn stopped_in(&self, folder: &Endpoint) -> Option<String> {
 		let (_, way) = self.way_from(folder)?;
@@ -460,6 +479,45 @@ impl<'a> TransferJournal<'a> {
 	/// The item that waits to come back when the new one at `place` does not arrive.
 	pub(super) fn aside_of(&self, place: &str) -> Option<Aside> {
 		self.aside.clone().filter(|aside| aside.place == place)
+	}
+
+	/// The same for `place` and everything below it.
+	pub(super) fn aside_in(&self, place: &Endpoint) -> Option<Aside> {
+		let is_in = |aside: &Aside| Path::new(&aside.place).starts_with(place.path());
+		self.aside.clone().filter(is_in)
+	}
+
+	/// The new item did not arrive, and what it was to replace gets its name back next. A run
+	/// that is killed in between has to begin with this item again. Otherwise the next one would
+	/// miss the old item under its other name, and take it for one that was let go.
+	pub(super) async fn start_over(&mut self, old: &Aside, totals: &TransferTotals) {
+		let Some(at) = &self.at else {
+			return;
+		};
+		let Ok(way) = Path::new(&at.place).strip_prefix(&old.place) else {
+			return;
+		};
+		// Both sides are as deep.
+		let depth = way.components().count();
+		let Some(path) = Path::new(&at.path).ancestors().nth(depth) else {
+			return;
+		};
+		let at = Position {
+			source: at.source,
+			path: path.to_string_lossy().into_owned(),
+			place: old.place.clone(),
+			begun: true,
+			renames: false,
+			closes: at.closes.saturating_sub(depth),
+			arrived: false,
+			adds: (0, 0),
+		};
+		self.at = Some(at);
+		self.aside = Some(Aside {
+			is_moved: false,
+			..old.clone()
+		});
+		self.save(totals.before(old).brief(BRIEF)).await;
 	}
 
 	/// Whether the run of an older version was writing the file at `destination`.

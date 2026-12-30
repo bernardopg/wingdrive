@@ -466,6 +466,18 @@ impl TransferTotals {
 		self.failed.len() + self.more_failed
 	}
 
+	/// The counts from before the item that was to replace `old`.
+	fn before(&self, old: &Aside) -> Self {
+		let mut totals = self.clone();
+		totals
+			.failed
+			.truncate(old.failures.saturating_sub(self.more_failed));
+		let more = self.bytes.saturating_sub(old.bytes);
+		totals.settled_bytes = self.settled_bytes.saturating_sub(more);
+		(totals.copied, totals.bytes) = (old.copied, old.bytes);
+		totals
+	}
+
 	/// The same counts with at most `most` failures and notes by name.
 	fn brief(&self, most: usize) -> Self {
 		let named = self.failed.len().min(most);
@@ -633,8 +645,19 @@ impl Transfer<'_, '_> {
 					self.on_file.begins(source, &place);
 					self.selected(source, &place, &siblings).await
 				}
-				(Ok(_), None) => Err(VolumeError::InvalidData("source has no name".into())),
-				(Err(error), _) => Err(VolumeError::InvalidData(error.clone())),
+				_ if self.journal.is_past() => Ok(true),
+				(source, _) => {
+					let reason = match source {
+						Ok(_) => "source has no name",
+						Err(error) => error,
+					};
+					self.give_up(destination).await;
+					let depth = destination.names().len() + usize::from(into_folder);
+					match self.journal.has_moved_all(depth) {
+						true => Ok(true),
+						false => Err(VolumeError::InvalidData(reason.to_string())),
+					}
+				}
 			};
 			match outcome {
 				Ok(_) => {}
@@ -650,13 +673,18 @@ impl Transfer<'_, '_> {
 				}
 			}
 		}
+		self.give_up(destination).await;
+		Ok(())
+	}
+
+	/// Gives back an old item that still waits for a new one. The source of the new one cannot be
+	/// reached, or somebody took it away.
+	async fn give_up(&mut self, destination: &Endpoint) {
 		if let Some(old) = self.journal.aside.clone() {
-			// Somebody took the new item from its source, so nothing goes to this place now.
 			let place = destination.at(&old.place);
 			let gone = Err(VolumeError::NotFound(old.place.clone()));
 			let _ = self.settle(Some(old), None, &place, gone).await;
 		}
-		Ok(())
 	}
 
 	/// Counts the item that a killed run moved last, when it could not say so any more. The
@@ -671,19 +699,24 @@ impl Transfer<'_, '_> {
 		let Some(last) = last.filter(|last| last.arrived || last.renames) else {
 			return Ok(());
 		};
-		let Some(Ok(source)) = sources.get(last.source) else {
-			return Ok(());
+		let source = match sources.get(last.source) {
+			Some(Ok(source)) => Some(source),
+			// Its volume is away. The record says that the new item is whole.
+			Some(Err(_)) if last.arrived => None,
+			_ => return Ok(()),
 		};
 		// Its path was made of the names that the folders had then.
 		let mut holds = Vec::new();
 		let folders: Vec<_> = Path::new(&last.path).ancestors().skip(1).collect();
-		for folder in folders.iter().rev() {
-			if let Ok(hold) = self.hold(&source.at(&folder.to_string_lossy())).await {
-				holds.extend(hold);
+		if let Some(source) = source {
+			for folder in folders.iter().rev() {
+				if let Ok(hold) = self.hold(&source.at(&folder.to_string_lossy())).await {
+					holds.extend(hold);
+				}
 			}
 		}
 		let place = destination.at(&last.place);
-		if source.at(&last.path).kind().await?.is_some() || place.kind().await?.is_none() {
+		if !Self::is_gone(source, &last.path).await? || place.kind().await?.is_none() {
 			return Ok(());
 		}
 		let (files, bytes) = last.adds;
@@ -711,11 +744,19 @@ impl Transfer<'_, '_> {
 			.ancestors()
 			.nth(depth)
 			.unwrap_or(Path::new(""));
-		if source.at(&folder.to_string_lossy()).kind().await?.is_none() {
+		if Self::is_gone(source, &folder.to_string_lossy()).await? {
 			let place = destination.at(&old.place);
 			let _ = self.settle(Some(old), None, &place, Ok(true)).await;
 		}
 		Ok(())
+	}
+
+	/// Whether nothing is at this path of a source. The record decides when its volume is away.
+	async fn is_gone(source: Option<&Endpoint>, path: &str) -> Result<bool, VolumeError> {
+		match source {
+			Some(source) => Ok(source.at(path).kind().await?.is_none()),
+			None => Ok(true),
+		}
 	}
 
 	/// Copies or moves a selected item, unless it is its own destination.
@@ -867,9 +908,11 @@ impl Transfer<'_, '_> {
 				let (Turn::At(place) | Turn::Inside(place)) = turn else {
 					return result;
 				};
-				let place = wanted.at(&place);
-				let old = self.journal.aside_of(&place.raw_path());
-				return self.settle(old, None, &place, result).await;
+				let Some(old) = self.journal.aside_in(&wanted.at(&place)) else {
+					return result;
+				};
+				let place = wanted.at(&old.place);
+				return self.settle(Some(old), None, &place, result).await;
 			};
 			if kind == EntryKind::Symlink {
 				// Links point at local paths that mean nothing on another storage service.
@@ -1207,6 +1250,9 @@ impl Transfer<'_, '_> {
 						.into(),
 				));
 			}
+		}
+		self.journal.start_over(old, self.totals).await;
+		if let Some(kind) = arrived {
 			new.discard(kind).await?;
 		}
 		if let Some(name) = &old.name {
@@ -3143,6 +3189,141 @@ mod tests {
 								totals.copied,
 								totals.failures(),
 							));
+						}
+					}
+				}
+			}
+		}
+		assert!(wrong.is_empty(), "{}: {wrong:#?}", wrong.len());
+	}
+
+	/// Runs a job with two selected items until it ends. It is killed at step `at` of the first run
+	/// and at step `again` of the second one, and `reaches` says for each run whether the volume of
+	/// `lost` is connected. Returns what is there in the end, the totals and how many runs were
+	/// killed.
+	async fn run_with_a_volume_that_goes(
+		lost: &(&'static str, &'static [(&'static str, &'static str)]),
+		old: &[(&str, &str)],
+		is_first: bool,
+		is_move: bool,
+		reaches: [bool; 3],
+		kills: [usize; 2],
+	) -> (Vec<(String, String)>, TransferTotals, usize) {
+		let (gone, stays, target) = (
+			Shelf::new(Kind::Drive),
+			Shelf::new(Kind::Disk),
+			Shelf::new(Kind::Drive),
+		);
+		gone.put(lost.1).await;
+		stays.put(&[("from/big.txt", "new big")]).await;
+		target.put(old).await;
+		let record = Mutex::new(None);
+		let mut killed = 0;
+		for (run, is_there) in reaches.into_iter().enumerate() {
+			let killer = Arc::new(Killer::default());
+			let at = kills.get(run).copied().unwrap_or(0);
+			killer.at.store(at, std::sync::atomic::Ordering::SeqCst);
+			let mut sources = [
+				match is_there {
+					true => Ok(gone.at(lost.0, &killer)),
+					false => Err("the volume is not connected".to_string()),
+				},
+				Ok(stays.at("from/big.txt", &killer)),
+			];
+			let mut shown = [lost.0.to_string(), "from/big.txt".to_string()];
+			if !is_first {
+				sources.reverse();
+				shown.reverse();
+			}
+			let to = target.at("to", &killer);
+			let (mut journal, mut totals) = TransferJournal::from_record(&record);
+			let mut transfer = Transfer {
+				is_move,
+				conflict: Some(FileConflictResolution::Overwrite),
+				totals: &mut totals,
+				on_file: &noop,
+				journal: &mut journal,
+			};
+			let done = tokio::select! {
+				done = transfer.batch(&sources, &shown, &to, true) => {
+					done.unwrap();
+					true
+				}
+				() = killer.killed.notified() => false,
+			};
+			if done {
+				return (target.files().await, totals, killed);
+			}
+			killed += 1;
+		}
+		unreachable!("the last run is not killed")
+	}
+
+	/// The volume of a selected item is not connected in some of the runs. The item counts once,
+	/// as moved or as failed, however often the job goes on.
+	#[tokio::test]
+	async fn an_item_on_a_volume_that_goes_away_counts_once() {
+		const FILE: (&str, &[(&str, &str)]) = ("from/a", &[("from/a", "new a")]);
+		const FOLDER: (&str, &[(&str, &str)]) = ("from/a", &[("from/a/in.txt", "new a")]);
+		let mut wrong = Vec::new();
+		for (lost, old) in [
+			(FILE, ("to/a", "old a")),
+			(FILE, ("to/a/deep.txt", "old a")),
+			(FOLDER, ("to/a/in.txt", "old a")),
+			(FOLDER, ("to/a", "old a")),
+		] {
+			for (is_first, is_move) in [(true, true), (true, false), (false, true), (false, false)]
+			{
+				for reaches in [
+					[false, false, false],
+					[true, false, false],
+					[true, false, true],
+				] {
+					'first: for at in 1.. {
+						for again in 0.. {
+							let (there, totals, killed) = run_with_a_volume_that_goes(
+								&lost,
+								&[old, ("to/other.txt", "other")],
+								is_first,
+								is_move,
+								reaches,
+								[at, again],
+							)
+							.await;
+							if killed == 0 {
+								break 'first;
+							}
+							let has = |content: &str| there.iter().any(|(_, it)| it == content);
+							let mut faults = Vec::new();
+							if totals.copied + totals.failures() != 2 {
+								faults.push("not each once");
+							}
+							if !has("new big") {
+								faults.push("the other item is lost");
+							}
+							if !has("old a") && !has("new a") {
+								faults.push("the old item is lost");
+							}
+							if totals.copied == 2 && !has("new a") {
+								faults.push("counts what did not arrive");
+							}
+							let is_aside = there.iter().any(|(path, _)| path.contains("(old)"));
+							if is_aside && !has("new a") {
+								faults.push("the old item has not its name");
+							}
+							if !faults.is_empty() {
+								wrong.push(format!(
+									"{} over {old:?}, first: {is_first}, move: {is_move}, \
+									 {reaches:?}, killed at {at} and {again}: {faults:?}, copied {}, \
+									 failed {:?}, there {there:?}",
+									lost.1[0].0,
+									totals.copied,
+									totals.failed.iter().map(|it| &it.error).collect::<Vec<_>>()
+								));
+							}
+							if again > 0 && killed == 1 {
+								break;
+							}
 						}
 					}
 				}
