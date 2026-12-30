@@ -15,6 +15,7 @@ mod helpers;
 use helpers::*;
 use std::path::PathBuf;
 use tokio::time::Duration;
+use uuid::Uuid;
 use wing_core::{
 	domain::{addressing::WingPath, ContentKind},
 	infra::{api::SessionContext, query::LibraryQuery},
@@ -25,6 +26,7 @@ use wing_core::{
 			input::{
 				DateField, DateRangeFilter, FileSearchInput, PaginationOptions, SearchFilters,
 				SearchMode, SearchScope, SizeRangeFilter, SortDirection, SortField, SortOptions,
+				TagFilter,
 			},
 			query::FileSearchQuery,
 			IndexType,
@@ -2159,4 +2161,249 @@ async fn filename_expression_matches_background_page() -> anyhow::Result<()> {
 	.await??;
 	harness.shutdown().await?;
 	Ok(())
+}
+
+/// The names a filter lists in a folder outside the index, sorted.
+async fn unindexed(
+	harness: &IndexingHarness,
+	folder: &std::path::Path,
+	query: &str,
+	filters: SearchFilters,
+) -> anyhow::Result<Vec<String>> {
+	let input = FileSearchInput {
+		query: query.to_string(),
+		scope: SearchScope::Path {
+			path: WingPath::local(folder),
+		},
+		mode: SearchMode::Fast,
+		filters,
+		sort: SortOptions {
+			field: SortField::Name,
+			direction: SortDirection::Asc,
+		},
+		pagination: PaginationOptions {
+			limit: 50,
+			offset: 0,
+		},
+	};
+	let output = execute_search(harness, input).await?;
+	assert_eq!(output.index_type, IndexType::Ephemeral);
+	assert_eq!(output.total_found as usize, output.results.len());
+	Ok(output
+		.results
+		.into_iter()
+		.map(|result| match result.file.extension {
+			Some(extension) => format!("{}.{extension}", result.file.name),
+			None => result.file.name,
+		})
+		.collect())
+}
+
+/// SEARCH-006: only the index knows the tags, the locations and some dates of a file. These
+/// filters were ignored in a folder outside of it, so that every file matched.
+#[tokio::test]
+async fn filters_outside_the_index_list_only_files_that_match() -> anyhow::Result<()> {
+	let harness = IndexingHarnessBuilder::new("unindexed_filters")
+		.disable_watcher()
+		.build()
+		.await?;
+	let folder = harness.temp_path().join("outside");
+	tokio::fs::create_dir_all(folder.join("folder.txt")).await?;
+	tokio::fs::write(folder.join("a.txt"), "a").await?;
+	tokio::fs::write(folder.join("b.jpg"), "b").await?;
+	index_ephemeral(&harness, folder.clone(), IndexScope::Recursive).await?;
+	let all = ["a.txt", "b.jpg", "folder.txt"];
+	let some_id = Uuid::new_v4();
+	let tags = |include: &[Uuid], exclude: &[Uuid]| SearchFilters {
+		tags: Some(TagFilter {
+			include: include.to_vec(),
+			exclude: exclude.to_vec(),
+		}),
+		..Default::default()
+	};
+	let since = |field: DateField| SearchFilters {
+		date_range: Some(DateRangeFilter {
+			field,
+			start: wing_core::timestamp::Timestamp::from_timestamp(1, 0),
+			end: None,
+		}),
+		..Default::default()
+	};
+	let nothing: [&str; 0] = [];
+	let cases: Vec<(&str, SearchFilters, &[&str])> = vec![
+		("no filter", SearchFilters::default(), &all),
+		("tag", tags(&[some_id], &[]), &nothing),
+		// Only an indexed file can have a tag or be a favorite.
+		("without a tag", tags(&[], &[some_id]), &all),
+		("empty tags", tags(&[], &[]), &all),
+		(
+			"location",
+			SearchFilters {
+				locations: Some(vec![some_id]),
+				..Default::default()
+			},
+			&nothing,
+		),
+		(
+			"no location chosen",
+			SearchFilters {
+				locations: Some(vec![]),
+				..Default::default()
+			},
+			&all,
+		),
+		(
+			"favorite",
+			SearchFilters {
+				favorite: Some(true),
+				..Default::default()
+			},
+			&nothing,
+		),
+		(
+			"not a favorite",
+			SearchFilters {
+				favorite: Some(false),
+				..Default::default()
+			},
+			&all,
+		),
+		("indexed since", since(DateField::IndexedAt), &nothing),
+		("accessed since", since(DateField::AccessedAt), &nothing),
+		("modified since", since(DateField::ModifiedAt), &all),
+		// As in the index, a folder has no extension and no kind of content.
+		(
+			"extension",
+			SearchFilters {
+				file_types: Some(vec!["TXT".into()]),
+				..Default::default()
+			},
+			&["a.txt"],
+		),
+		(
+			"content",
+			SearchFilters {
+				content_types: Some(vec![ContentKind::Image]),
+				..Default::default()
+			},
+			&["b.jpg"],
+		),
+		(
+			"no type chosen",
+			SearchFilters {
+				file_types: Some(vec![]),
+				content_types: Some(vec![]),
+				..Default::default()
+			},
+			&all,
+		),
+	];
+	for (name, filters, expected) in cases {
+		let found = unindexed(&harness, &folder, "", filters.clone()).await?;
+		assert_eq!(found, expected, "{name}");
+		// The same with a query.
+		let found = unindexed(&harness, &folder, "a", filters).await?;
+		let expected: Vec<_> = expected.iter().filter(|file| **file == "a.txt").collect();
+		assert_eq!(
+			found.iter().collect::<Vec<_>>(),
+			expected,
+			"{name}, by name"
+		);
+	}
+	harness.shutdown().await
+}
+
+/// SEARCH-006: the interface sorted by size when asked for the type. Files of one type stay
+/// together in both directions, whichever index answers, and so they do across pages.
+#[tokio::test]
+async fn sorting_by_type_groups_files_in_both_directions() -> anyhow::Result<()> {
+	let harness = IndexingHarnessBuilder::new("sort_by_type")
+		.disable_watcher()
+		.build()
+		.await?;
+	let files = [
+		"b.txt",
+		"a.TXT",
+		"c.txt",
+		"z.jpg",
+		"a.png",
+		"m.jpg",
+		"Makefile",
+		"folder.jpg/",
+	];
+	let location = harness.create_test_location("indexed").await?;
+	let outside = harness.temp_path().join("outside");
+	for (index, file) in files.into_iter().enumerate() {
+		for root in [location.path(), &outside] {
+			match file.strip_suffix('/') {
+				Some(folder) => tokio::fs::create_dir_all(root.join(folder)).await?,
+				None => {
+					tokio::fs::create_dir_all(root).await?;
+					// Sizes in another order than types and names.
+					tokio::fs::write(root.join(file), "x".repeat(index * 7 % 5 + 1)).await?;
+				}
+			}
+		}
+	}
+	location.index("Indexed", IndexMode::Shallow).await?;
+	index_ephemeral(&harness, outside.clone(), IndexScope::Recursive).await?;
+
+	let ascending = [
+		"folder.jpg",
+		"Makefile",
+		"m.jpg",
+		"z.jpg",
+		"a.png",
+		"a.TXT",
+		"b.txt",
+		"c.txt",
+	];
+	let descending = [
+		"folder.jpg",
+		"a.TXT",
+		"b.txt",
+		"c.txt",
+		"a.png",
+		"m.jpg",
+		"z.jpg",
+		"Makefile",
+	];
+	for (root, index_type) in [
+		(location.path(), IndexType::Persistent),
+		(outside.as_path(), IndexType::Ephemeral),
+	] {
+		for (direction, expected) in [
+			(SortDirection::Asc, ascending),
+			(SortDirection::Desc, descending),
+		] {
+			let mut listed = Vec::new();
+			for offset in [0, 3, 6] {
+				let input = FileSearchInput {
+					query: String::new(),
+					scope: SearchScope::Path {
+						path: WingPath::local(root),
+					},
+					mode: SearchMode::Fast,
+					filters: SearchFilters::default(),
+					sort: SortOptions {
+						field: SortField::Type,
+						direction: direction.clone(),
+					},
+					pagination: PaginationOptions { limit: 3, offset },
+				};
+				let page = execute_search(&harness, input).await?;
+				assert_eq!(page.index_type, index_type);
+				listed.extend(
+					page.results
+						.into_iter()
+						.map(|result| match result.file.extension {
+							Some(extension) => format!("{}.{extension}", result.file.name),
+							None => result.file.name,
+						}),
+				);
+			}
+			assert_eq!(listed, expected, "{index_type:?} {direction:?}");
+		}
+	}
+	harness.shutdown().await
 }

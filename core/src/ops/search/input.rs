@@ -100,12 +100,26 @@ impl SearchFilters {
 			|| self.max_volume_count.is_some()
 	}
 
-	/// Whether a filter asks about volumes or copies, which only indexed files have on record.
+	/// Whether no file outside the index can match, because a filter asks for something that only
+	/// the index has on record: a tag, a location, a volume or copies.
+	///
+	/// The opposite of a tag or a favorite is known without the index. Only an indexed file can
+	/// have either, so every other file is without them.
 	pub(crate) fn needs_index(&self) -> bool {
 		self.counts_copies()
-			|| [&self.volumes, &self.on_volumes, &self.not_on_volumes]
-				.into_iter()
-				.any(|volumes| volumes.as_ref().is_some_and(|ids| !ids.is_empty()))
+			|| [
+				&self.locations,
+				&self.volumes,
+				&self.on_volumes,
+				&self.not_on_volumes,
+			]
+			.into_iter()
+			.any(|ids| ids.as_ref().is_some_and(|ids| !ids.is_empty()))
+			|| self
+				.tags
+				.as_ref()
+				.is_some_and(|tags| !tags.include.is_empty())
+			|| self.favorite == Some(true)
 	}
 }
 
@@ -158,6 +172,9 @@ pub enum SortField {
 	ModifiedAt,
 	CreatedAt,
 	IndexedAt,
+	/// Groups files by extension, without case. Folders come first in both directions, and each
+	/// group is in the order of the names.
+	Type,
 }
 
 /// Sort direction
