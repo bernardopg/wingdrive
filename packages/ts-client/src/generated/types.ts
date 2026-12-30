@@ -4426,7 +4426,7 @@ export type ProtectRun = {
 	waiting_count: number,
 	/**  Files still at risk, with a reason in `failures` */
 	failed_count: number,
-	/**  Files that were left at risk and that a later run took over */
+	/**  Files that were left at risk and that another run took over or protected */
 	retried_count: number,
 	/**  The first files that are still at risk */
 	failures: ProtectFailure[],
