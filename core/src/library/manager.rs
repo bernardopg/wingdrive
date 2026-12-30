@@ -719,6 +719,8 @@ impl LibraryManager {
 			);
 		}
 
+		self.volume_manager.adopt_tracked_volumes(&library).await;
+
 		// The library setting decides; tracking anyway made the Settings toggle a no-op.
 		if config.settings.auto_track_system_volumes {
 			info!(

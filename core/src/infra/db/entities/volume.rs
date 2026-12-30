@@ -52,7 +52,8 @@ pub struct Model {
 	pub class_evidence: Option<String>,
 	/// Medium that the user chose, which wins over `disk_type`; NULL without a choice
 	pub user_class: Option<String>,
-	/// Digest of the hardware identity of the disk that holds the volume; NULL when it is unknown
+	/// Digest of the hardware identity of the disks that hold the volume, see
+	/// `volume::physical_disk`; NULL when it is unknown
 	pub physical_disk: Option<String>,
 }
 
@@ -357,6 +358,7 @@ impl Syncable for Model {
 			physical_disk: Set(data
 				.get("physical_disk")
 				.and_then(|v| v.as_str())
+				.and_then(crate::volume::physical_disk::received)
 				.map(String::from)),
 		};
 

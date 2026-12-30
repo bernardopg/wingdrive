@@ -13092,6 +13092,7 @@ version = "3.20.0"
 dependencies = [
  "anyhow",
  "apple-native-keyring-store",
+ "argon2",
  "async-channel",
  "async-stream",
  "async-trait",
@@ -13137,6 +13138,7 @@ dependencies = [
  "once_cell",
  "opendal",
  "parking_lot 0.13.0",
+ "plist",
  "postcard",
  "pretty_assertions",
  "rand 0.10.5",

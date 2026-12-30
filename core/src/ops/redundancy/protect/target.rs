@@ -171,7 +171,8 @@ impl Target {
 		if !volume.is_reachable {
 			return Err(TargetProblem::Offline);
 		}
-		let disk = volume.model.physical_disk.clone();
+		// The name that 3.20.0 stored says nothing about which disk it is.
+		let disk = volume.disk.and(volume.model.physical_disk.clone());
 		let mount_point = volume.model.mount_point.clone().map(PathBuf::from);
 		let (Some(disk), Some(mount_point)) = (disk, mount_point) else {
 			return Err(TargetProblem::DiskUnknown);
@@ -280,9 +281,10 @@ impl Target {
 			root: root.into(),
 			location: Uuid::nil(),
 			rules: RuleToggles::default(),
-			volume_id: 1,
+			// The volume on `disk-b` in the index of the plan tests.
+			volume_id: 2,
 			mount_point: root.into(),
-			disk: "disk-b".into(),
+			disk: "v2:sdisk-b".into(),
 			anchor: None,
 		}
 	}

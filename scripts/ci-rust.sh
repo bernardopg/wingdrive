@@ -267,6 +267,12 @@ non_linux_lib_tests=(
 	library::lock::tests
 	# Replaces a file that was open a moment before, which each platform does in its own way.
 	infra::job::logger::tests
+	# One disk has one name on every system. The answers of each are recorded in the tests.
+	volume::physical_disk::tests
+	volume::platform::macos_disk::tests
+	volume::platform::windows_disk::tests
+	volume::classification::tests
+	volume::medium::tests
 	library::folder::tests
 	library::manager::
 	recipe::

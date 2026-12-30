@@ -143,7 +143,10 @@ export type AlternateInstancesOutput = {
 export type ApfsContainer = {
 	container_id: string,
 	uuid: string,
+	/**  The first partition that holds the container */
 	physical_store: string,
+	/**  Every partition that holds the container. A Fusion drive has two, on two disks */
+	physical_stores?: string[],
 	total_capacity: number,
 	capacity_in_use: number,
 	capacity_free: number,
@@ -384,7 +387,12 @@ export type ClassSignal =
 /**  The system reports nothing about the disk. */
 { type: "NoMetadata" } | 
 /**  Median times of the probe that the user asked for, for 4 KiB at scattered positions. */
-{ type: "Probe"; read_us: number; write_us: number };
+{ type: "Probe"; read_us: number; write_us: number; 
+/**
+ *  The reads were spread over the files of the whole volume. Otherwise they are from the
+ *  few megabytes that the probe had just written, which a disk still has in its memory.
+ */
+spread?: boolean };
 
 /**  Uploads pending changes and removes the local copy. */
 export type CloudEditCloseInput = {
@@ -1013,7 +1021,7 @@ export type Device = {
 	manufacturer?: string | null,
 	/**  GPU model names (can have multiple GPUs) */
 	gpu_models?: string[] | null,
-	/**  Boot disk type (e.g., "SSD", "HDD", "NVMe") */
+	/**  Medium of the boot disk ("SSD", "HDD"), the same that its volume suggests */
 	boot_disk_type?: string | null,
 	/**  Boot disk capacity in bytes */
 	boot_disk_capacity_bytes?: number | null,
@@ -6226,10 +6234,11 @@ export type Volume = {
 	/**  Disk type that the user chose for this volume. */
 	user_class?: DiskType | null,
 	/**
-	 *  Digest that names the physical disk holding this volume.
+	 *  Digest that names the physical disks holding this volume, the same in every computer.
 	 * 
-	 *  Two volumes with the same value are on one disk, in whichever computer it is plugged.
-	 *  None means unknown, which is not evidence that the volume has a disk of its own.
+	 *  Compare two of them with [`share_a_disk`](crate::volume::physical_disk::share_a_disk): a
+	 *  volume can be on several disks, and a system may not know every name of a disk. None means
+	 *  unknown, which is not evidence that the volume has a disk of its own.
 	 */
 	physical_disk?: string | null,
 	/**  Filesystem type */
@@ -6456,7 +6465,7 @@ export type VolumeSpeedTestOutput = {
 export type VolumeTrackInput = {
 	/**  Fingerprint of the volume to track */
 	fingerprint: string,
-	/**  Optional custom display name */
+	/**  Name to show for the volume. It also renames a volume that is tracked already. */
 	display_name?: string | null,
 };
 

@@ -23,14 +23,36 @@ WingDrive supports two types of storage backends:
 
 ## Volume Identification
 
-Each volume gets a unique fingerprint based on hardware identifiers, capacity, and filesystem type:
+Each volume has a fingerprint, and a tracked volume keeps its row, its locations and its tags as long as detection finds the same fingerprint:
 
 ```rust
 let volume = volume_manager.volume_for_path(&path).await;
 println!("Volume: {} ({})", volume.name, volume.fingerprint);
 ```
 
-This fingerprint remains stable even when mount points change.
+A mount point is a place and not a disk, so the fingerprint comes from what stays with the volume:
+
+| Volume | Fingerprint from |
+|---|---|
+| External disk | The identity file `.wingdrive-volume-id` on the disk, or the UUID of the volume for APFS. A Linux disk that takes no files uses its filesystem, like an internal one |
+| Internal disk on Linux | The UUID of the filesystem, with the mounted folder when that is not the top. Subvolumes of one btrfs disk share the UUID and hold different files |
+| Network folder | The address of the share and its mount point |
+| The root folder `/`, internal disks on macOS and Windows, ZFS, and anything without a UUID | The mount point |
+
+Every fingerprint except the one of a share includes the device, because each device tracks its own volumes.
+
+On Linux the UUID comes from the kernel (6.9 or later, for ext4, xfs, btrfs, f2fs and bcachefs) and otherwise from udev (`/run/udev/data`). A container has no udev, so older kernels leave only the mount point there. An internal disk that is mounted somewhere else takes its locations along. Another disk at the same mount point is another volume and gets nothing from the first one, see [When a Disk Goes Away](/docs/core/locations#when-a-disk-goes-away).
+
+The root folder `/` is the running system and stays one volume, whichever disk or subvolume it is mounted from. `snapper rollback` and transactional updates start the system from another subvolume, such as `/@/.snapshots/42/snapshot`, and the locations on `/` stay available. For every other mount point the path of the subvolume counts:
+
+- Timeshift and similar tools put the restored subvolume back under the old name, such as `@home`. It is the same volume, and the next scan reads what changed.
+- A subvolume with another path, such as `@home-restored` at `/home`, is another volume. WingDrive cannot tell an older state of your files from other files. The locations show as unavailable and keep their index until the old path is mounted again. To keep a restored subvolume, rename it to the old name and mount that.
+
+Two limits remain. A copy of a disk made with `dd` has the UUID of the original and counts as the same volume. A disk that is formatted again has another UUID, also when the files come back from a backup, and so has `/home` on a new disk: remove the locations and add them again. In a container this is also true for a folder of the host that you replace by another one at the same path.
+
+#### Libraries from 3.20.0 and earlier
+
+Older versions identified an internal Linux disk by its mount point. When such a volume is detected again, its row gets the new fingerprint, and nothing else changes. This happens only if the disk fits what the row knows: the type and the size of the filesystem, and the physical disk if both are known. Otherwise the row stays offline and keeps its index. The migration `m20261229_000006_volume_identity` does the same for network folders that older versions took for disks. On macOS those versions stored no filesystem for a network folder, so the migration knows it by its address.
 
 ### Sync Ownership
 
@@ -42,7 +64,7 @@ See [Library Sync](/docs/core/library-sync) for details on how ownership flows t
 
 ### Physical Disk
 
-The fingerprint identifies a volume, not the disk that holds it. `physical_disk` does that on Linux: two partitions of one disk have the same value. It is unknown when the disk cannot be named, as with RAID, network shares and virtual machines. See [Redundancy](/docs/core/redundancy#the-physical-disk).
+The fingerprint identifies a volume, not the disk that holds it. `physical_disk` does that on Linux, macOS and Windows: two partitions of one disk have the same value. It is unknown when the disk cannot be named, as with network shares and virtual machines. See [Redundancy](/docs/core/redundancy#the-physical-disk).
 
 ### Unified Addressing
 
@@ -63,8 +85,12 @@ These URIs work identically to local volume paths and enable seamless operations
 ### Mount Types
 - **System** - Root filesystem and boot partitions
 - **External** - USB drives and removable storage
-- **Network** - NFS, SMB mounts
+- **Network** - NFS, SMB, sshfs, 9p, WebDAV and similar mounts, wherever they are mounted
 - **Cloud** - Cloud storage services (S3, Google Drive, Dropbox, OneDrive, etc.)
+
+The filesystem decides before the path, so a share below `/mnt`, `/media`, `/home` or `/Volumes` is a network volume and not a disk (`is_network_mount` in `core/src/volume/utils.rs`). WingDrive writes nothing on a server: it creates no `.wingdrive-volume-id` there. Older versions left that file on shares mounted below `/mnt` and `/media`. It is no longer read, and WingDrive does not delete it. You can.
+
+Folders that the host shares with a virtual machine (9p, virtiofs, VirtualBox, VMware) count as network volumes too, and so do the Windows drives in WSL. The capacity of network volumes is not part of the storage totals of the library.
 
 ### Disk Types
 - **SSD** - Solid state drives with fast random access
@@ -97,21 +123,38 @@ The type follows from the signals on the screen and from nothing else (`core/src
 | System | Source |
 |---|---|
 | Linux | sysfs: `queue/rotational`, the bus in the device path, the model, and the rotation speed that the disk states (`device/vpd_pgb1`). LUKS, LVM and partitions resolve to the disk below them |
-| macOS | `Solid State` and `Protocol` from `diskutil info`. APFS volumes stay unknown |
+| macOS | `Solid State` and `Protocol` from `diskutil info`. For APFS the question goes to the disk below the container, because the container is on a disk that macOS makes up. A Fusion drive counts as its hard disk |
 | Windows | The seek penalty and the drive type. Windows does not name the bus here, so the confidence stays at medium |
 | Android, iOS | Built-in storage is flash. Cards and USB disks on Android stay unknown |
+
+`boot_disk_type` of a device uses the same signals as the volume that the system started from, and is read again at every start. It is `SSD` or `HDD`, or missing when nothing supports a type. Your own choice counts for the volume only.
 
 #### Measure a disk
 
 A measurement can help where the system does not know. It runs only when you ask, with **Measure the disk** in the overview or `wing volume speed-test <fingerprint>`. It writes at most 10 MB and takes at most 30 seconds. The test file has no name while it is in use, so the system frees it when the test ends, fails or is killed. A read-only volume is refused before anything is written.
 
-On Linux and Android the test also times 4 KiB reads and flushed writes at scattered positions:
+On Linux and Android the test also times 32 random reads of 4 KiB and 16 flushed writes of 4 KiB. Every hard disk has memory of its own, up to half a gigabyte, and answers a read of what was just written from there, as fast as flash. So the reads come from files that are on the volume already, spread over at least 1 GiB of them. Only files that you own are read, without changing their access time, and their content is thrown away. A volume with less on it leaves only the new test file to read, and the signal says so.
 
-- A random read of 2.5 ms or more suggests a hard disk, because a head had to move.
-- A random read between 0.02 and 1 ms together with a flushed write of 2 ms or less suggests an SSD.
-- Anything else suggests nothing. Hard disks answer from their own memory too, cheap flash is slow to write, and a faster read came from the file cache.
+| Random read | Flushed write | Suggests |
+|---|---|---|
+| 2.5 ms or more | any | Hard disk: a head had to move |
+| 0.02 to 1 ms, all over the disk | any | SSD. A cheap USB stick can take longer to write than a hard disk |
+| 0.02 to 1 ms, in the new file | 2 ms or less | SSD |
+| less than 2.5 ms, in the new file | 5 ms or more | Hard disk: it waits for the platter, which takes 11.1 ms for a turn at 5400 rpm |
+| anything else | | Nothing. A read faster than 0.02 ms came from the file cache |
 
-On a virtual disk or a disk image the times suggest nothing, because the host can answer from its memory. A measurement alone never gets more than low confidence. When it contradicts the system, the type stays and the confidence becomes low.
+The limits lie between these disks, measured on 2026-12-27 with reads in the new file:
+
+| Disk | Random read | Flushed write |
+|---|---|---|
+| NVMe, internal | 0.074 ms | 0.75 ms |
+| Phone as a USB disk (eMMC) | 0.32 ms | 1.0 to 1.2 ms |
+| Seagate BUP Slim, a USB hard disk | 0.46 to 0.73 ms | 9.6 ms |
+| SATA hard disks | 4.8 to 12.7 ms | 49 to 60 ms |
+
+Reads all over the disk were added after that and have not been measured on real disks yet. A nearly empty USB stick that is slow to write can still look like a hard disk, with low confidence.
+
+On a virtual disk or a disk image the times suggest nothing, because the host can answer from its memory. A measurement alone never gets more than low confidence. When the reads contradict the system, the type stays and the confidence becomes low. A slow flushed write alone contradicts nothing, because some SSDs are slow there too.
 
 #### Choose the type yourself
 
@@ -120,6 +163,8 @@ Your choice always wins over the suggestion. WingDrive keeps it in the library, 
 ```bash
 wing volume set-class <volume-id> hdd    # ssd, hdd, network, virtual, or none for automatic
 ```
+
+On the phone, open the menu of a volume in the overview and tap **Disk Type**.
 
 The volume has to be tracked, and only the device that has the disk can set the type. Its peers read it. Untracking a volume removes the choice. The choice belongs to the library: another library with the same volume has its own.
 
@@ -170,6 +215,12 @@ volume_manager.track_volume(
 ```
 
 Tracked volumes persist across sessions and can have custom names, colors, and icons.
+
+The name belongs to the volume in this library. Lists and the overview show it in place of the name of the folder, clients hear a change of it at once, and it is still there after a restart. Tracking a volume again with another name renames it:
+
+```bash
+wing volume track <fingerprint> --name "Film archive"
+```
 
 A volume is also tracked without being asked: the first time a location on it is added or indexed, `ensure_volume_in_db` inserts it, because the location and its entries point at the volume. Both paths send the new volume to the other devices of the library with `library.sync_model`; a location whose volume never arrives stays out of sight on the peer (see [Dependency Tracking](/core/library-sync#dependency-tracking)).
 
@@ -314,7 +365,7 @@ let volume = volume_manager.get_volume(&fingerprint).await;
 ## Platform Detection
 
 ### macOS
-Uses `diskutil` and `df` to detect APFS volumes and identify SSD/HDD types.
+Uses `diskutil` and `df` to detect volumes and identify SSD/HDD types, and `ioreg` to find the disk that holds each one.
 
 ### Linux
 Parses `/sys/block/` and `df` output for filesystem and disk type information.
@@ -338,6 +389,10 @@ USB drives, SD cards and external disks work the way they do in other file manag
   by label or by size ("477 GB Volume"). Clicking one mounts it and opens it. An internal disk asks
   for the administrator password through the session's polkit agent. EFI, Microsoft reserved and
   Windows recovery partitions, swap, encrypted (LUKS), LVM and RAID members are not listed.
+- **Hidden by the system.** A udev rule that sets `UDISKS_IGNORE=1` hides a drive from desktops, and
+  WingDrive follows it: the drive is not listed, not mounted when it is plugged in, and
+  `volumes.mount` refuses it. A rule for a disk counts for its partitions. A drive that something
+  else mounted is a volume like any other.
 - **Eject.** The eject button next to an external volume, or **Eject** in its context menu,
   unmounts it through UDisks2 (`udisksctl unmount`, no root needed) and powers off the disk when
   it is removable and nothing else on it is mounted, so it can be pulled out. A volume without a
@@ -355,7 +410,7 @@ mounted volumes change through `ResourceChanged` like any other volume. UDisks2 
 package) must be installed; without it, mounting and ejecting report that `udisksctl` is missing.
 
 ### Windows
-Uses PowerShell cmdlets for volume enumeration (implementation pending).
+Uses Win32 calls: `sysinfo` lists the volumes, and `IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS` and `IOCTL_STORAGE_QUERY_PROPERTY` find the disks that hold each one. Neither needs an administrator. Mapped network drives are not listed.
 
 ### Cloud Storage
 

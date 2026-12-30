@@ -15,7 +15,10 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use uuid::Uuid;
 
-use crate::infra::db::entities::{entry, volume};
+use crate::{
+	infra::db::entities::{entry, volume},
+	volume::physical_disk::number_disks,
+};
 
 /// What the library can prove about the copies of one file.
 ///
@@ -55,6 +58,9 @@ pub struct CopyVolume {
 	pub model: volume::Model,
 	/// Whether files on the volume can be read now, as far as this device can tell.
 	pub is_reachable: bool,
+	/// Number of the physical disk, the same for every volume that shares one. It is the position
+	/// of the first of them in [`CopyIndex::volumes`]. `None` when the disk is unknown.
+	pub disk: Option<usize>,
 }
 
 /// The tracked volumes of a library with the disk behind each one.
@@ -75,14 +81,21 @@ impl CopyIndex {
 		))
 	}
 
-	fn new(
+	pub(super) fn new(
 		volumes: Vec<volume::Model>,
 		this_device: Uuid,
 		is_connected: impl Fn(Uuid) -> bool,
 	) -> Self {
+		let names: Vec<_> = volumes
+			.iter()
+			.map(|volume| volume.physical_disk.as_deref())
+			.collect();
+		let disks = number_disks(&names);
 		let volumes = volumes
 			.into_iter()
-			.map(|model| CopyVolume {
+			.zip(disks)
+			.map(|(model, disk)| CopyVolume {
+				disk,
 				is_reachable: if model.device_id == this_device {
 					model.is_online
 				} else {
@@ -94,6 +107,12 @@ impl CopyIndex {
 			})
 			.collect();
 		Self { volumes }
+	}
+
+	/// Name of the physical disk of a volume. Volumes that share a disk get the same name, also when
+	/// their devices know different names of it, so a client can compare them as text.
+	pub fn disk_name(&self, volume: &CopyVolume) -> Option<String> {
+		self.volumes.get(volume.disk?)?.model.physical_disk.clone()
 	}
 
 	/// Row IDs of the tracked volumes, for an `IN (...)` list.
@@ -112,14 +131,11 @@ impl CopyIndex {
 	///
 	/// A library has few volumes, and a `CASE` costs less than a join for each entry.
 	fn disk_sql(&self, only_reachable: bool) -> String {
-		let mut disks: HashMap<&str, usize> = HashMap::new();
 		let mut cases = String::new();
 		for volume in &self.volumes {
-			let Some(disk) = volume.model.physical_disk.as_deref() else {
+			let Some(disk) = volume.disk else {
 				continue;
 			};
-			let next = disks.len();
-			let disk = *disks.entry(disk).or_insert(next);
 			if volume.is_reachable || !only_reachable {
 				cases.push_str(&format!(" WHEN {} THEN {disk}", volume.model.id));
 			}
@@ -353,6 +369,46 @@ pub(super) mod tests {
 			reachable(true),
 			[1, 3, 4],
 			"nobody says whether the peer's removable drive is plugged in"
+		);
+	}
+
+	#[test]
+	fn volumes_share_a_disk_when_any_name_of_it_is_the_same() {
+		use crate::volume::physical_disk::{identity, DiskAnswers};
+
+		let name = |wwn: Option<&str>, serial: &str| {
+			let answers = DiskAnswers {
+				wwn: wwn.map(Into::into),
+				serial: Some(serial.into()),
+				..Default::default()
+			};
+			identity(&[answers])
+		};
+		let with = |id, physical_disk| volume::Model {
+			physical_disk,
+			..volume(id, HERE, None)
+		};
+		let linux = name(Some("naa.5000c500a1b2c3d4"), "WL1234AB");
+		let index = CopyIndex::new(
+			vec![
+				with(1, linux.clone()),
+				with(2, name(None, "WL9999ZZ")),
+				// The first disk, read by a Mac.
+				with(3, name(None, "WL1234AB")),
+				with(4, None),
+				// What 3.20.0 stored cannot be compared.
+				with(5, Some("0123456789abcdef0123456789abcdef".into())),
+			],
+			HERE,
+			|_| true,
+		);
+		let disks: Vec<_> = index.volumes.iter().map(|volume| volume.disk).collect();
+		assert_eq!(disks, [Some(0), Some(1), Some(0), None, None]);
+		assert_eq!(index.disk_name(&index.volumes[2]), linux);
+		assert_eq!(index.disk_name(&index.volumes[4]), None);
+		assert_eq!(
+			index.disk_sql(false),
+			"CASE e.volume_id WHEN 1 THEN 0 WHEN 2 THEN 1 WHEN 3 THEN 0 END"
 		);
 	}
 

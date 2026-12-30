@@ -178,6 +178,7 @@ bip39 = "3.0"
 chacha20poly1305 = "0.11" # Authenticated encryption for chunk-level security
 hkdf             = "0.13" # Key derivation function for session keys
 hmac             = "0.13"
+argon2           = { version = "0.6.0", default-features = false, features = ["alloc"] } # Names of physical disks that cannot be turned back
 
 # Utils
 time = { version = "0.3.55", features = ["formatting", "parsing"] }
@@ -223,8 +224,12 @@ libc = "0.2"
 [target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))'.dependencies]
 trash = "5.4" # Native trash/recycle bin support on desktop platforms
 
+# The I/O registry, which says which disk holds a volume.
+[target.'cfg(target_os = "macos")'.dependencies]
+plist = "1.10"
+
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101", features = ["Win32_Storage_FileSystem", "Win32_Foundation", "Win32_Security", "Win32_System_Ioctl", "Win32_System_IO", "Win32_System_Registry", "Win32_System_Power", "Win32_System_Threading"] }
+windows-sys = { version = "0.101", features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Storage_FileSystem", "Win32_Foundation", "Win32_Security", "Win32_System_Ioctl", "Win32_System_IO", "Win32_System_Registry", "Win32_System_Power", "Win32_System_Threading"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 whisper-rs = { version = "0.16.0", features = ["metal"], optional = true }
@@ -258,5 +263,7 @@ path = "src/bin/daemon.rs"
 axum              = { workspace = true }
 # The in-memory service lets the cloud backend tests run without network access.
 opendal           = { version = "0.60.0", features = ["services-memory"] }
+# Recorded answers of the I/O registry of macOS are read on every system.
+plist             = "1.10"
 pretty_assertions = "1.4"
 tempfile          = "3.27"

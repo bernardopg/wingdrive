@@ -9,6 +9,7 @@ use crate::volume::{
 	drives::{self, UnmountedDrive},
 	error::{VolumeError, VolumeResult},
 	medium::{ClassEvidence, ClassSignal},
+	physical_disk,
 	types::{
 		DiskType, FileSystem, TrackedVolume, Volume, VolumeDetectionConfig, VolumeFingerprint,
 		VolumeInfo, VolumeType, WingDriveVolumeId,
@@ -75,13 +76,17 @@ fn forget_paths_under(cache: &mut HashMap<PathBuf, VolumeFingerprint>, mount_poi
 /// The probe to carry over to a volume that was detected again.
 ///
 /// Detection starts from nothing each time, and only the user can ask for another probe. A probe
-/// of another disk, mounted at the same place before, says nothing about this one.
+/// of another disk, mounted at the same place before, says nothing about this one. The disk of a
+/// row from 3.20.0 cannot be compared, but the row got its volume by more than its place.
 fn last_probe<'a>(
 	disk: &Option<String>,
 	seen: impl IntoIterator<Item = (&'a ClassEvidence, &'a Option<String>)>,
 ) -> Option<ClassSignal> {
 	seen.into_iter()
-		.filter(|(_, seen_on)| *seen_on == disk)
+		.filter(|(_, seen_on)| {
+			let is_retired = |disk: &String| physical_disk::is_retired(disk);
+			*seen_on == disk || seen_on.as_ref().is_some_and(is_retired)
+		})
 		.find_map(|(evidence, _)| evidence.probe().cloned())
 }
 
@@ -258,12 +263,16 @@ impl VolumeManager {
 		for library in libraries {
 			let db = library.db().conn();
 
-			// Query all network volumes (cloud volumes) for this library
-			let cloud_volumes = entities::volume::Entity::find()
+			// Provider storage is marked as a network drive, and so is a mounted share, which has no
+			// credentials and is found by detection.
+			let cloud_volumes: Vec<_> = entities::volume::Entity::find()
 				.filter(entities::volume::Column::IsNetworkDrive.eq(true))
 				.all(db)
 				.await
-				.map_err(|e| VolumeError::Database(e.to_string()))?;
+				.map_err(|e| VolumeError::Database(e.to_string()))?
+				.into_iter()
+				.filter(|row| row.to_tracked_volume().to_offline_volume().is_cloud())
+				.collect();
 
 			info!(
 				"Found {} cloud volumes in database for library {}",
@@ -487,6 +496,7 @@ impl VolumeManager {
 									is_mounted: true,
 									hardware_id: None,
 									backend: Some(Arc::new(backend)),
+									former: Default::default(),
 									cloud_identifier: db_volume.cloud_identifier.clone(),
 									cloud_config,
 									apfs_container: None,
@@ -829,7 +839,28 @@ impl VolumeManager {
 
 		// Detect current volumes
 		let detected_volumes = detection::detect_volumes(device_id, config).await?;
+		Self::merge_detected(
+			device_id,
+			volumes,
+			path_cache,
+			events,
+			library_manager,
+			detected_volumes,
+		)
+		.await;
+		Ok(())
+	}
 
+	/// Replaces the known volumes by the detected ones, with what the libraries know about them,
+	/// and tells clients what changed.
+	async fn merge_detected(
+		device_id: uuid::Uuid,
+		volumes: &RwLock<HashMap<VolumeFingerprint, Volume>>,
+		path_cache: &RwLock<HashMap<PathBuf, VolumeFingerprint>>,
+		events: &Arc<EventBus>,
+		library_manager: &RwLock<Option<Weak<LibraryManager>>>,
+		detected_volumes: Vec<Volume>,
+	) {
 		debug!("VOLUME_DETECT: Detected {} volumes", detected_volumes.len());
 		for vol in &detected_volumes {
 			debug!(
@@ -848,11 +879,9 @@ impl VolumeManager {
 				let libraries = lib_mgr.get_open_libraries().await;
 				debug!("DB_MERGE: Found {} open libraries", libraries.len());
 				for library in libraries {
-					if cfg!(target_os = "macos") {
-						let db = library.db().conn();
-						if let Err(error) = identify_apfs(db, device_id, &detected_volumes).await {
-							warn!("Could not update the identity of APFS volumes: {error}");
-						}
+					let db = library.db().conn();
+					if let Err(error) = adopt_former_rows(db, device_id, &detected_volumes).await {
+						warn!("Could not update the identity of tracked volumes: {error}");
 					}
 					debug!(
 						"DB_MERGE: Querying library {} for tracked volumes on device {}",
@@ -912,11 +941,20 @@ impl VolumeManager {
 
 			// Merge tracked volume metadata from database
 			let tracked = tracked_volumes_map.get(&fingerprint);
+			let known_at = current_volumes
+				.get(&fingerprint)
+				.map(|volume| volume.mount_point.clone())
+				.or_else(|| tracked?.volume.mount_point.as_ref().map(PathBuf::from));
+			if let Some(known_at) = known_at {
+				stay_at(&mut detected, &known_at);
+			}
 			if let Some(TrackedRow { library_id, volume }) = tracked {
 				detected.id = volume.uuid;
 				detected.is_tracked = true;
 				detected.library_id = Some(*library_id);
-				detected.display_name = volume.display_name.clone();
+				if let Some(name) = &volume.display_name {
+					detected.display_name = Some(name.clone());
+				}
 				detected.read_speed_mbps = volume.read_speed_mbps.map(u64::from);
 				detected.write_speed_mbps = volume.write_speed_mbps.map(u64::from);
 				detected.user_class = volume.user_class.clone();
@@ -945,6 +983,7 @@ impl VolumeManager {
 
 					let moved = existing.mount_point != detected.mount_point;
 					if moved {
+						forget_paths_under(&mut cache, &existing.mount_point);
 						forget_paths_under(&mut cache, &detected.mount_point);
 						cache.insert(detected.mount_point.clone(), fingerprint.clone());
 					}
@@ -955,6 +994,7 @@ impl VolumeManager {
 						|| old_info.error_status != new_info.error_status
 						|| existing.is_read_only != detected.is_read_only
 						|| existing.user_class != detected.user_class
+						|| existing.display_name != detected.display_name
 						|| existing.class_evidence != detected.class_evidence
 					{
 						// Update the volume - prefer DB UUID for stability, fall back to cache ID
@@ -1075,8 +1115,18 @@ impl VolumeManager {
 			"Volume refresh completed. Detected {} volumes",
 			seen_fingerprints.len()
 		);
+	}
 
-		Ok(())
+	/// Gives the rows of an older library the names that their volumes have now.
+	///
+	/// A library calls this when it opens, before anything looks a volume up by its fingerprint:
+	/// the volume would seem untracked, and get a second row.
+	pub async fn adopt_tracked_volumes(&self, library: &crate::library::Library) {
+		let detected = self.get_all_volumes().await;
+		let db = library.db().conn();
+		if let Err(error) = adopt_former_rows(db, self.device_id, &detected).await {
+			warn!("Could not update the identity of tracked volumes: {error}");
+		}
 	}
 
 	/// Mark tracked volumes as offline if they're no longer detected
@@ -1254,6 +1304,15 @@ impl VolumeManager {
 	/// Get all currently known volumes
 	pub async fn get_all_volumes(&self) -> Vec<Volume> {
 		self.volumes.read().await.values().cloned().collect()
+	}
+
+	/// The volume that detection last saw at this mount point.
+	pub async fn volume_at(&self, mount_point: &Path) -> Option<Volume> {
+		let volumes = self.volumes.read().await;
+		volumes
+			.values()
+			.find(|volume| volume.mount_point == mount_point)
+			.cloned()
 	}
 
 	/// Get a specific volume by fingerprint
@@ -1608,6 +1667,9 @@ impl VolumeManager {
 	}
 
 	/// Track a volume in the specified library
+	///
+	/// A volume that is tracked already keeps its row and its name. Cloud drives come here with
+	/// their default name at every start, see [`Self::rename_volume`] for a name that somebody gave.
 	pub async fn track_volume(
 		&self,
 		library: &crate::library::Library,
@@ -1650,7 +1712,7 @@ impl VolumeManager {
 			.await
 			.map_err(|e| VolumeError::Database(e.to_string()))?
 		{
-			warn!(
+			info!(
 				"Volume {} is already tracked in library {}",
 				volume.name,
 				library.name().await
@@ -1754,6 +1816,32 @@ impl VolumeManager {
 		});
 
 		Ok(model)
+	}
+
+	/// Stores the name that somebody gave a tracked volume and sends it to the paired devices.
+	pub async fn rename_volume(
+		&self,
+		library: &crate::library::Library,
+		row: entities::volume::Model,
+		name: String,
+	) -> VolumeResult<entities::volume::Model> {
+		if row.display_name.as_ref() == Some(&name) {
+			return Ok(row);
+		}
+		let mut active: entities::volume::ActiveModel = row.into();
+		active.display_name = Set(Some(name.clone()));
+		let row = active
+			.update(library.db().conn())
+			.await
+			.map_err(|e| VolumeError::Database(e.to_string()))?;
+		if let Err(error) = library.sync_model(&row, ChangeType::Update).await {
+			warn!(%error, volume = %row.uuid, "Failed to sync the name of a volume");
+		}
+		let fingerprint = VolumeFingerprint(row.fingerprint.clone());
+		if let Some(live) = self.volumes.write().await.get_mut(&fingerprint) {
+			live.display_name = Some(name);
+		}
+		Ok(row)
 	}
 
 	/// Ensure volume exists in database, returning its internal ID.
@@ -1884,22 +1972,20 @@ impl VolumeManager {
 			.map_err(|e| VolumeError::Database(e.to_string()))?;
 
 		// Find the volume first to get its UUID and device info
-		let query = entities::volume::Entity::find()
-			.filter(entities::volume::Column::Fingerprint.eq(fingerprint.0.clone()));
-		let volume = if cloud_only {
-			query
-				.all(&txn)
-				.await
-				.map_err(|e| VolumeError::Database(e.to_string()))?
-				.into_iter()
-				.find(|row| row.to_tracked_volume().to_offline_volume().is_cloud())
-		} else {
-			query
-				.one(&txn)
-				.await
-				.map_err(|e| VolumeError::Database(e.to_string()))?
+		let mut rows = entities::volume::Entity::find()
+			.filter(entities::volume::Column::Fingerprint.eq(fingerprint.0.clone()))
+			.all(&txn)
+			.await
+			.map_err(|e| VolumeError::Database(e.to_string()))?;
+		if cloud_only {
+			rows.retain(|row| row.to_tracked_volume().to_offline_volume().is_cloud());
 		}
-		.ok_or_else(|| VolumeError::NotTracked(fingerprint.to_string()))?;
+		// One share at the same path has the same fingerprint on two computers.
+		rows.sort_by_key(|row| row.device_id != self.device_id);
+		let volume = rows
+			.into_iter()
+			.next()
+			.ok_or_else(|| VolumeError::NotTracked(fingerprint.to_string()))?;
 
 		// Find the device's internal ID (required for tombstone)
 		let device = entities::device::Entity::find()
@@ -2475,16 +2561,13 @@ impl VolumeManager {
 	/// Create or read WingDrive identifier file for a volume
 	/// Returns the UUID from the identifier file if successfully created/read
 	async fn manage_wingdrive_identifier(&self, volume: &Volume) -> Option<Uuid> {
-		// Skip cloud volumes - they don't have filesystem mount points
-		if matches!(
-			volume.volume_type,
-			crate::volume::types::VolumeType::Network
-		) && matches!(volume.mount_type, crate::volume::types::MountType::Network)
+		// Provider storage has no folder to write to, and a server is not ours to write on. An
+		// older version may have left a file there. It names no disk, so it is not read either.
+		if volume.mount_type == crate::volume::types::MountType::Network
+			|| volume.volume_type == VolumeType::Network
+			|| volume.is_cloud()
 		{
-			debug!(
-				"Skipping WingDrive identifier management for cloud volume: {}",
-				volume.name
-			);
+			debug!("Leaving no identifier on network volume {}", volume.name);
 			return None;
 		}
 
@@ -2563,36 +2646,100 @@ impl Drop for VolumeManager {
 	}
 }
 
-/// Gives external APFS volumes tracked by 3.19 or older, which knew them by their mount point,
-/// the identity of the disk that is mounted there now.
-async fn identify_apfs(
+/// Gives volumes that an older version tracked the names that the present one uses.
+///
+/// 3.19 knew an external APFS disk by its mount point, and 3.20.0 every internal disk on Linux. The
+/// row keeps its id, so its locations, entries and tags stay. Another disk may have the mount point
+/// by now, and a row must not go to it: see [`is_disk_of`].
+async fn adopt_former_rows(
 	db: &sea_orm::DatabaseConnection,
 	device_id: Uuid,
 	detected: &[Volume],
 ) -> Result<(), sea_orm::DbErr> {
-	use sea_orm::ConnectionTrait;
-
-	let external = detected.iter().filter(|volume| {
-		volume.file_system == FileSystem::APFS && volume.volume_type == VolumeType::External
-	});
-	for volume in external {
-		let old = VolumeFingerprint::from_primary_volume(&volume.mount_point, device_id);
-		// Another disk may have taken the mount point. Its size tells most of them apart.
-		db.execute_raw(sea_orm::Statement::from_sql_and_values(
-			sea_orm::DbBackend::Sqlite,
-			"UPDATE volumes SET fingerprint = ?1 WHERE device_id = ?2 AND fingerprint = ?3
-			 AND (total_capacity IS NULL OR total_capacity = ?4)
-			 AND NOT EXISTS (SELECT 1 FROM volumes WHERE device_id = ?2 AND fingerprint = ?1)",
-			[
-				volume.fingerprint.0.clone().into(),
-				device_id.into(),
-				old.0.into(),
-				(volume.total_capacity as i64).into(),
-			],
-		))
-		.await?;
+	for volume in detected {
+		let mut former = volume.former.fingerprints.clone();
+		if volume.file_system == FileSystem::APFS && volume.volume_type == VolumeType::External {
+			former.push(VolumeFingerprint::from_primary_volume(
+				&volume.mount_point,
+				device_id,
+			));
+		}
+		if former.is_empty() {
+			continue;
+		}
+		let names = former.iter().chain([&volume.fingerprint]);
+		let rows = entities::volume::Entity::find()
+			.filter(entities::volume::Column::DeviceId.eq(device_id))
+			.filter(
+				entities::volume::Column::Fingerprint
+					.is_in(names.map(|name| name.0.clone()).collect::<Vec<_>>()),
+			)
+			.all(db)
+			.await?;
+		if rows
+			.iter()
+			.any(|row| row.fingerprint == volume.fingerprint.0)
+		{
+			continue;
+		}
+		let row = former
+			.iter()
+			.filter_map(|name| rows.iter().find(|row| row.fingerprint == name.0))
+			.find(|row| is_disk_of(row, volume));
+		let Some(row) = row else {
+			if !rows.is_empty() {
+				debug!(at = %volume.mount_point.display(), "Another disk is at a tracked mount point");
+			}
+			continue;
+		};
+		info!(volume = %row.uuid, at = %volume.mount_point.display(), "A tracked volume got the name of its filesystem");
+		let mut renamed: entities::volume::ActiveModel = row.clone().into();
+		renamed.fingerprint = Set(volume.fingerprint.0.clone());
+		// The version that named it by place could also have taken an SD card for an internal disk.
+		renamed.volume_type = Set(Some(volume.volume_type.to_string()));
+		renamed.is_removable = Set(Some(
+			volume.mount_type == crate::volume::types::MountType::External,
+		));
+		renamed.update(db).await?;
 	}
 	Ok(())
+}
+
+/// Whether the row of an older version is about the disk that is mounted now, as far as the row
+/// can tell: the same type and size of filesystem, on the same physical disk if both are known.
+fn is_disk_of(row: &entities::volume::Model, volume: &Volume) -> bool {
+	let is_known_disk = match (row.physical_disk.as_deref(), &volume.former.disk) {
+		(Some(stored), Some(former)) if physical_disk::is_retired(stored) => {
+			physical_disk::retire(former).is_none_or(|former| former == stored)
+		}
+		(Some(stored), _) => volume
+			.physical_disk
+			.as_deref()
+			.and_then(|disk| physical_disk::share_a_disk(stored, disk))
+			.unwrap_or(true),
+		(None, _) => true,
+	};
+	let same_system = row
+		.file_system
+		.as_ref()
+		.is_none_or(|stored| stored.eq_ignore_ascii_case(volume.file_system.as_str()));
+	let same_size = row
+		.total_capacity
+		.is_none_or(|stored| stored == volume.total_capacity as i64);
+	is_known_disk && same_system && same_size
+}
+
+/// Keeps a volume that is mounted twice at the mount point where it was known.
+///
+/// Backup programs mount a disk a second time for a while, and `df` lists only one of the two. Its
+/// locations would move there and back.
+fn stay_at(volume: &mut Volume, known: &Path) {
+	if !cfg!(target_os = "linux") || volume.mount_point == known {
+		return;
+	}
+	if let Some(alias) = volume.mount_points.iter_mut().find(|point| *point == known) {
+		std::mem::swap(alias, &mut volume.mount_point);
+	}
 }
 
 /// Whether two paths are on the same filesystem. True where the system does not say, and when one
@@ -2688,7 +2835,7 @@ mod tests {
 		let photos = disk(7, "/Volumes/Photos", 100);
 		// Another disk, with another size, took the mount point of the tracked one.
 		let other = disk(8, "/Volumes/Backup", 500);
-		identify_apfs(db, device_id, &[photos.clone(), other])
+		adopt_former_rows(db, device_id, &[photos.clone(), other])
 			.await
 			.unwrap();
 
@@ -2706,6 +2853,156 @@ mod tests {
 		assert_eq!(stored, [photos.fingerprint.0, old("/Volumes/Backup")]);
 	}
 
+	/// Rows of 3.20.0 name an internal disk by its mount point. The disk that is mounted there gets
+	/// the row only when everything that the row knows about its own disk fits.
+	#[tokio::test]
+	async fn a_tracked_internal_disk_keeps_its_row_and_another_one_never_gets_it() {
+		use crate::volume::types::FormerIdentity;
+
+		let dir = tempfile::tempdir().unwrap();
+		let database = crate::infra::db::Database::create(&dir.path().join("library.db"))
+			.await
+			.unwrap();
+		database.migrate().await.unwrap();
+		let db = database.conn();
+		let device_id = Uuid::from_u128(1);
+		sea_orm::ConnectionTrait::execute_unprepared(
+			db,
+			"INSERT INTO devices (id, uuid, name, slug, os, network_addresses, is_online, last_seen_at,
+				capabilities, sync_enabled, created_at, updated_at)
+			 VALUES (1, x'00000000000000000000000000000001', 'one', 'one', 'linux', '[]', 1, '2026-12-27',
+				'{}', 1, '2026-12-27', '2026-12-27')",
+		)
+		.await
+		.unwrap();
+		let place = Path::new("/mnt/data");
+		let by_place = VolumeFingerprint::from_primary_volume(place, device_id);
+		let digest = |digit: &str| digit.repeat(32);
+		let now = crate::timestamp::Timestamp::now();
+		let row = entities::volume::ActiveModel {
+			uuid: Set(Uuid::from_u128(10)),
+			device_id: Set(device_id),
+			fingerprint: Set(by_place.0.clone()),
+			tracked_at: Set(now),
+			last_seen_at: Set(now),
+			is_online: Set(true),
+			file_system: Set(Some("ext4".into())),
+			total_capacity: Set(Some(916 << 30)),
+			mount_point: Set(Some("/mnt/data".into())),
+			physical_disk: Set(physical_disk::retire(&digest("a"))),
+			..Default::default()
+		}
+		.insert(db)
+		.await
+		.unwrap();
+
+		let mounted = |filesystem: &str, kind: FileSystem, size: u64, disk: Option<String>| {
+			let name = VolumeFingerprint::from_filesystem(filesystem, device_id);
+			let mut volume = Volume::new(device_id, name, "data".into(), place.into());
+			volume.file_system = kind;
+			volume.total_capacity = size;
+			volume.volume_type = VolumeType::Secondary;
+			volume.former = FormerIdentity {
+				fingerprints: vec![by_place.clone()],
+				disk,
+			};
+			volume
+		};
+		let stored = async || {
+			let rows = entities::volume::Entity::find().all(db).await.unwrap();
+			assert_eq!(rows.len(), 1);
+			assert_eq!((rows[0].id, rows[0].uuid), (row.id, row.uuid));
+			rows[0].fingerprint.clone()
+		};
+		let size = 916 << 30;
+		for (what, other) in [
+			(
+				"another disk of the same size",
+				mounted("b", FileSystem::Ext4, size, Some(digest("b"))),
+			),
+			(
+				"another partition of the disk",
+				mounted("b", FileSystem::Ext4, size / 2, Some(digest("a"))),
+			),
+			(
+				"another filesystem",
+				mounted("b", FileSystem::Btrfs, size, Some(digest("a"))),
+			),
+		] {
+			adopt_former_rows(db, device_id, &[other]).await.unwrap();
+			assert_eq!(stored().await, by_place.0, "{what}");
+		}
+
+		let own = mounted("a", FileSystem::Ext4, size, Some(digest("a")));
+		for _ in 0..2 {
+			adopt_former_rows(db, device_id, std::slice::from_ref(&own))
+				.await
+				.unwrap();
+			assert_eq!(stored().await, own.fingerprint.0);
+		}
+		// From now on the name decides alone, and the size may change.
+		let other = mounted("b", FileSystem::Ext4, size, None);
+		adopt_former_rows(db, device_id, &[other]).await.unwrap();
+		assert_eq!(stored().await, own.fingerprint.0);
+	}
+
+	/// What detection saw before and after another disk was mounted at the same place.
+	#[tokio::test]
+	async fn a_swapped_disk_replaces_the_volume_and_not_its_name() {
+		let device_id = Uuid::new_v4();
+		let events = create_test_events();
+		let manager = VolumeManager::new(device_id, VolumeDetectionConfig::default(), events);
+		let place = Path::new("/wing-test/data");
+		let disk = |filesystem: &str, points: &[&str]| {
+			let name = VolumeFingerprint::from_filesystem(filesystem, device_id);
+			let mut volume = Volume::new(device_id, name, "data".into(), points[0].into());
+			volume.mount_points = points[1..].iter().map(Into::into).collect();
+			volume
+		};
+		let detect = async |volume: Volume| {
+			VolumeManager::merge_detected(
+				device_id,
+				&manager.volumes,
+				&manager.path_cache,
+				&manager.events,
+				&manager.library_manager,
+				vec![volume],
+			)
+			.await;
+			let there = manager.volume_for_path(&place.join("photos")).await;
+			assert_eq!(
+				there.as_ref().map(|volume| &volume.fingerprint),
+				manager
+					.volume_at(place)
+					.await
+					.as_ref()
+					.map(|volume| &volume.fingerprint)
+			);
+			there.map(|volume| volume.fingerprint)
+		};
+		let (first, second) = (
+			disk("a", &["/wing-test/data"]),
+			disk("b", &["/wing-test/data"]),
+		);
+		assert_eq!(detect(first.clone()).await, Some(first.fingerprint.clone()));
+		assert_eq!(
+			detect(second.clone()).await,
+			Some(second.fingerprint.clone())
+		);
+		assert_eq!(
+			manager.get_volume(&first.fingerprint).await.map(|_| ()),
+			None
+		);
+		assert_eq!(detect(first.clone()).await, Some(first.fingerprint.clone()));
+
+		// A backup program mounts the disk a second time, and `df` lists that mount.
+		let twice = disk("a", &["/b", "/wing-test/data"]);
+		if cfg!(target_os = "linux") {
+			assert_eq!(detect(twice).await, Some(first.fingerprint.clone()));
+		}
+		assert_eq!(detect(disk("a", &["/b"])).await, None, "it moved");
+	}
+
 	#[cfg(target_os = "linux")]
 	#[test]
 	fn a_folder_of_another_filesystem_does_not_belong_to_the_root() {
@@ -2720,6 +3017,7 @@ mod tests {
 			let probe = ClassSignal::Probe {
 				read_us,
 				write_us: 1,
+				spread: false,
 			};
 			let evidence = ClassEvidence {
 				signals: vec![ClassSignal::UsbBridge, probe.clone()],
@@ -2746,7 +3044,12 @@ mod tests {
 			"another disk is there now"
 		);
 		assert_eq!(last_probe(&unknown, [(&new, &a)]), None);
-		assert_eq!(last_probe(&unknown, [(&new, &unknown)]), Some(newest));
+		assert_eq!(
+			last_probe(&unknown, [(&new, &unknown)]),
+			Some(newest.clone())
+		);
+		let retired = physical_disk::retire(&"a".repeat(32));
+		assert_eq!(last_probe(&a, [(&new, &retired)]), Some(newest));
 	}
 
 	#[tokio::test]

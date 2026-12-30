@@ -35,13 +35,13 @@ Fallback: `df -h -T` for non-APFS volumes (HFS+, external FAT32, etc.).
 
 Classification:
 - `/`, `/System/Volumes/Data`, `/System/Volumes/Preboot` etc. are system roles — hidden from user-visible view but still fingerprinted.
-- `/Volumes/*` that aren't system roles are External.
+- `/Volumes/*` that aren't system roles are External, except shares: SMB, NFS, AFP and WebDAV mounts are Network on every system, wherever they are mounted.
 
 ### Linux (`core/src/volume/platform/linux.rs`)
 
 Primary: `df -h -T` — one line per mounted filesystem with device, type, size, available, mount point.
 
-Secondary: `/sys/block/<device>/queue/rotational` to distinguish SSD from HDD. `/proc/mounts` is also parseable via `parse_proc_mounts()` as an alternative source.
+Secondary: `/proc/self/mountinfo` and `/run/udev/data` for the UUID of each filesystem, which [identifies an internal volume](/docs/core/volumes#volume-identification), and sysfs for the disk below it. `/proc/mounts` is also parseable via `parse_proc_mounts()` as an alternative source.
 
 ZFS datasets get a second pass via `zfs list -H -o name,mountpoint,used,available,type -t filesystem` to enrich each volume with dataset/pool information (see [Capacity Reporting](#capacity-reporting) below).
 

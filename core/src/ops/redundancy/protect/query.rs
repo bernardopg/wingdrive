@@ -133,9 +133,10 @@ impl LibraryQuery for ProtectTargetsQuery {
 		let mut targets = Vec::with_capacity(locations.len());
 		for location in &locations {
 			let found = Target::find(&library, &copies, &locations, location.root()).await;
-			let is_same_disk = |disk: &String| {
-				!sources.is_empty() && sources.iter().all(|source| source.as_ref() == Some(disk))
-			};
+			let disk = volume_of(&copies, location.volume_id).and_then(|volume| volume.disk);
+			let is_same_disk = disk.is_some()
+				&& !sources.is_empty()
+				&& sources.iter().all(|source| *source == disk);
 			targets.push(ProtectTarget {
 				location_id: location.uuid,
 				name: location.display_name(),
@@ -144,7 +145,7 @@ impl LibraryQuery for ProtectTargetsQuery {
 					.and_then(|volume| volume_name(&volume.model)),
 				available_bytes: found.as_ref().ok().and_then(Target::free_bytes),
 				problem: match &found {
-					Ok(target) if is_same_disk(&target.disk) => Some(TargetProblem::SameDisk),
+					Ok(_) if is_same_disk => Some(TargetProblem::SameDisk),
 					Ok(_) => None,
 					Err(problem) => Some(*problem),
 				},

@@ -74,7 +74,6 @@ impl DeviceManager {
 					|| config.cpu_architecture.is_none()
 					|| config.memory_total_bytes.is_none()
 					|| config.gpu_models.is_none()
-					|| config.boot_disk_type.is_none()
 				{
 					let system_info = crate::domain::device::detect_system_info_for_config();
 					if config.cpu_model.is_none() {
@@ -118,14 +117,18 @@ impl DeviceManager {
 						config.gpu_models = system_info.gpu_models;
 						needs_save = true;
 					}
-					if config.boot_disk_type.is_none() {
-						config.boot_disk_type = system_info.boot_disk_type;
-						needs_save = true;
-					}
 					if config.boot_disk_capacity_bytes.is_none() {
 						config.boot_disk_capacity_bytes = system_info.boot_disk_capacity_bytes;
 						needs_save = true;
 					}
+				}
+
+				// A disk can be replaced, and 3.20.0 guessed the type in another way than for
+				// volumes. So the answer of an earlier start is not kept.
+				let boot_disk_type = crate::volume::platform::boot_disk_type().to_stored();
+				if config.boot_disk_type != boot_disk_type {
+					config.boot_disk_type = boot_disk_type;
+					needs_save = true;
 				}
 
 				// Save if we detected any new values

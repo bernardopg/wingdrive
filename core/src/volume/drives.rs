@@ -5,12 +5,18 @@
 //! root and asks polkit, so a removable drive mounts without a password and an internal one asks
 //! the session's authentication agent. Other platforms mount drives themselves and report none
 //! here.
+//!
+//! A udev rule can hide a disk from desktops with `UDISKS_IGNORE=1`: a recovery partition, or the
+//! disk of a backup that only its own service may mount. `lsblk` shows such a disk like any other,
+//! so [`hide_ignored`] asks udev. A hidden drive is neither listed nor mounted here.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
+
+use super::udev;
 
 /// A partition, or a whole disk with a filesystem, that could be mounted and is not.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -44,6 +50,10 @@ pub struct BlockDevice {
 	/// GPT or MBR partition type.
 	pub part_type: Option<String>,
 	pub mount_points: Vec<String>,
+	/// `major:minor`, by which udev knows the device.
+	pub number: Option<String>,
+	/// A rule of the system hides the device from desktops.
+	pub hidden: bool,
 }
 
 /// Columns `lsblk` is asked for. `-b` makes `SIZE` a byte count.
@@ -51,7 +61,7 @@ pub const LSBLK_ARGS: &[&str] = &[
 	"-J",
 	"-b",
 	"-o",
-	"PATH,PKNAME,LABEL,FSTYPE,SIZE,RM,HOTPLUG,TYPE,PARTTYPE,MOUNTPOINTS",
+	"PATH,PKNAME,LABEL,FSTYPE,SIZE,RM,HOTPLUG,TYPE,PARTTYPE,MOUNTPOINTS,MAJ:MIN",
 ];
 
 /// Filesystems that hold no files to browse or that another layer opens first.
@@ -141,6 +151,8 @@ fn flatten(
 		kind: text("type").unwrap_or_default(),
 		part_type: text("parttype").map(|t| t.to_lowercase()),
 		mount_points,
+		number: text("maj:min"),
+		hidden: false,
 		path: path.clone(),
 	};
 	out.push(device);
@@ -151,10 +163,28 @@ fn flatten(
 	}
 }
 
+/// Marks the devices that a udev rule hides, below the system folder `root`. A rule for a disk
+/// counts for its partitions too, because rules often name only the disk.
+pub fn hide_ignored(devices: &mut [BlockDevice], root: &Path) {
+	let ignored: HashSet<String> = devices
+		.iter()
+		.filter(|device| {
+			let number = device.number.as_deref();
+			number.is_some_and(|number| udev::is_ignored(&udev::properties(root, number)))
+		})
+		.map(|device| device.path.clone())
+		.collect();
+	for device in devices {
+		let is_on_ignored = |path: &String| ignored.contains(path);
+		device.hidden =
+			is_on_ignored(&device.path) || device.parent.as_ref().is_some_and(is_on_ignored);
+	}
+}
+
 /// Whether a device holds a filesystem a user would open: a partition or a whole disk
 /// formatted without a partition table, or an optical disc, that is not mounted.
 pub fn is_mountable(device: &BlockDevice) -> bool {
-	if !matches!(device.kind.as_str(), "part" | "disk" | "rom") {
+	if device.hidden || !matches!(device.kind.as_str(), "part" | "disk" | "rom") {
 		return false;
 	}
 	let Some(file_system) = device.file_system.as_deref() else {
@@ -283,7 +313,9 @@ mod linux {
 	pub async fn block_devices() -> Vec<BlockDevice> {
 		match Command::new("lsblk").args(LSBLK_ARGS).output().await {
 			Ok(output) if output.status.success() => {
-				parse_lsblk(&String::from_utf8_lossy(&output.stdout))
+				let mut devices = parse_lsblk(&String::from_utf8_lossy(&output.stdout));
+				hide_ignored(&mut devices, Path::new("/"));
+				devices
 			}
 			_ => Vec::new(),
 		}
@@ -361,16 +393,16 @@ mod tests {
 			]
 		},
 		{"path":"/dev/sdb", "pkname":null, "label":null, "fstype":null, "size":0, "rm":true, "hotplug":true, "type":"disk", "parttype":null, "mountpoints":[null]},
-		{"path":"/dev/sdc", "pkname":null, "label":null, "fstype":null, "size":31000000000, "rm":"1", "hotplug":"1", "type":"disk", "parttype":null, "mountpoints":[null],
+		{"path":"/dev/sdc", "maj:min":" 8:32", "pkname":null, "label":null, "fstype":null, "size":31000000000, "rm":"1", "hotplug":"1", "type":"disk", "parttype":null, "mountpoints":[null],
 			"children": [
-				{"path":"/dev/sdc1", "pkname":"sdc", "label":"PHOTOS", "fstype":"exfat", "size":"30000000000", "rm":"1", "hotplug":"1", "type":"part", "parttype":"0x7", "mountpoints":[null]},
+				{"path":"/dev/sdc1", "maj:min":" 8:33", "pkname":"sdc", "label":"PHOTOS", "fstype":"exfat", "size":"30000000000", "rm":"1", "hotplug":"1", "type":"part", "parttype":"0x7", "mountpoints":[null]},
 				{"path":"/dev/sdc2", "pkname":"sdc", "label":"BOOT", "fstype":"vfat", "size":"1000000000", "rm":"1", "hotplug":"1", "type":"part", "parttype":"0xc", "mountpoints":["/run/media/ana/BOOT"]}
 			]
 		},
 		{"path":"/dev/nvme0n1", "pkname":null, "label":null, "fstype":null, "size":512110190592, "rm":false, "hotplug":false, "type":"disk", "parttype":null, "mountpoints":[null],
 			"children": [
 				{"path":"/dev/nvme0n1p1", "pkname":"nvme0n1", "label":null, "fstype":null, "size":16777216, "rm":false, "hotplug":false, "type":"part", "parttype":"e3c9e316-0b5c-4db8-817d-f92df00215ae", "mountpoints":[null]},
-				{"path":"/dev/nvme0n1p2", "pkname":"nvme0n1", "label":"Windows", "fstype":"ntfs", "size":511000000000, "rm":false, "hotplug":false, "type":"part", "parttype":"ebd0a0a2-b9e5-4433-87c0-68b6b72699c7", "mountpoints":[null]},
+				{"path":"/dev/nvme0n1p2", "maj:min":"259:2", "pkname":"nvme0n1", "label":"Windows", "fstype":"ntfs", "size":511000000000, "rm":false, "hotplug":false, "type":"part", "parttype":"ebd0a0a2-b9e5-4433-87c0-68b6b72699c7", "mountpoints":[null]},
 				{"path":"/dev/nvme0n1p3", "pkname":"nvme0n1", "label":null, "fstype":"ntfs", "size":945815552, "rm":false, "hotplug":false, "type":"part", "parttype":"DE94BBA4-06D1-4D40-A16A-BFD50179D6AC", "mountpoints":[null]}
 			]
 		},
@@ -412,6 +444,25 @@ mod tests {
 		assert!(!drives[1].removable);
 		assert_eq!(drives[1].label.as_deref(), Some("Windows"));
 		assert_eq!(drives[1].file_system, "ntfs");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_drive_that_the_system_hides_is_neither_listed_nor_mounted() {
+		let listed = |hidden: &str| {
+			let system = tempfile::tempdir().unwrap();
+			udev::write_record(system.path(), hidden, "E:UDISKS_IGNORE=1\n");
+			udev::write_record(system.path(), "8:1", "E:UDISKS_IGNORE=1\n");
+			let mut devices = parse_lsblk(LSBLK);
+			hide_ignored(&mut devices, system.path());
+			let drives = unmounted_drives(&devices);
+			drives.into_iter().map(|d| d.device).collect::<Vec<_>>()
+		};
+		// The rule names the partition, or the disk that holds it.
+		assert_eq!(listed("8:33"), ["/dev/nvme0n1p2"]);
+		assert_eq!(listed("8:32"), ["/dev/nvme0n1p2"]);
+		assert_eq!(listed("259:2"), ["/dev/sdc1"]);
+		assert_eq!(listed("8:99"), ["/dev/sdc1", "/dev/nvme0n1p2"]);
 	}
 
 	#[test]

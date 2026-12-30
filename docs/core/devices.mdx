@@ -383,7 +383,7 @@ CREATE TABLE devices (
     form_factor TEXT,
     manufacturer TEXT,
     gpu_models TEXT,              -- JSON array
-    boot_disk_type TEXT,
+    boot_disk_type TEXT,          -- "SSD" or "HDD", as its volume suggests; NULL when unknown
     boot_disk_capacity_bytes INTEGER,
     swap_total_bytes INTEGER,
 

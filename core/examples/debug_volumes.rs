@@ -22,7 +22,6 @@ async fn main() {
 	let config = VolumeDetectionConfig {
 		include_system: true,
 		include_virtual: false,
-		run_speed_test: false,
 		refresh_interval_secs: 0,
 	};
 

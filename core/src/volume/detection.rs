@@ -98,11 +98,16 @@ async fn detect_macos_volumes(
 	device_id: Uuid,
 	config: &VolumeDetectionConfig,
 ) -> VolumeResult<Vec<Volume>> {
-	use crate::volume::fs::apfs;
-	use std::process::Command;
+	use crate::volume::{
+		fs::apfs,
+		platform::{macos, macos_disk},
+	};
 
 	debug!("MACOS_DETECT: Starting macOS volume detection");
 	let mut volumes = Vec::new();
+	let registry = task::spawn_blocking(macos_disk::Registry::read)
+		.await
+		.unwrap_or_default();
 
 	// Detect APFS containers using filesystem-specific module
 	let containers = apfs::detect_containers().await?;
@@ -113,7 +118,16 @@ async fn detect_macos_volumes(
 
 	// Convert APFS containers to volumes
 	for container in containers {
-		let converted = apfs::containers_to_volumes(container, device_id, config)?;
+		let physical_disk = registry.physical_disk(&container.physical_stores);
+		let stores = container.physical_stores.clone();
+		let signals = task::spawn_blocking(move || apfs::disk_signals(&stores, macos::disk_info))
+			.await
+			.map_err(|e| VolumeError::platform(format!("Task join error: {}", e)))?;
+		let mut converted = apfs::containers_to_volumes(container, device_id, config)?;
+		for volume in &mut converted {
+			volume.physical_disk = physical_disk.clone();
+			volume.set_class_signals(signals.clone());
+		}
 		debug!(
 			"MACOS_DETECT: Container converted to {} volumes",
 			converted.len()
@@ -128,8 +142,14 @@ async fn detect_macos_volumes(
 		.collect();
 
 	// Detect non-APFS volumes using traditional methods
-	let generic_volumes =
+	let mut generic_volumes =
 		detect_generic_volumes_macos(device_id, config, apfs_mount_points).await?;
+	for volume in &mut generic_volumes {
+		let partition = volume.hardware_id.as_deref();
+		volume.physical_disk = partition
+			.and_then(|device| device.strip_prefix("/dev/"))
+			.and_then(|partition| registry.physical_disk(&[partition]));
+	}
 	debug!(
 		"MACOS_DETECT: Detected {} generic (non-APFS) volumes",
 		generic_volumes.len()

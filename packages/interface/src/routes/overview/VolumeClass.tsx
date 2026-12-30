@@ -74,9 +74,12 @@ export function VolumeClass({id, volume, isLocal}: VolumeClassProps) {
 				</p>
 				{signals.length > 0 ? (
 					<ul className="list-disc space-y-0.5 pl-4">
-						{signals.map(({type, ...values}) => (
-							<li key={type}>{t(`volumes.class.signals.${type}`, values)}</li>
-						))}
+						{signals.map((signal) => {
+							const {type, ...values} = signal;
+							const text =
+								signal.type === 'Probe' && signal.spread ? 'ProbeSpread' : type;
+							return <li key={type}>{t(`volumes.class.signals.${text}`, values)}</li>;
+						})}
 					</ul>
 				) : (
 					<p>{t('volumes.class.noSignals')}</p>

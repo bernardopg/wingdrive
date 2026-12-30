@@ -12,11 +12,12 @@ use crate::{
 	ops::indexing::job::{IndexerJob, IndexerJobConfig},
 	volume::VolumeFingerprint,
 };
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::Arc;
 use tracing::{error, info};
+use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IndexVolumeAction {
@@ -136,6 +137,7 @@ impl LibraryAction for IndexVolumeAction {
 		let library_clone = library.clone();
 		let context_clone = context.clone();
 		let fingerprint_clone = fingerprint.clone();
+		let device_id = volume.device_id;
 		let mount_point_clone = volume.mount_point.clone();
 		let scope = self.input.scope;
 		let volume_name = volume.name.clone();
@@ -170,7 +172,8 @@ impl LibraryAction for IndexVolumeAction {
 
 								// Save stats to database
 								if let Err(e) = Self::save_volume_stats_static(
-									&library_clone,
+									library_clone.db().conn(),
+									device_id,
 									&fingerprint_clone,
 									stats.files,
 									stats.dirs,
@@ -225,8 +228,11 @@ impl LibraryAction for IndexVolumeAction {
 
 impl IndexVolumeAction {
 	/// Save volume indexing stats to database and trigger sync
+	///
+	/// Two devices that mount one share have a row each, with the same fingerprint.
 	async fn save_volume_stats_static(
-		library: &Library,
+		db: &DatabaseConnection,
+		device_id: Uuid,
 		fingerprint: &VolumeFingerprint,
 		file_count: u64,
 		dir_count: u64,
@@ -234,11 +240,11 @@ impl IndexVolumeAction {
 		use crate::infra::db::entities;
 		use sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter};
 
-		let db = library.db().conn();
 		let now = crate::timestamp::Timestamp::now();
 
 		// Update volume stats
 		let update_result = entities::volume::Entity::update_many()
+			.filter(entities::volume::Column::DeviceId.eq(device_id))
 			.filter(entities::volume::Column::Fingerprint.eq(&fingerprint.0))
 			.set(entities::volume::ActiveModel {
 				total_file_count: Set(Some(file_count as i64)),
@@ -262,5 +268,55 @@ impl IndexVolumeAction {
 		);
 
 		Ok(())
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::infra::db::{entities::volume, Database};
+	use sea_orm::ConnectionTrait;
+
+	#[tokio::test]
+	async fn an_index_of_a_share_counts_only_for_the_device_that_made_it() {
+		let dir = tempfile::tempdir().unwrap();
+		let db = Database::create(&dir.path().join("library.db"))
+			.await
+			.unwrap();
+		db.migrate().await.unwrap();
+		let db = db.conn();
+		let [here, there] = [1, 2].map(Uuid::from_u128);
+		let share = VolumeFingerprint("share".into());
+		for device in [here, there] {
+			let id = device.simple();
+			db.execute_unprepared(&format!(
+				"INSERT INTO devices (uuid, name, slug, os, network_addresses, is_online, last_seen_at,
+					capabilities, sync_enabled, created_at, updated_at)
+				 VALUES (x'{id}', '{id}', '{id}', 'linux', '[]', 1, '2026-12-30', '{{}}', 1,
+					'2026-12-30', '2026-12-30');
+				 INSERT INTO volumes (uuid, device_id, fingerprint, tracked_at, last_seen_at, is_online)
+				 VALUES (randomblob(16), x'{id}', '{}', '2026-12-30', '2026-12-30', 1)",
+				share.0,
+			))
+			.await
+			.unwrap();
+		}
+
+		IndexVolumeAction::save_volume_stats_static(db, here, &share, 7, 3)
+			.await
+			.unwrap();
+		for (device, files, folders) in [(here, Some(7), Some(3)), (there, None, None)] {
+			let row = volume::Entity::find()
+				.filter(volume::Column::DeviceId.eq(device))
+				.one(db)
+				.await
+				.unwrap()
+				.unwrap();
+			assert_eq!(
+				(row.total_file_count, row.total_directory_count),
+				(files, folders)
+			);
+			assert_eq!(row.last_indexed_at.is_some(), files.is_some());
+		}
 	}
 }

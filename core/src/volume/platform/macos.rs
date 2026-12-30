@@ -4,6 +4,7 @@ use crate::volume::{
 	classification::{get_classifier, VolumeDetectionInfo},
 	error::{VolumeError, VolumeResult},
 	medium::{conclude, ClassEvidence, ClassSignal},
+	mounts::{Mount, MountTable},
 	types::{FileSystem, MountType, Volume, VolumeDetectionConfig, VolumeFingerprint},
 	utils,
 };
@@ -24,6 +25,7 @@ pub async fn detect_non_apfs_volumes(
 	let config = config.clone(); // Clone to move into async block
 	task::spawn_blocking(move || {
 		let mut volumes = Vec::new();
+		let mounts = MountTable::read().unwrap_or_default();
 
 		// Use df to get mounted filesystems
 		let df_output = Command::new("df")
@@ -75,21 +77,33 @@ pub async fn detect_non_apfs_volumes(
 				let mount_path = PathBuf::from(&mount_point);
 				let name = extract_volume_name(&mount_path);
 
-				let mount_type = if mount_point.starts_with("/Volumes/") {
-					MountType::External
-				} else if filesystem.contains("://") {
+				// A share is one wherever it is mounted, and Finder mounts it at /Volumes too.
+				let share = mounts
+					.at(&mount_path)
+					.filter(|mount| mount.is_network())
+					.map(|mount: &Mount| mount.file_system.as_str())
+					.or_else(|| utils::is_network_mount("", filesystem).then_some("share"));
+				let mount_type = if share.is_some() {
 					MountType::Network
+				} else if mount_point.starts_with("/Volumes/") {
+					MountType::External
 				} else {
 					MountType::System
 				};
 
-				let signals = detect_class_signals(filesystem, &mount_path);
+				let signals = match share {
+					Some(name) => vec![ClassSignal::NetworkMount { name: name.into() }],
+					None => detect_class_signals(&mount_path),
+				};
 				let (disk_type, confidence) = conclude(&signals);
 				let is_read_only = utils::is_read_only_mount(&mount_path);
-				let file_system = detect_filesystem(&mount_path)
-					.unwrap_or(FileSystem::Other("Unknown".to_string()));
+				let file_system = match share {
+					Some(name) => utils::parse_filesystem_type(name),
+					None => detect_filesystem(&mount_path)
+						.unwrap_or(FileSystem::Other("Unknown".to_string())),
+				};
 
-				let volume_type = classify_volume(&mount_path, &file_system, &name);
+				let volume_type = classify_volume(&mount_path, &file_system, share.is_some());
 
 				// Generate stable fingerprint based on volume type
 				let fingerprint = match volume_type {
@@ -147,7 +161,7 @@ pub async fn detect_non_apfs_volumes(
 						signals,
 					},
 					user_class: None,
-					// diskutil numbers disks in the order they appear, which names no disk for long.
+					// The caller knows the I/O registry, which names the disk.
 					physical_disk: None,
 					file_system,
 					total_capacity: total_bytes,
@@ -156,6 +170,7 @@ pub async fn detect_non_apfs_volumes(
 					is_mounted: true,
 					hardware_id: Some(filesystem.to_string()),
 					backend: None,
+					former: Default::default(),
 					cloud_identifier: None,
 					cloud_config: None,
 					apfs_container: None,
@@ -191,7 +206,7 @@ pub async fn detect_non_apfs_volumes(
 fn classify_volume(
 	mount_point: &PathBuf,
 	file_system: &FileSystem,
-	name: &str,
+	is_network: bool,
 ) -> crate::volume::types::VolumeType {
 	let classifier = get_classifier();
 	let detection_info = VolumeDetectionInfo {
@@ -199,8 +214,8 @@ fn classify_volume(
 		file_system: file_system.clone(),
 		total_bytes_capacity: 0, // We don't have this info yet in some contexts
 		is_removable: None,      // Would need additional detection
-		is_network_drive: None,  // Would need additional detection
-		device_model: None,      // Would need additional detection
+		is_network_drive: Some(is_network),
+		device_model: None, // Would need additional detection
 	};
 
 	classifier.classify(&detection_info)
@@ -226,26 +241,29 @@ fn extract_volume_name(mount_path: &PathBuf) -> String {
 }
 
 /// What `diskutil` says about the disk behind a mounted filesystem.
-fn detect_class_signals(filesystem: &str, mount_point: &PathBuf) -> Vec<ClassSignal> {
-	// df names a share as //user@nas/share and an export as nas:/export.
-	for (is_remote, name) in [
-		(filesystem.starts_with("//"), "smbfs"),
-		(filesystem.contains(":/"), "nfs"),
-	] {
-		if is_remote {
-			return vec![ClassSignal::NetworkMount { name: name.into() }];
-		}
+fn detect_class_signals(mount_point: &PathBuf) -> Vec<ClassSignal> {
+	match disk_info(mount_point.to_str().unwrap_or("/")) {
+		Some(info) => utils::parse_diskutil_signals(&info),
+		None => vec![ClassSignal::NoMetadata],
 	}
-	let output = Command::new("diskutil")
-		.args(["info", mount_point.to_str().unwrap_or("/")])
-		.output();
+}
 
-	match output {
-		Ok(output) if output.status.success() => {
-			utils::parse_diskutil_signals(&String::from_utf8_lossy(&output.stdout))
-		}
-		_ => vec![ClassSignal::NoMetadata],
-	}
+/// The text of `diskutil info` for a disk, a partition or a mount point.
+pub fn disk_info(target: &str) -> Option<String> {
+	let output = Command::new("diskutil")
+		.args(["info", target])
+		.output()
+		.ok()?;
+	output
+		.status
+		.success()
+		.then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// What macOS says about the disk that it started from: the same signals that its volumes get.
+pub fn boot_disk_signals() -> Vec<ClassSignal> {
+	let stores = disk_info("/").map(|info| super::macos_disk::stores_of(&info));
+	crate::volume::fs::apfs::disk_signals(&stores.unwrap_or_default(), disk_info)
 }
 
 /// Detect filesystem type using diskutil

@@ -74,6 +74,7 @@ fn parse_apfs_list_output(output: &str) -> VolumeResult<Vec<ApfsContainer>> {
 					container_id,
 					uuid,
 					physical_store: String::new(), // Will be filled later
+					physical_stores: Vec::new(),   // Will be filled later
 					total_capacity: 0,             // Will be filled later
 					capacity_in_use: 0,            // Will be filled later
 					capacity_free: 0,              // Will be filled later
@@ -112,7 +113,11 @@ fn parse_apfs_list_output(output: &str) -> VolumeResult<Vec<ApfsContainer>> {
 			if let Some(container) = &mut current_container {
 				let parts: Vec<&str> = line.split_whitespace().collect();
 				if parts.len() >= 4 {
-					container.physical_store = parts[3].to_string(); // e.g., "disk0s2"
+					let store = parts[3].to_string(); // e.g., "disk0s2"
+					if container.physical_stores.is_empty() {
+						container.physical_store = store.clone();
+					}
+					container.physical_stores.push(store);
 				}
 			}
 		}
@@ -418,6 +423,7 @@ pub fn containers_to_volumes(
 				is_mounted: true,
 				hardware_id: Some(volume_info.disk_id.clone()),
 				backend: None,
+				former: Default::default(),
 				cloud_identifier: None,
 				cloud_config: None,
 				apfs_container: Some(container.clone()),
@@ -461,6 +467,41 @@ pub fn containers_to_volumes(
 		container.container_id
 	);
 	Ok(volumes)
+}
+
+/// What the system says about the disks that hold a container, asked with `info`, which returns
+/// the text of `diskutil info` for a disk.
+///
+/// The volumes and the synthesized disk of a container do not say how the real disk is connected,
+/// or that it is a disk image. So the question goes to the whole disk below each physical store.
+pub fn disk_signals(stores: &[String], info: impl Fn(&str) -> Option<String>) -> Vec<ClassSignal> {
+	let mut disks: Vec<&str> = stores.iter().map(|store| whole_disk(store)).collect();
+	disks.sort_unstable();
+	disks.dedup();
+	let mut answers: Vec<_> = disks
+		.iter()
+		.map(|disk| match info(disk) {
+			Some(info) => crate::volume::utils::parse_diskutil_signals(&info),
+			None => vec![ClassSignal::NoMetadata],
+		})
+		.collect();
+	// A Fusion drive is as slow as its hard disk whenever the file is not on the other one.
+	answers.sort_by_key(|signals| !signals.contains(&ClassSignal::Rotational));
+	let spans_disks = answers.len() > 1;
+	let mut signals = match answers.is_empty() {
+		true => vec![ClassSignal::NoMetadata],
+		false => answers.swap_remove(0),
+	};
+	signals.extend(spans_disks.then_some(ClassSignal::SpansDisks));
+	signals
+}
+
+/// The whole disk of a partition: `disk0` for `disk0s2` and for `/dev/disk0s2`.
+pub fn whole_disk(partition: &str) -> &str {
+	let name = partition.strip_prefix("/dev/").unwrap_or(partition);
+	let number = name.strip_prefix("disk").unwrap_or_default();
+	let digits = number.chars().take_while(char::is_ascii_digit).count();
+	&name[..name.len() - (number.len() - digits)]
 }
 
 /// Determine mount type based on APFS volume role and mount point
@@ -981,12 +1022,85 @@ mod tests {
 		let external = &containers[1];
 		assert_eq!(external.container_id, "disk5");
 		assert_eq!(external.physical_store, "disk4s2");
+		assert_eq!(external.physical_stores, ["disk4s2"]);
 		assert_eq!(external.volumes.len(), 1);
 		assert_eq!(external.volumes[0].name, "Backup");
 		assert_eq!(
 			external.volumes[0].role,
 			ApfsVolumeRole::Other("no specific role".to_string())
 		);
+	}
+
+	#[test]
+	fn a_fusion_drive_has_two_physical_stores() {
+		let second = "    +-< Physical Store disk1s2 98765432-AAAA-BBBB-CCCC-DDDDEEEEFFFF\n";
+		let list = DISKUTIL_APFS_LIST.replacen(
+			"    +-> Volume disk3s1 ",
+			&format!("{second}    |\n    +-> Volume disk3s1 "),
+			1,
+		);
+		let container = parse_apfs_list_output(&list).unwrap().remove(0);
+		assert_eq!(container.physical_stores, ["disk0s2", "disk1s2"]);
+		assert_eq!(container.physical_store, "disk0s2");
+	}
+
+	/// The text of `diskutil info` for a whole disk, trimmed to the lines the parser reads.
+	fn info(protocol: &str, solid_state: &str) -> String {
+		format!(
+			"   Protocol:                  {protocol}\n   Solid State:               {solid_state}\n"
+		)
+	}
+
+	#[test]
+	fn an_apfs_volume_has_the_signals_of_the_disk_below_its_container() {
+		use crate::volume::medium::{conclude, ClassConfidence::*};
+		use crate::volume::types::DiskType;
+
+		let ask = |disk: &str| match disk {
+			"disk0" => Some(info("Apple Fabric", "Yes")),
+			"disk1" => Some(info("SATA", "No")),
+			"disk4" => Some(info("USB", "Info not available")),
+			"disk6" => Some(info("Disk Image", "Yes")),
+			// The synthesized disk and the volume are the wrong ones to ask.
+			_ => None,
+		};
+		let signals = |stores: &[&str]| {
+			let stores: Vec<String> = stores.iter().map(|store| store.to_string()).collect();
+			disk_signals(&stores, ask)
+		};
+		let class = |stores: &[&str]| conclude(&signals(stores));
+		// Measured on macOS 26: the internal volume said "Unknown" with no metadata.
+		assert_eq!(class(&["disk0s2"]), (DiskType::SSD, High));
+		assert_eq!(
+			signals(&["disk0s2"]),
+			[
+				ClassSignal::Transport {
+					name: "Apple Fabric".into()
+				},
+				ClassSignal::NonRotational
+			]
+		);
+		assert_eq!(class(&["disk4s2"]), (DiskType::Unknown, Unknown));
+		// A disk image shows that it is one.
+		assert!(matches!(
+			signals(&["disk6s1"])[0],
+			ClassSignal::VirtualDisk { .. }
+		));
+		assert_eq!(class(&["disk0s2", "disk1s2"]), (DiskType::HDD, Low));
+		assert_eq!(signals(&["disk9s1"]), [ClassSignal::NoMetadata]);
+		assert_eq!(signals(&[]), [ClassSignal::NoMetadata]);
+	}
+
+	#[test]
+	fn a_partition_leads_to_its_whole_disk() {
+		for (partition, disk) in [
+			("disk0s2", "disk0"),
+			("/dev/disk12s1s1", "disk12"),
+			("disk4", "disk4"),
+			("nothing", "nothing"),
+		] {
+			assert_eq!(whole_disk(partition), disk, "{partition}");
+		}
 	}
 
 	#[test]

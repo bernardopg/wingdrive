@@ -368,14 +368,17 @@ to your other devices.
   such as some FUSE file systems.
 
 `is_available` in `locations.list` is `false` while the disk is away, and search tells you that only
-indexed names are available. Another external disk at the same mount point counts as away: WingDrive
-keeps an identity file on external disks to tell them apart. Disks without that file, such as a fixed
-disk under `/mnt`, are told apart by mount point only. If the files of a location now live under
-another mount point or on an external disk with another identity, remove the location and add it
+indexed names are available. Another disk at the same mount point counts as away too. WingDrive tells
+disks apart by the identity file on external ones, and on Linux by the UUID of the filesystem, which
+internal disks have as well. The index and the tags of the first disk wait until it returns, at this
+mount point or at another one. The root folder `/` is an exception: a system that starts from a
+snapshot keeps its locations, see [Volume Identification](/docs/core/volumes#volume-identification).
+If you moved the files to a new disk, remove the location and add it
 again.
 
-macOS and Windows have no mount table to compare with. There WingDrive relies on the folder being
-missing when its volume is.
+On macOS the mount table shows that a disk left, and only the identity file tells two disks apart.
+Windows has no mount table to compare with. There WingDrive relies on the folder being missing when
+its volume is.
 
 ### Automatic Filtering
 

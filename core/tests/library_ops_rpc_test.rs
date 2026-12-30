@@ -183,7 +183,7 @@ async fn redundancy_summary_separates_at_risk_and_replicated_content() -> Result
 		)
 	};
 	let (first_id, second_id) = (volume_id(first).await?, volume_id(second).await?);
-	for (uuid, disk) in [(first, "disk-a"), (second, "disk-b")] {
+	for (uuid, disk) in [(first, "v2:sdisk-a"), (second, "v2:sdisk-b")] {
 		entities::volume::Entity::update_many()
 			.col_expr(
 				entities::volume::Column::PhysicalDisk,
