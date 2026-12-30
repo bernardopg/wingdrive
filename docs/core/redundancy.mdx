@@ -134,12 +134,13 @@ The source must be on this device too. A file of a paired device is reported as 
 
 `redundancy.protect_preview` takes the files and the folder. It returns:
 
-- the copies with their size, up to 100,000 for one run, and the first ones by name
+- the copies with their size, up to 100,000 for one run, and the first ones by name. Files that cannot be copied to this destination do not use up the limit
+- how many files are over the limit. Another run can protect them
 - the free space of the destination. A run leaves 256 MB free, because filesystems get slow and system disks stop working before they reach zero
-- the files without a copy, grouped by reason
+- the files without a copy, counted by reason, and up to 1,000 of them for each reason
 - a digest of the plan
 
-The preview reads the index and does not open the files, so it answers quickly for a slow disk with many files. `redundancy.protect` needs the digest and refuses to start when the plan is another one by then. Nothing is copied that nobody saw.
+The preview reads the index and does not open the files, so it answers quickly for a slow disk with many files. It reads the files in the order of their content, a page at a time. All paths of a content follow each other, so the preview knows which path gets the copy without a list of all files in memory. `redundancy.protect` needs the digest and refuses to start when the plan is another one by then. Nothing is copied that nobody saw.
 
 A copy keeps its folders. `2019/beach.jpg` of the location Photos goes to `Photos/2019/beach.jpg` below the folder you chose. People find it there, and files with the same name do not meet. The name of a location is free text, so characters in it that exFAT or NTFS refuse become `_`. The names of files and folders stay as they are, because a changed one is hard to find. A file that the indexing rules of the destination exclude is left out, because its copy would not count.
 
@@ -185,7 +186,9 @@ A run that was active continues after a restart. A paused one waits for you. If 
 
 A file without a verified copy stays `AtRisk`, and the run lists it with the reason. **Try again** opens a new preview of those files with the same folder. The new run takes the files over when its job starts, and the earlier one does not list them anymore. If the job cannot start, they stay where they were.
 
-Some temporary files cannot be deleted at once: the disk left, or the computer lost power and you cancelled the run afterwards. Their names stay on record, and the next run to that disk deletes them before it copies. It waits until no other run is copying, because a file that it took over can still be written to.
+A run only takes files from runs whose job has ended. One that is active or paused keeps its files, because the new run can be cancelled or lose its disk. When both get to the same file, the second one finds the copy of the first in the index, makes none, and counts the file as protected. A run that gave up on a file drops it from its list as soon as another run protects it.
+
+Some temporary files cannot be deleted at once: the disk left, or the computer lost power and you cancelled the run afterwards. Their names stay on record, and the next run to that disk deletes them before it copies. It waits until no other run is copying, because a job that is being cancelled can still write to its file.
 
 Runs stay on record for 30 days. One stays longer while its job can continue, or while it knows a temporary file on a disk that did not come back yet.
 

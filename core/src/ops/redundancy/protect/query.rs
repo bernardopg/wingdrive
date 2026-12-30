@@ -1,6 +1,6 @@
 //! Queries for the second copies: the preview, the folders that can receive copies and the runs
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 
 use super::{
 	input::{ProtectPreviewInput, ProtectRunsInput, ProtectTargetsInput},
@@ -8,7 +8,7 @@ use super::{
 		BlockedFile, BlockedFiles, PlannedCopy, ProtectPreviewOutput, ProtectRunsOutput,
 		ProtectTarget, ProtectTargetsOutput, TargetProblem,
 	},
-	plan::{source_disks, Plan},
+	plan::{source_disks, Plan, MAX_NAMED},
 	store,
 	target::{locations, volume_name, volume_of, Target},
 };
@@ -56,7 +56,7 @@ impl LibraryQuery for ProtectPreviewQuery {
 		session: SessionContext,
 	) -> QueryResult<Self::Output> {
 		let library = library_of(&context, &session).await?;
-		let limit = self.input.limit.unwrap_or(100).min(1000) as usize;
+		let limit = (self.input.limit.unwrap_or(100) as usize).min(MAX_NAMED);
 		let folder = self.input.target;
 		let plan = Plan::make(&library, &self.input.selection, &folder).await?;
 
@@ -73,27 +73,19 @@ impl LibraryQuery for ProtectPreviewQuery {
 			}
 		});
 		let files = futures::future::join_all(listed).await;
-		// In the order of the reasons, so that the answer is the same every time.
-		let mut blocked: BTreeMap<u8, BlockedFiles> = BTreeMap::new();
-		for entry in &plan.blocked {
-			let group = blocked
-				.entry(entry.problem as u8)
-				.or_insert_with(|| BlockedFiles {
-					problem: entry.problem,
-					file_count: 0,
-					total_bytes: 0,
-					files: Vec::new(),
-				});
-			group.file_count += 1;
-			group.total_bytes += entry.size;
-			if group.files.len() < limit {
-				group.files.push(BlockedFile {
-					file_id: entry.file,
-					path: entry.path.clone(),
-					size: entry.size,
-				});
+		let blocked = plan.blocked.iter().map(|(problem, blocked)| {
+			let files = blocked.first.iter().take(limit).map(|entry| BlockedFile {
+				file_id: entry.file,
+				path: entry.path.clone(),
+				size: entry.size,
+			});
+			BlockedFiles {
+				problem: *problem,
+				file_count: blocked.count,
+				total_bytes: blocked.bytes,
+				files: files.collect(),
 			}
-		}
+		});
 		Ok(ProtectPreviewOutput {
 			plan: plan.digest(&folder),
 			can_start: plan.target.is_ok() && !plan.files.is_empty(),
@@ -106,7 +98,7 @@ impl LibraryQuery for ProtectPreviewQuery {
 			available_bytes: plan.available_bytes,
 			reserve_bytes: RESERVE_BYTES,
 			files,
-			blocked: blocked.into_values().collect(),
+			blocked: blocked.collect(),
 		})
 	}
 }

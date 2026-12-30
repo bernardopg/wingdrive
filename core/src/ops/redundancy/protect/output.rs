@@ -10,7 +10,9 @@ use uuid::Uuid;
 ///
 /// The preview reports those that the index shows. The others come up when the job looks at the
 /// disks. In every case the file keeps the status that it had.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[derive(
+	Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type,
+)]
 pub enum ProtectProblem {
 	/// The content is on two connected disks already
 	AlreadyProtected,
@@ -234,7 +236,7 @@ pub struct ProtectRun {
 	pub waiting_count: u32,
 	/// Files still at risk, with a reason in `failures`
 	pub failed_count: u32,
-	/// Files that were left at risk and that a later run took over
+	/// Files that were left at risk and that another run took over or protected
 	pub retried_count: u32,
 	/// The first files that are still at risk
 	pub failures: Vec<ProtectFailure>,

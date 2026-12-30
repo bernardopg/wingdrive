@@ -166,6 +166,29 @@ impl CopyIndex {
 		)
 	}
 
+	/// Contents with this status, from the one with this ID on and in the order of the IDs. With a
+	/// volume, only those that it holds.
+	///
+	/// The index returns the groups in this order, so a page costs only the contents that it reads.
+	pub(super) fn contents_sql(
+		&self,
+		status: RedundancyStatus,
+		volume: Option<i32>,
+		from: i32,
+		limit: usize,
+	) -> String {
+		let held = volume.map_or(String::new(), |volume| {
+			format!(" AND MAX(e.volume_id = {volume})")
+		});
+		format!(
+			"SELECT e.content_id {copies} HAVING {found} = {status}{held} \
+			 ORDER BY e.content_id LIMIT {limit}",
+			copies = self.copies_of_sql(&format!("e.content_id >= {from}")),
+			found = self.status_sql(),
+			status = status.code(),
+		)
+	}
+
 	/// Status of each of these contents, by the row ID of the content identity. One that no
 	/// tracked volume holds is not in the answer.
 	///
@@ -258,14 +281,18 @@ impl CopyIndex {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
 	use super::*;
 	use crate::timestamp::Timestamp;
 
 	const HERE: Uuid = Uuid::from_u128(1);
 	const PEER: Uuid = Uuid::from_u128(2);
 
-	fn volume(id: i32, device_id: Uuid, is_removable: Option<bool>) -> volume::Model {
+	pub(in crate::ops::redundancy) fn volume(
+		id: i32,
+		device_id: Uuid,
+		is_removable: Option<bool>,
+	) -> volume::Model {
 		let now = Timestamp::now();
 		volume::Model {
 			id,
