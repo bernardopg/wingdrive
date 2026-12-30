@@ -19,6 +19,9 @@ pub struct Mount {
 	device: (u32, u32),
 	/// Mounted from a device of this computer, not from the network or a FUSE program.
 	pub is_local_disk: bool,
+	/// A folder keeps its inode here for as long as it exists. FAT, exFAT and many FUSE programs
+	/// number the folders anew with each mount.
+	pub keeps_inodes: bool,
 	/// Where the filesystem is mounted.
 	pub point: PathBuf,
 }
@@ -94,6 +97,28 @@ impl MountTable {
 	}
 }
 
+/// See [`Mount::keeps_inodes`]. A filesystem that is not known to do so does not count.
+fn keeps_inodes(filesystem: &str) -> bool {
+	matches!(
+		filesystem,
+		"ext2"
+			| "ext3"
+			| "ext4"
+			| "xfs"
+			| "btrfs"
+			| "zfs"
+			| "f2fs"
+			| "bcachefs"
+			| "jfs"
+			| "ntfs3"
+			| "tmpfs"
+			| "nfs"
+			| "nfs4"
+			| "apfs"
+			| "hfs"
+	)
+}
+
 #[cfg(target_os = "linux")]
 fn read_mounts() -> Option<Vec<Mount>> {
 	std::fs::read_to_string("/proc/self/mountinfo")
@@ -128,13 +153,15 @@ fn read_mounts() -> Option<Vec<Mount>> {
 				std::mem::transmute::<libc::fsid_t, [u32; 2]>(entry.f_fsid),
 				CStr::from_ptr(entry.f_mntfromname.as_ptr()),
 				CStr::from_ptr(entry.f_mntonname.as_ptr()),
+				CStr::from_ptr(entry.f_fstypename.as_ptr()),
 			)
 		}
 	});
-	Some(nest(filesystems.map(|(id, source, point)| {
+	Some(nest(filesystems.map(|(id, source, point, kind)| {
 		(
 			id,
 			source.to_bytes().starts_with(b"/dev/"),
+			keeps_inodes(&kind.to_string_lossy()),
 			std::ffi::OsStr::from_bytes(point.to_bytes()).into(),
 		)
 	})))
@@ -148,9 +175,9 @@ fn read_mounts() -> Option<Vec<Mount>> {
 /// Mounts from a list without parents, in the order they were mounted. The parent of each is the
 /// deepest one that was there before it.
 #[cfg(any(target_os = "macos", test))]
-fn nest(filesystems: impl Iterator<Item = ([u32; 2], bool, PathBuf)>) -> Vec<Mount> {
+fn nest(filesystems: impl Iterator<Item = ([u32; 2], bool, bool, PathBuf)>) -> Vec<Mount> {
 	let mut mounts: Vec<Mount> = Vec::new();
-	for ([device, kind], is_local_disk, point) in filesystems {
+	for ([device, kind], is_local_disk, keeps_inodes, point) in filesystems {
 		let parent = mounts
 			.iter()
 			.filter(|mount| point.starts_with(&mount.point))
@@ -161,6 +188,7 @@ fn nest(filesystems: impl Iterator<Item = ([u32; 2], bool, PathBuf)>) -> Vec<Mou
 			parent,
 			device: (0, 0),
 			is_local_disk,
+			keeps_inodes,
 			point,
 		});
 	}
@@ -177,12 +205,14 @@ fn parse(table: &str) -> Vec<Mount> {
 			let parent = fields.next()?.parse().ok()?;
 			let (major, minor) = fields.next()?.split_once(':')?;
 			let point = fields.nth(1)?;
-			let source = fields.skip_while(|field| *field != "-").nth(2)?;
+			let mut filesystem = fields.skip_while(|field| *field != "-").skip(1);
+			let (kind, source) = (filesystem.next()?, filesystem.next()?);
 			Some(Mount {
 				id,
 				parent,
 				device: (major.parse().ok()?, minor.parse().ok()?),
 				is_local_disk: source.starts_with("/dev/"),
+				keeps_inodes: keeps_inodes(kind),
 				point: super::utils::unescape_mount_field(point).into(),
 			})
 		})
@@ -222,6 +252,8 @@ not a mount
 		assert_eq!(table.mounts.len(), 3);
 		let local: Vec<_> = table.mounts.iter().map(|m| m.is_local_disk).collect();
 		assert_eq!(local, [true, true, false]);
+		let keeps: Vec<_> = table.mounts.iter().map(|m| m.keeps_inodes).collect();
+		assert_eq!(keeps, [true, false, false]);
 		assert_eq!(holder(&table, "/media/ana/My Drive"), "/media/ana/My Drive");
 		assert_eq!(
 			holder(&table, "/media/ana/My Drive/a/b"),
@@ -264,7 +296,7 @@ not a mount
 				([19, 26], true, "/Volumes/Photos"),
 			]
 			.into_iter()
-			.map(|(id, local, point)| (id, local, point.into())),
+			.map(|(id, local, point)| (id, local, keeps_inodes("apfs"), point.into())),
 		);
 		let table = MountTable {
 			mounts,

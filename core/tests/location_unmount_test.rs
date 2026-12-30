@@ -537,6 +537,170 @@ async fn a_disk_inside_a_location_keeps_its_entries_while_it_is_away() -> Result
 	harness.shutdown().await
 }
 
+/// Forgets which disks the locations were indexed from, as a library from before WATCH-009 never
+/// knew. The volume row can point at the system disk, when it was resolved without the disk.
+async fn forget_disks(db: &DatabaseConnection) -> Result<()> {
+	db.execute_unprepared(
+		"UPDATE location_watcher_state SET mounts = NULL;
+		 UPDATE volumes SET mount_point = '/' WHERE id IN (SELECT volume_id FROM locations);",
+	)
+	.await?;
+	Ok(())
+}
+
+/// INDEX-017: a disk inside a location left before any scan put it on record, so its files looked
+/// deleted. The folder left behind still tells: it is not the one that was indexed. The case of an
+/// ordinary folder number is a bind mount here, and every top folder of XFS and Btrfs elsewhere.
+#[tokio::test]
+async fn a_disk_that_was_never_on_record_keeps_its_entries_while_it_is_away() -> Result<()> {
+	if !can_mount() {
+		return Ok(());
+	}
+	for top_folder in [true, false] {
+		let disk = Disk::new()?;
+		write(&disk.mount_point, &FILES)?;
+		let outer = tempfile::tempdir()?;
+		let root = outer.path().canonicalize()?.join("location");
+		write(&root, &["here.txt", "gone/a.txt"])?;
+		let point = root.join("disk");
+		std::fs::create_dir(&point)?;
+		let shown = match top_folder {
+			true => disk.mount_point.clone(),
+			false => disk.mount_point.join("album"),
+		};
+		let mount = || root_command(&["mount", "--bind", arg(&shown), arg(&point)]);
+		mount()?;
+		let harness = IndexingHarnessBuilder::new("never_on_record")
+			.disable_watcher()
+			.build()
+			.await?;
+		let handle = harness
+			.add_and_index_location(&root, "Disk", IndexMode::Shallow)
+			.await?;
+		let db = harness.library.db().conn();
+		let before = entries(db).await?;
+		assert!(has_entry(db, "three").await?);
+		root_command(&["umount", arg(&point)])?;
+
+		let left_behind: &[&str] = match top_folder {
+			true => &["empty", "a stray file", "removed"],
+			// Nothing but its emptiness tells such a folder from one that was created again.
+			false => &["empty"],
+		};
+		for &left_behind in left_behind {
+			match left_behind {
+				"a stray file" => write(&point, &["stray.txt"])?,
+				"removed" => std::fs::remove_dir_all(&point)?,
+				_ => {}
+			}
+			forget_disks(db).await?;
+			// Twice, because the first scan must not take the folder for the indexed one.
+			for scan in 1..=2 {
+				reindex(&harness.library, handle.uuid, &root).await?;
+				assert_kept(db, handle.uuid, &before)
+					.await
+					.with_context(|| format!("top: {top_folder}, {left_behind}, scan {scan}"))?;
+			}
+		}
+
+		// The rest of the location goes on, and so does the disk when it is back.
+		std::fs::remove_dir_all(root.join("gone"))?;
+		write(&root, &["new.txt"])?;
+		reindex(&harness.library, handle.uuid, &root).await?;
+		assert!(has_entry(db, "new").await? && !has_entry(db, "gone").await?);
+		assert!(has_entry(db, "three").await?);
+		std::fs::create_dir_all(&point)?;
+		mount()?;
+		std::fs::remove_file(shown.join(match top_folder {
+			true => "album/two.txt",
+			false => "two.txt",
+		}))?;
+		reindex(&harness.library, handle.uuid, &root).await?;
+		let now = entries(db).await?;
+		let lost: BTreeSet<_> = before.difference(&now).map(|(_, name)| name).collect();
+		let expected = ["a", "gone", "two"].map(String::from);
+		assert_eq!(lost, expected.iter().collect(), "top: {top_folder}");
+		root_command(&["umount", arg(&point)])?;
+		harness.shutdown().await?;
+	}
+	Ok(())
+}
+
+/// INDEX-017: a watch that starts while the disk is away saw the system disk, and put it on record
+/// for a location that had none. The disk of the location was "another disk" from then on.
+#[tokio::test]
+async fn a_watch_that_starts_without_the_disk_puts_no_other_on_record() -> Result<()> {
+	if !can_mount() {
+		return Ok(());
+	}
+	let disk = Disk::new()?;
+	let root = disk.mount_point.clone();
+	write(&root, &FILES)?;
+	let harness = harness("first_record").await?;
+	let id = index(&harness, &root).await?.uuid;
+	let db = harness.library.db().conn();
+	let before = entries(db).await?;
+	forget_disks(db).await?;
+	let manager = &harness.core.libraries;
+	manager.close_library(harness.library.id()).await?;
+
+	disk.unmount()?;
+	disk.edit_elsewhere(|path| write(path, &["added.txt"]))?;
+	let library = manager
+		.open_library(harness.library.path(), harness.core.context.clone())
+		.await?;
+	let db = library.db().conn();
+	tokio::time::sleep(REACT).await;
+	assert_kept(db, id, &before).await?;
+
+	disk.mount()?;
+	eventually("the location to catch up", || has_entry(db, "added")).await?;
+	watched(&harness, &root, true).await?;
+	assert!(is_available(db, id).await?);
+	assert_kept(db, id, &before).await?;
+	drop(library);
+	harness.shutdown().await
+}
+
+/// A location without a record gets one as soon as its watch starts, when the folder is the one
+/// that was indexed.
+#[tokio::test]
+async fn a_watch_that_starts_with_the_disk_puts_it_on_record() -> Result<()> {
+	if !can_mount() {
+		return Ok(());
+	}
+	let disk = Disk::new()?;
+	let root = disk.mount_point.clone();
+	write(&root, &FILES)?;
+	// Nothing else scans the location meanwhile.
+	let harness = IndexingHarnessBuilder::new("record_on_watch")
+		.build()
+		.await?;
+	let handle = index(&harness, &root).await?;
+	let db = harness.library.db().conn();
+	forget_disks(db).await?;
+	let context = &harness.core.context;
+	let watcher = context.get_fs_watcher().await.context("no watcher")?;
+	let mut watches = watcher.watched_locations().await;
+	watches.retain(|location| location.id == handle.uuid);
+	watcher.unwatch_location(handle.uuid).await?;
+	watched(&harness, &root, false).await?;
+	watcher
+		.watch_location(watches.pop().context("not watched")?)
+		.await?;
+	let recorded = "SELECT COUNT(*) FROM location_watcher_state WHERE mounts IS NOT NULL";
+	eventually("the disk to be on record", || async {
+		Ok(count(db, recorded).await? == 1)
+	})
+	.await?;
+	disk.unmount()?;
+	let error = reindex(&harness.library, handle.uuid, &root)
+		.await
+		.unwrap_err();
+	assert!(error.to_string().contains("is not mounted"), "{error}");
+	harness.shutdown().await
+}
+
 /// A location on its own disk, inside a location on the system disk (INDEX-008). The outer
 /// one never judges the entries of the inner one, and neither loses anything while the disk
 /// is away, whatever is left of its mount point.

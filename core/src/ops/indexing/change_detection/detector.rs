@@ -13,7 +13,10 @@ use super::{
 };
 use crate::infra::job::prelude::JobContext;
 use crate::location::nesting::Boundaries;
-use crate::ops::indexing::state::{DirEntry, EntryKind};
+use crate::ops::indexing::{
+	database_storage::DatabaseStorage,
+	state::{DirEntry, EntryKind},
+};
 use crate::timestamp::Timestamp;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, DbErr, Statement};
 use std::{
@@ -49,19 +52,19 @@ pub struct ChangeDetector {
 struct DatabaseEntry {
 	id: i32,
 	path: PathBuf,
-	kind: EntryKind,
-	size: u64,
-	modified: Option<SystemTime>,
 	/// What is at the path now. A path that is gone counts as a file.
-	inode: Option<u64>,
+	kind: EntryKind,
 	/// What was indexed there.
 	indexed_kind: EntryKind,
+	size: u64,
+	modified: Option<SystemTime>,
+	inode: Option<u64>,
 	/// The birth time, or the time of the last change where the system had none.
 	created: Timestamp,
+	/// When the entry was written.
 	indexed: Option<Timestamp>,
 }
 
-	/// When the entry was written.
 /// All entries below a folder.
 const BELOW: &str = "entry_closure c JOIN entries e ON e.id = c.descendant_id";
 /// Those with one of the inodes in `?2`. CROSS JOIN keeps this order: a few inodes lead to their
@@ -104,14 +107,14 @@ impl DatabaseEntry {
 			let Some(path) = own.map(PathBuf::from).or(above) else {
 				continue;
 			};
-			entries.push(Self {
-				id: row.try_get("", "id")?,
-				path,
 			let kind = match row.try_get::<i32>("", "kind")? {
 				0 => EntryKind::File,
 				1 => EntryKind::Directory,
 				_ => EntryKind::Symlink,
 			};
+			entries.push(Self {
+				id: row.try_get("", "id")?,
+				path,
 				kind,
 				indexed_kind: kind,
 				size: row.try_get::<i64>("", "size")? as u64,
@@ -127,9 +130,6 @@ impl DatabaseEntry {
 	}
 }
 
-impl ChangeDetector {
-	/// Create a new change detector
-	pub fn new() -> Self {
 /// Which of the entries are what was found with their inode at another path. See [`super::identity`].
 fn same_ones<'a>(pairs: impl Iterator<Item = (&'a DatabaseEntry, &'a DirEntry)>) -> HashSet<i32> {
 	let pairs: Vec<_> = pairs
@@ -161,6 +161,9 @@ fn same_ones<'a>(pairs: impl Iterator<Item = (&'a DatabaseEntry, &'a DirEntry)>)
 		.collect()
 }
 
+impl ChangeDetector {
+	/// Create a new change detector
+	pub fn new() -> Self {
 		Self {
 			path_to_entry: HashMap::new(),
 			inode_to_path: HashMap::new(),
@@ -331,9 +334,6 @@ fn same_ones<'a>(pairs: impl Iterator<Item = (&'a DatabaseEntry, &'a DirEntry)>)
 		self.path_to_entry.insert(path, entry);
 	}
 
-	/// Leaves out what is inside nested locations: this scan did not look there,
-	/// so a missing path says nothing.
-	pub(crate) fn skip_nested(&mut self, nested: &crate::location::nesting::Boundaries) {
 	/// Forgets the inodes that something new has now, because what had them is deleted.
 	///
 	/// A known inode at a new path otherwise means a move, and the new file or folder would get the
@@ -363,6 +363,9 @@ fn same_ones<'a>(pairs: impl Iterator<Item = (&'a DatabaseEntry, &'a DirEntry)>)
 		}
 	}
 
+	/// Leaves out what is inside nested locations: this scan did not look there,
+	/// so a missing path says nothing.
+	pub(crate) fn skip_nested(&mut self, nested: &crate::location::nesting::Boundaries) {
 		if !nested.is_empty() {
 			self.path_to_entry.retain(|path, _| !nested.hide(path));
 			self.inode_to_path.retain(|_, path| !nested.hide(path));
@@ -458,6 +461,39 @@ fn same_ones<'a>(pairs: impl Iterator<Item = (&'a DatabaseEntry, &'a DirEntry)>)
 				entry_id: entry.id,
 			})
 			.collect()
+	}
+
+	/// Folders below `root` that are empty and are not the ones that were indexed, although the
+	/// index has something in them. A disk that was mounted there left them behind, or somebody
+	/// deleted them and created them again.
+	pub(crate) fn replaced_by_empty(&self, root: &Path) -> Vec<PathBuf> {
+		let is_replaced = |entry: &&DatabaseEntry| {
+			let Some(indexed) = entry.inode.filter(|inode| *inode != 0) else {
+				return false;
+			};
+			let Ok(metadata) = entry.path.symlink_metadata() else {
+				return false;
+			};
+			let now = DatabaseStorage::get_inode(&entry.path, &metadata);
+			metadata.is_dir()
+				&& now.is_some_and(|now| now != indexed)
+				&& std::fs::read_dir(&entry.path).is_ok_and(|mut names| names.next().is_none())
+		};
+		let replaced: HashSet<&Path> = self
+			.path_to_entry
+			.values()
+			.filter(|entry| entry.kind == EntryKind::Directory && entry.path != root)
+			.filter(is_replaced)
+			.map(|entry| entry.path.as_path())
+			.collect();
+		let inside = self.path_to_entry.keys().filter_map(|path| path.parent());
+		let mut found: Vec<_> = inside
+			.filter(|folder| replaced.contains(folder))
+			.map(Path::to_path_buf)
+			.collect();
+		found.sort();
+		found.dedup();
+		found
 	}
 
 	/// Stops the matching entries from being recognized as the old name of a moved file.
@@ -558,42 +594,6 @@ mod tests {
 		}
 	}
 
-	#[cfg(unix)]
-	#[test]
-	fn a_file_with_the_inode_of_an_away_disk_is_new() {
-		let dir = tempfile::tempdir().unwrap();
-		let new = dir.path().join("new.txt");
-		std::fs::write(&new, "x").unwrap();
-		let metadata = std::fs::metadata(&new).unwrap();
-		let old = dir.path().join("usb/photo.txt");
-		let detector = || {
-			let mut detector = ChangeDetector::new();
-			let entry = DatabaseEntry {
-				id: 7,
-				path: old.clone(),
-				kind: EntryKind::File,
-				size: 1,
-				modified: None,
-				inode: Some(12),
-			};
-			detector.path_to_entry.insert(old.clone(), entry);
-			detector.inode_to_path.insert(12, old.clone());
-			detector
-		};
-
-		let mut there = detector();
-		assert!(matches!(
-			there.check_path(&new, &metadata, Some(12)),
-			Some(Change::Moved { entry_id: 7, .. })
-		));
-		let mut away = detector();
-		away.never_moved(|path| path.starts_with(dir.path().join("usb")));
-		assert!(matches!(
-			away.check_path(&new, &metadata, Some(12)),
-			Some(Change::New(_))
-		));
-	}
-
 	/// Every new file and folder asks for its inode, in a library of any size. The plan must not
 	/// depend on whether somebody ran ANALYZE.
 	#[tokio::test]
@@ -649,12 +649,48 @@ mod tests {
 		}
 	}
 
+	#[cfg(unix)]
+	#[test]
+	fn a_file_with_the_inode_of_an_away_disk_is_new() {
+		let dir = tempfile::tempdir().unwrap();
+		let new = dir.path().join("new.txt");
+		std::fs::write(&new, "x").unwrap();
+		let metadata = std::fs::metadata(&new).unwrap();
+		let old = dir.path().join("usb/photo.txt");
+		let detector = || {
+			let mut detector = ChangeDetector::new();
+			let entry = DatabaseEntry {
+				id: 7,
+				path: old.clone(),
+				kind: EntryKind::File,
+				indexed_kind: EntryKind::File,
+				size: 1,
+				modified: None,
+				inode: Some(12),
+				created: Timestamp::default(),
+				indexed: None,
+			};
+			detector.path_to_entry.insert(old.clone(), entry);
+			detector.inode_to_path.insert(12, old.clone());
+			detector
+		};
+
+		let mut there = detector();
+		assert!(matches!(
+			there.check_path(&new, &metadata, Some(12)),
+			Some(Change::Moved { entry_id: 7, .. })
+		));
+		let mut away = detector();
+		away.never_moved(|path| path.starts_with(dir.path().join("usb")));
+		assert!(matches!(
+			away.check_path(&new, &metadata, Some(12)),
+			Some(Change::New(_))
+		));
+	}
+
 	#[test]
 	fn test_entry_count() {
 		let detector = ChangeDetector::new();
 		assert_eq!(detector.entry_count(), 0);
 	}
 }
-				indexed_kind: EntryKind::File,
-				created: Timestamp::default(),
-				indexed: None,

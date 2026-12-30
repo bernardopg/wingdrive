@@ -216,7 +216,7 @@ impl PersistentEventHandler {
 			// on the wrong folders, and no event tells.
 			if presence.recheck().await.is_err() {
 				crate::service::stale::disk_left(&library, meta.id).await;
-			} else if let Err(e) = presence.remember(library.db().conn()).await {
+			} else if let Err(e) = presence.remember_unread(library.db().conn()).await {
 				debug!("Could not save the disks of location {}: {}", meta.id, e);
 			}
 		});
