@@ -226,11 +226,11 @@ registry; their next sync moves them to the secret store.
 
 ## Output
 
-Each line on stdout is one JSON object. The daemon applies lines as it reads them.
+Each line on stdout is one JSON object. The daemon applies lines in the order they arrive.
 
 | Line | Effect |
 |---|---|
-| `{"upsert": "note", "external_id": "a1", "fields": {...}}` | Insert or update a record; fields not in the model are ignored |
+| `{"upsert": "note", "external_id": "a1", "fields": {...}}` | Insert or update a record; fields not in the model are ignored, and an update leaves a field that is not in the line as it was |
 | `{"delete": "note", "external_id": "a1"}` | Delete a record and its links; records that belong to it stay (see [Related records](#related-records)) |
 | `{"link": "note", "id": "a1", "to": "note", "to_id": "b2"}` | Add a `many_to_many` link; both records must exist |
 | `{"unlink": "note", "id": "a1", "to": "note", "to_id": "b2"}` | Remove that link |
@@ -238,13 +238,32 @@ Each line on stdout is one JSON object. The daemon applies lines as it reads the
 | `{"log": "info", "message": "..."}` | Log at `debug`, `info`, `warn` or `error` |
 
 `external_id` is the adapter's own stable key for a record; derive it from something that survives
-a restart, such as a relative path or a message id. For a `belongs_to` relation, put the parent's
-`external_id` in the `<parent>_id` field; the parent must be upserted first. A model may belong to
-itself, as a message answers another: `belongs_to = ["message"]` and the field `message_id`.
+a restart, such as a relative path or a message id. The names in a line must be models and
+relations of the manifest. The daemon skips a line that names anything else, or a parent that does
+not exist, and logs a warning.
 
 Print the cursor last, after every record it covers. If the run dies before that line, the next
-sync starts from the previous cursor and sends the same records again, which upserts make harmless.
-A cursor is a string; JSON inside it is fine.
+sync starts from the previous cursor and sends the same records again, which upserts make harmless:
+a record that did not change is not written again. A cursor is a string; JSON inside it is fine.
+An adapter with much to send may print a cursor after each part, so that a sync that is cut short
+goes on from there.
+
+### Parents
+
+For a `belongs_to` relation, put the parent's `external_id` in the `<parent>_id` field; the parent
+must be upserted first. A model may belong to itself, as a message answers another:
+`belongs_to = ["message"]` and the field `message_id`, or a name of your own with
+`self_referential = "reply_to"`.
+
+| The field holds | A new record | An update |
+|---|---|---|
+| the `external_id` of a record | belongs to it | belongs to it from now on |
+| `null` | has no parent | has no parent any more |
+| nothing, the field is not in the line | has no parent | keeps its parent |
+
+Both kinds of relation read `null` this way. WingDrive 3.20 and earlier refuse a record with `null`
+in a `belongs_to` field, and keep the old parent for `null` in a `self_referential` one. An adapter
+that must also run there leaves the field out of a new record. It cannot detach a record there.
 
 ## Detect
 
@@ -271,12 +290,110 @@ prints new and changed records must print deletions itself. Keep enough state in
 Exit with status 0 when the sync finished. Any other status marks the sync as failed, keeps what was
 already applied and the time of the last good sync, and shows the last line the adapter wrote to stderr as the error. Write diagnostics
 to stderr or as `log` lines, never as plain text on stdout: the daemon skips stdout lines that are
-not JSON and logs a warning for each.
+not JSON. It logs a warning for each with the length of the line and the place where it breaks, and
+never its text, which may be private. What you write in a `log` line or to stderr is yours to keep
+free of private text.
 
-## After the sync
+A sync also fails when the source's database cannot be written, for example because the disk is
+full. It stops at that record, and no cursor printed after it is stored. WingDrive 3.20 and earlier
+went on and stored the cursor, so the records in between were lost.
 
-New and changed records go through the source's safety screening, which decides whether they enter
-the source's full-text index, and are embedded for semantic search.
+### A sync that ends early
+
+A sync ends early when the adapter fails or reaches its timeout, when the person cancels or pauses
+its job, when the source is deleted, or when WingDrive closes. The records stored so far stay, and
+the source shows that its last sync did not finish.
+
+| What ends it | How long it takes | The records stored so far |
+|---|---|---|
+| An error or the timeout | it has ended already | are screened before the sync ends, so a record that changed does not go missing from the search |
+| Cancel or pause | about a second | are screened in the background, because that may take longer than the person wants to wait. A paused job that resumes syncs again from the last cursor |
+| Deleting the source | about a second | go with the source |
+| WingDrive closes | about a second | are screened at the next start |
+
+The daemon kills the adapter without a warning in the last three cases. Keep nothing in memory that
+has to reach `data_dir`.
+
+## Large sources
+
+The daemon stores records in batches. A batch ends after 500 records, 8 MB of text or half a
+second, whichever comes first, and only then are its records counted, listed and safe from a crash.
+A transaction for each record took minutes on a large source, because each one waits for the disk
+several times.
+
+- **Nothing is lost or repeated when an import is killed.** The cursor is stored in the same order
+  as the records, so it never covers one that the crash took. The next sync sends those again.
+- **Flush when you wait.** Python keeps what it prints in a buffer when stdout is a pipe. Before an
+  adapter waits for a slow service, `sys.stdout.flush()` lets the records so far be stored.
+- **Searches answer during an import.** The source's database, `data.db`, uses SQLite's write-ahead
+  log, so readers and the writer do not wait for each other. A source of an earlier version changes
+  to it at its next sync, when nobody else has the database open. Until then the import works with
+  the old journal and is slower.
+
+The write-ahead log is the file `data.db-wal` next to the database:
+
+| Case | What happens |
+|---|---|
+| A long import | The log starts over after each batch that no reader holds back. When it passes 64 MB, the import waits up to five seconds for readers. A reader that takes longer, such as a backup of a large library, lets it grow until it ends |
+| The end of an import | The log is emptied into `data.db` |
+| Copying the folder by hand | Close WingDrive first. During an import or after a crash, `data.db` alone misses what is still in `data.db-wal`; copy both |
+| A [library backup](/docs/core/library#backup-and-restore) | Reads through SQLite and includes the log. During an import it holds the batches stored so far and a cursor that covers no more than those |
+| A library on a network folder (NFS, SMB, FUSE and similar) | The source keeps the rollback journal, because two computers cannot share the log. Batches still make the import faster, but a search may wait while a batch is stored |
+| An older WingDrive | 3.20 opens the source, searches it and syncs it. It builds the search indexes again the first time, because it expects its own triggers |
+
+Import speed, measured with 20,000 generated notes (31 MB) on a virtual machine with four cores:
+
+| | 3.20 | Now |
+|---|---|---|
+| Import until every note is found | 86 to 101 s | 10 s |
+| Search during the import, median | 113 to 130 ms | 11 ms |
+| Size of `data.db` | 3.9 times the notes | 2.9 times the notes |
+
+A disk that takes 4 ms to confirm a write, as many laptops do, made 3.20 take 56 s for 1,000 notes,
+with five seconds for a search. The same disk now takes 14 s for all 20,000. The batches save the
+time. The log saves little of it, but without it a reader stops the import. Repeat the measurement
+with `crates/archive/examples/import_bench.rs`.
+
+The database is larger than the notes because it holds the text once in the records, with the
+unused end of each 4 KB page, and an index of every word twice: by its stem and as it is written.
+Both are needed, see [Search](#search). It was larger still, because storing that a record was
+embedded wrote its words again. A source that 3.20 imported keeps its size, and uses the free space
+inside the file for later records.
+
+## Safety screening
+
+A text from a service may be written to give instructions to an assistant that reads it. After a
+sync, the source's safety screening reads every record that is new or whose text changed, and gives
+it a verdict:
+
+| Verdict | Search | Lists and the open item |
+|---|---|---|
+| `unscreened` | not found yet | shown |
+| `safe` | found | shown |
+| `flagged` | found, with a warning | shown |
+| `quarantined` | never found | shown with a mark: `quarantined` in `sources.list_items`, `sources.get_item` and `sources.related` |
+
+It covers the records of every model, not only the primary one, because the app opens a comment as
+it opens an issue. It reads everything the app can show of a record: the search fields, the fields
+shown as title, text, subtitle and date, and the `external_id`. A text that a search does not index
+is screened too.
+
+Rules and limits:
+
+- **The classifier is a stub.** It finds every text safe, so nothing is quarantined yet. The
+  verdicts, the marks and the search work with a real one, which `Engine::with_screener` takes.
+- A changed text loses its verdict and leaves the search until it is read again. Otherwise a
+  service could have a harmless text approved and then put another in its place.
+- A source with `trust_tier = "authored"` holds what the person wrote. Its records become `safe`
+  without being read, unless the source's safety mode is strict.
+- Records that have no verdict are screened in the background when a library's sources are first
+  used after a start, without running the adapter: comments and other records that 3.20 and earlier
+  stored, and what a killed sync left. Records that already have a verdict are not read again, also
+  when the classifier changes.
+- Nothing hands the text of a source to a language model today. Code that does must leave out
+  `quarantined` records and treat the rest as data, not as instructions.
+
+New and changed records are also embedded for semantic search, which is a stub too.
 
 ## Search
 
@@ -294,9 +411,10 @@ and `OR` are searched as text. A word matches in either index. `search_index` st
 `porter` tokenizer, so `gardening` finds `gardens`. `search_prefix` keeps words as written, so
 `harn` finds `harness` while you type, which the stemmer stores as `har`.
 
-A source created by an earlier version has no `search_prefix`. The daemon builds both indexes again
-the first time it opens that source, in one transaction. If it stops halfway, the old index stays
-and the next open starts again. The sources of a protected library upgrade the same way, with the
+A source created before `search_prefix` existed gets it the first time the daemon opens it: both
+indexes are built again in one transaction. If the daemon stops halfway, the old index stays and the
+next open starts again. A source of 3.20 keeps its indexes and only gets new triggers, which takes
+no time. The sources of a protected library upgrade the same way, with the
 library's password.
 
 ### Ranking
@@ -322,13 +440,18 @@ one account or folder of its service, so the list is the scope of the answer. An
 | `match_count` | Items that match, also those past `limit` |
 | `pending_count` | Items stored but not searchable yet, because the safety screening has not read them |
 | `failed` | The source could not be searched, so its matches are missing |
-| `source.item_count` | Items stored |
+| `source.item_count` | Items stored, which is the length of the source's list. Records of other models, such as the comments of an issue, are not counted. It follows an import while it runs |
 | `source.last_synced` | End of the last sync that finished without an error |
 | `source.status` | `idle`, `syncing`, or `error` when the last sync failed or was interrupted |
 | `source.stale` | The last sync failed or none finished, so changes may be missing |
+| `source.progress` | While a sync runs: `phase` is `importing` with the items stored so far in `done`, then `screening` with the records checked in `done` and all of them in `total`. An adapter does not say how much it will send, so an import has no `total` |
 
-A sync that fails leaves the items it had stored as pending until the next good sync. A daemon that
-stops during a sync marks that source as failed when it opens the library again. `sources.list` and
+The app shows the progress in place of the item count until a source has finished its first import,
+because "0 items" would read as an empty service. Counts of 3.20 and earlier, which added the records
+of every model, are corrected once when the library's sources are first used.
+
+A sync that fails still makes the items it had stored searchable. A daemon that stops during a sync marks that source as failed when it opens the
+library again. `sources.list` and
 `sources.get` return the same `source` fields.
 
 Only records the safety screening let into the index match: a quarantined record is stored but
@@ -367,6 +490,8 @@ When both models declare the same `many_to_many`, they share one table that does
 linked whom, and both sides show `links_to`. A relation without records has no group, and a record
 that points at itself is not related to itself.
 
+A record that the [safety screening](#safety-screening) found dangerous has `quarantined` set.
+
 A group also carries the `model`, a `label`, a `count` and its first `items` in the order they
 arrived. The label is the model's name in words: `pull_request` gives `Pull requests`. The app
 translates common names, such as `comment` and `file`, and shows the others as the label has them.
@@ -399,8 +524,9 @@ does not exist, with no title, text or count, and so do `sources.get_item`, `sou
 and `sources.delete`. A source id is a name, never a path: WingDrive refuses one with any character
 other than letters, digits, `-` and `_`.
 
-Deleting a source removes its folder first and its entry in the library last. If WingDrive stops in
-between, the source stays in the list without some or all of its items. Delete it again to finish.
+Deleting a source ends a sync or a screening of it first, then removes its folder and its entry in
+the library last. If WingDrive stops in between, the source stays in the list without some or all of
+its items. Delete it again to finish.
 
 ### Deleted parents
 

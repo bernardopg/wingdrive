@@ -502,6 +502,10 @@
 		"itemTextCut_one": "Mostrando o primeiro {{count}} caractere.",
 		"itemTextCut_other": "Mostrando os primeiros {{count}} caracteres.",
 		"backToItem": "Voltar para {{title}}",
+		"quarantined": "Em quarentena",
+		"quarantinedHint": "A verificação de segurança encontrou aqui um texto que pode tentar dar instruções a um assistente. Este item fica fora da pesquisa.",
+		"backToQuarantinedItem": "Voltar para {{title}} (em quarentena)",
+		"importing": "Os itens aparecem aqui quando a importação terminar.",
 		"related": {
 			"title": "Relacionados",
 			"capped": "{{formattedCount}}+",

@@ -9,6 +9,7 @@ use clap::{Args, Subcommand};
 
 use crate::context::Context;
 use crate::util::prelude::*;
+use crate::util::text::{printable, printable_lines};
 
 use wing_core::infra::job::handle::JobReceipt;
 use wing_core::ops::adapters::{
@@ -19,7 +20,8 @@ use wing_core::ops::sources::{
 	CreateSourceInput, CreateSourceOutput, DeleteSourceInput, DeleteSourceOutput,
 	GetSourceConfigInput, GetSourceInput, GetSourceItemInput, ListSourceItemsInput,
 	ListSourcesInput, SearchSourcesInput, SearchSourcesOutput, SourceConfig, SourceInfo,
-	SourceItem, SyncSourceInput, UpdateSourceInput, UpdateSourceOutput,
+	SourceItem, SourceSyncPhase, SourceSyncProgress, SyncSourceInput, UpdateSourceInput,
+	UpdateSourceOutput,
 };
 
 #[derive(Subcommand, Debug)]
@@ -147,7 +149,7 @@ pub async fn run(ctx: &Context, cmd: SourcesCmd) -> Result<()> {
 				Some(item) => {
 					print_item(item);
 					if let Some(preview) = &item.preview {
-						println!("{preview}");
+						println!("{}", printable_lines(preview));
 					}
 				}
 				None => println!("No such item"),
@@ -165,13 +167,20 @@ pub async fn run(ctx: &Context, cmd: SourcesCmd) -> Result<()> {
 					println!("No matches");
 				}
 				for hit in &o.hits {
-					println!("{}  {}  [{}]", hit.id, hit.title, hit.source_name);
+					println!(
+						"{}  {}  [{}]",
+						hit.id,
+						printable(&hit.title),
+						printable(&hit.source_name)
+					);
 					if let Some(snippet) = &hit.snippet {
-						println!("    {snippet}");
+						// The search marks each match with these two characters.
+						let snippet = snippet.replace(['\u{2}', '\u{3}'], "");
+						println!("    {}", printable(&snippet));
 					}
 				}
 				for searched in &o.sources {
-					let name = &searched.source.name;
+					let name = printable(&searched.source.name);
 					if searched.failed {
 						println!("Could not search {name}");
 					} else if searched.source.stale {
@@ -188,7 +197,12 @@ pub async fn run(ctx: &Context, cmd: SourcesCmd) -> Result<()> {
 			};
 			let out: CreateSourceOutput = execute_action!(ctx, input);
 			print_output!(ctx, &out, |o: &CreateSourceOutput| {
-				println!("Added source {} ({}), {}", o.name, o.id, o.status);
+				println!(
+					"Added source {} ({}), {}",
+					printable(&o.name),
+					o.id,
+					o.status
+				);
 			});
 		}
 		SourcesCmd::Update(args) => {
@@ -202,7 +216,7 @@ pub async fn run(ctx: &Context, cmd: SourcesCmd) -> Result<()> {
 			};
 			let out: UpdateSourceOutput = execute_action!(ctx, input);
 			print_output!(ctx, &out, |o: &UpdateSourceOutput| {
-				println!("Updated source {} ({})", o.name, o.id);
+				println!("Updated source {} ({})", printable(&o.name), o.id);
 			});
 		}
 		SourcesCmd::Remove { source_id, yes } => {
@@ -232,10 +246,8 @@ pub async fn run(ctx: &Context, cmd: SourcesCmd) -> Result<()> {
 			let out: SourceConfig = execute_query!(ctx, GetSourceConfigInput { source_id });
 			print_output!(ctx, &out, |o: &SourceConfig| {
 				println!("Adapter: {}", o.adapter_id);
-				println!(
-					"{}",
-					serde_json::to_string_pretty(&o.config).unwrap_or_default()
-				);
+				let config = serde_json::to_string_pretty(&o.config).unwrap_or_default();
+				println!("{}", printable_lines(&config));
 				if !o.stored_secrets.is_empty() {
 					println!("Stored secrets: {}", o.stored_secrets.join(", "));
 				}
@@ -296,16 +308,17 @@ pub async fn run(ctx: &Context, cmd: SourcesCmd) -> Result<()> {
 
 fn print_source(s: &SourceInfo) {
 	println!(
-		"{}  {}  {} via {}, {} item(s), {}{}{}",
+		"{}  {}  {} via {}, {} item(s), {}{}{}{}",
 		s.id,
-		s.name,
-		s.data_type,
-		s.adapter_id,
+		printable(&s.name),
+		printable(&s.data_type),
+		printable(&s.adapter_id),
 		s.item_count,
 		s.status,
+		s.progress.map(describe_progress).unwrap_or_default(),
 		s.last_synced
 			.as_deref()
-			.map(|d| format!(", synced {d}"))
+			.map(|d| format!(", synced {}", printable(d)))
 			.unwrap_or_default(),
 		if s.stale {
 			", changes may be missing"
@@ -315,14 +328,29 @@ fn print_source(s: &SourceInfo) {
 	);
 }
 
+/// What `status` leaves out while a source syncs.
+fn describe_progress(progress: SourceSyncProgress) -> String {
+	match (progress.phase, progress.total) {
+		(SourceSyncPhase::Screening, Some(total)) => {
+			format!(" (checked {} of {total})", progress.done)
+		}
+		_ => String::new(),
+	}
+}
+
 fn print_item(item: &SourceItem) {
 	println!(
-		"{}  {}{}",
+		"{}  {}{}{}",
 		item.id,
-		item.title,
+		if item.quarantined {
+			"[quarantined] "
+		} else {
+			""
+		},
+		printable(&item.title),
 		item.date
 			.as_deref()
-			.map(|d| format!("  ({d})"))
+			.map(|d| format!("  ({})", printable(d)))
 			.unwrap_or_default()
 	);
 }
@@ -351,6 +379,22 @@ mod tests {
 		};
 		assert_eq!(args.config, serde_json::json!({}));
 		assert!(Cli::try_parse_from(["wing", "add", "mail"]).is_err());
+	}
+
+	#[test]
+	fn a_syncing_source_says_what_was_checked() {
+		let progress = |phase, total| {
+			describe_progress(SourceSyncProgress {
+				phase,
+				done: 40,
+				total,
+			})
+		};
+		assert_eq!(
+			progress(SourceSyncPhase::Screening, Some(90)),
+			" (checked 40 of 90)"
+		);
+		assert_eq!(progress(SourceSyncPhase::Importing, None), "");
 	}
 
 	#[test]

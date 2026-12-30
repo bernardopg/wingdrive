@@ -27,7 +27,7 @@ import { ExpandableSearchButton } from "../explorer/components/ExpandableSearchB
 import { SourcePathBar } from "../../components/Sources/SourcePathBar";
 import { SourceDataRow } from "../../components/Sources/SourceDataRow";
 import { useTranslation } from "../../i18n";
-import { SourceItemPanel, type PanelView } from "../../components/Sources/SourceItemPanel";
+import { SourceItemPanel, type OpenedFrom, type PanelView } from "../../components/Sources/SourceItemPanel";
 import { hasSearchableWord, sourceItemLink } from "../../components/Sources/sourceSearch";
 import {
 	savedSourceView,
@@ -41,9 +41,9 @@ const PAGE_SIZE = 100;
 /** Hits a search inside one source asks for. */
 const SEARCH_LIMIT = 200;
 
-/** State of a history entry opened from a related item: the title of the item it was opened from. */
+/** State of a history entry opened from a related item: the item it was opened from. */
 interface RelatedEntryState {
-	from: string;
+	from: OpenedFrom;
 }
 
 /** A row of the item list: a listed item, or a search hit with the text around its match. */
@@ -54,6 +54,7 @@ interface ItemRow {
 	preview?: string | null;
 	date?: string | null;
 	snippet?: string | null;
+	quarantined?: boolean;
 }
 
 export function SourceDetail() {
@@ -184,14 +185,14 @@ function SourceDetailView({ sourceId }: { sourceId: string }) {
 			{ replace: true, state: location.state },
 		);
 
-	const openRelated = (itemId: string, title: string, view: PanelView) => {
+	const openRelated = (itemId: string, from: OpenedFrom, view: PanelView) => {
 		saveSourceView(location.key, {
 			...view,
 			query: searchValue,
 			listTop: scrollRef.current?.scrollTop ?? 0,
 		});
 		navigate(sourceItemLink(sourceId, searchValue, itemId), {
-			state: { from: title } satisfies RelatedEntryState,
+			state: { from } satisfies RelatedEntryState,
 		});
 	};
 	const goBack = () => (openedFrom === undefined ? navigate("/sources") : navigate(-1));
@@ -323,10 +324,7 @@ function SourceDetailView({ sourceId }: { sourceId: string }) {
 							label={t("common.path")}
 							priority="high"
 						>
-							<SourcePathBar
-								sourceName={source.name}
-								itemCount={source.item_count}
-							/>
+							<SourcePathBar source={source} />
 						</TopBarItem>
 					</>
 				}
@@ -422,7 +420,9 @@ function SourceDetailView({ sourceId }: { sourceId: string }) {
 						<div className="text-ink-faint py-12 text-center text-sm">
 							{searchValue
 								? t("sources.noMatchingItems")
-								: t("sources.noItems")}
+								: source.status === "syncing"
+									? t("sources.importing")
+									: t("sources.noItems")}
 						</div>
 					)}
 
@@ -454,6 +454,7 @@ function SourceDetailView({ sourceId }: { sourceId: string }) {
 											subtitle={item.subtitle}
 											date={item.date}
 											snippet={item.snippet}
+											quarantined={item.quarantined}
 											selected={item.id === selectedId}
 											onSelect={() => selectItem(item.id)}
 										/>
@@ -479,7 +480,7 @@ function SourceDetailView({ sourceId }: { sourceId: string }) {
 					itemId={selectedId}
 					onClose={() => selectItem(null)}
 					onOpenRelated={openRelated}
-					back={openedFrom === undefined ? undefined : { title: openedFrom, onBack: goBack }}
+					back={openedFrom === undefined ? undefined : { ...openedFrom, onBack: goBack }}
 					restored={restored}
 					takeFocus={walked}
 				/>

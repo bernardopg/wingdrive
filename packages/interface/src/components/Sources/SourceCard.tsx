@@ -4,15 +4,13 @@ import { useAdapterIcons } from "../../hooks/useAdapterIcons";
 import { SourceTypeIcon } from "./SourceTypeIcon";
 import { SourceStatusBadge } from "./SourceStatusBadge";
 import type { SourceInfo } from "@wingdrive/ts-client";
-import { useTranslation } from "../../i18n";
-import { freshnessText } from "./sourceFreshness";
+import { freshnessText, itemCountText } from "./sourceFreshness";
 
 interface SourceCardProps {
 	source: SourceInfo;
 }
 
 export function SourceCard({ source }: SourceCardProps) {
-	const { t } = useTranslation("dialogs");
 	const navigate = useNavigate();
 	const { getIcon } = useAdapterIcons();
 
@@ -34,7 +32,7 @@ export function SourceCard({ source }: SourceCardProps) {
 
 			<div className="text-ink-faint flex items-center justify-between gap-3 text-xs">
 				<span className="shrink-0">
-					{t("sources.itemCount", { count: source.item_count, formattedCount: source.item_count.toLocaleString() })}
+					{itemCountText(source)}
 				</span>
 				<span className={clsx("min-w-0 text-right", source.stale && "text-status-warning")}>
 					{freshnessText(source)}

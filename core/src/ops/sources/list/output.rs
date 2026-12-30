@@ -16,7 +16,8 @@ pub struct SourceInfo {
 	pub data_type: String,
 	/// Adapter ID
 	pub adapter_id: String,
-	/// Number of items
+	/// Items that the source's list shows. Records of other models, such as the comments of an
+	/// issue, are not counted. Follows an import while it runs.
 	pub item_count: i64,
 	/// When the last sync that finished without an error ended; a failed one does not move it
 	pub last_synced: Option<String>,
@@ -24,6 +25,41 @@ pub struct SourceInfo {
 	pub status: String,
 	/// The last sync failed or none ever finished, so changes may be missing
 	pub stale: bool,
+	/// What the sync that runs now is doing
+	pub progress: Option<SourceSyncProgress>,
+}
+
+/// The part of a sync that runs
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceSyncPhase {
+	/// The adapter reads its service and the source stores what it prints
+	Importing,
+	/// The safety screening reads the stored records, which then become searchable
+	Screening,
+}
+
+/// How far a sync is
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+pub struct SourceSyncProgress {
+	pub phase: SourceSyncPhase,
+	/// Items the source holds while it imports, records checked while it screens
+	pub done: u32,
+	/// Records to check. Nobody knows how many an import will bring
+	pub total: Option<u32>,
+}
+
+impl From<wing_archive::SyncProgress> for SourceSyncProgress {
+	fn from(progress: wing_archive::SyncProgress) -> Self {
+		Self {
+			phase: match progress.phase {
+				wing_archive::SyncPhase::Importing => SourceSyncPhase::Importing,
+				wing_archive::SyncPhase::Screening => SourceSyncPhase::Screening,
+			},
+			done: progress.done as u32,
+			total: progress.total.map(|total| total as u32),
+		}
+	}
 }
 
 impl TryFrom<wing_archive::SourceInfo> for SourceInfo {
@@ -41,6 +77,7 @@ impl TryFrom<wing_archive::SourceInfo> for SourceInfo {
 			item_count: source.item_count,
 			last_synced: source.last_synced,
 			status: source.status,
+			progress: source.progress.map(Into::into),
 		})
 	}
 }

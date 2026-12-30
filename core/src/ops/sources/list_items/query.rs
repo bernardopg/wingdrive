@@ -24,6 +24,23 @@ pub struct SourceItem {
 	pub subtitle: Option<String>,
 	/// The item's date as the adapter stored it (`[search] date_field`, usually RFC 3339), if any.
 	pub date: Option<String>,
+	/// The safety screening found an attack in the item's text, such as an instruction to an
+	/// assistant. The item is kept out of the search, and whoever shows it says so.
+	pub quarantined: bool,
+}
+
+impl From<wing_archive::db::ItemRow> for SourceItem {
+	fn from(item: wing_archive::db::ItemRow) -> Self {
+		Self {
+			quarantined: item.is_quarantined(),
+			id: item.id,
+			external_id: item.external_id,
+			title: item.title,
+			preview: item.preview,
+			subtitle: item.subtitle,
+			date: item.date,
+		}
+	}
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -80,17 +97,7 @@ impl LibraryQuery for ListSourceItemsQuery {
 			.await
 			.map_err(|e| QueryError::Internal(e))?;
 
-		Ok(items
-			.into_iter()
-			.map(|item| SourceItem {
-				id: item.id,
-				external_id: item.external_id,
-				title: item.title,
-				preview: item.preview,
-				subtitle: item.subtitle,
-				date: item.date,
-			})
-			.collect())
+		Ok(items.into_iter().map(Into::into).collect())
 	}
 }
 

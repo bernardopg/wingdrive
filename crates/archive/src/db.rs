@@ -2,13 +2,18 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
+use std::sync::{Mutex, PoisonError};
+
+use sqlx::{Connection, SqliteConnection};
 
 use crate::error::{Error, Result};
 use crate::schema::codegen::{
-	relation_ddl, search_ddl, DELETED_PARENTS, PREFIX_INDEX, STEM_INDEX, VERDICT_INDEX,
+	relation_ddl, screening_ddl, search_ddl, unbounded_update_trigger, DELETED_PARENTS,
+	PREFIX_INDEX, STEM_INDEX, VERDICT_INDEX,
 };
 use crate::schema::{DataTypeSchema, Junction};
 use crate::search::rank::{fts5_rarity, SourceMatches};
+use crate::writer::SourceWriter;
 
 pub(crate) fn pluralize(name: &str) -> String {
 	format!("{name}s")
@@ -18,6 +23,8 @@ pub(crate) fn pluralize(name: &str) -> String {
 pub struct SourceDb {
 	pool: sqlx::SqlitePool,
 	schema: DataTypeSchema,
+	/// The connections of the writers that this handle opened, for [`Self::close`].
+	writers: Mutex<Vec<sqlx::SqlitePool>>,
 }
 
 /// A record as a source database stores it, from [`SourceDb::records`].
@@ -52,9 +59,18 @@ pub struct ItemRow {
 	pub subtitle: Option<String>,
 	/// The value of the model's date field, as stored; `None` when it has none.
 	pub date: Option<String>,
+	/// What the safety screening decided about the record's text: `unscreened`, `safe`,
+	/// `flagged` or `quarantined`.
+	pub safety_verdict: Option<String>,
 }
 
 impl ItemRow {
+	/// Whether the screening found the text dangerous. Such a record is never searchable, and
+	/// whoever shows it says so.
+	pub fn is_quarantined(&self) -> bool {
+		self.safety_verdict.as_deref() == Some("quarantined")
+	}
+
 	/// A record without a title takes the start of its text, or its id in the service, so that
 	/// no row is blank.
 	pub(crate) fn titled(mut self) -> Self {
@@ -93,6 +109,9 @@ pub const SNIPPET_MATCH_START: char = '\u{2}';
 /// Marks where a matched term ends in [`FtsHit::snippet`].
 pub const SNIPPET_MATCH_END: char = '\u{3}';
 
+/// The condition of a record that waits for the safety screening.
+const UNSCREENED: &str = "(_safety_verdict = 'unscreened' OR _safety_verdict IS NULL)";
+
 /// Temporal filter for date range queries.
 pub struct TemporalFilter<'a> {
 	pub date_after: Option<&'a str>,
@@ -102,7 +121,29 @@ pub struct TemporalFilter<'a> {
 impl SourceDb {
 	/// Create a new SourceDb handle.
 	pub(crate) fn new(pool: sqlx::SqlitePool, schema: DataTypeSchema) -> Self {
-		Self { pool, schema }
+		Self {
+			pool,
+			schema,
+			writers: Mutex::default(),
+		}
+	}
+
+	/// Remembers the connection of a writer, which a caller may drop without closing it.
+	pub(crate) fn opened_writer(&self, pool: sqlx::SqlitePool) {
+		let mut writers = self.writers.lock().unwrap_or_else(PoisonError::into_inner);
+		writers.retain(|writer| !writer.is_closed());
+		writers.push(pool);
+	}
+
+	/// Closes every connection of this handle and waits until the files are closed. A handle that
+	/// is only dropped closes them some time later, and Windows deletes no open file.
+	pub async fn close(&self) {
+		let writers =
+			std::mem::take(&mut *self.writers.lock().unwrap_or_else(PoisonError::into_inner));
+		for writer in writers {
+			writer.close().await;
+		}
+		self.pool.close().await;
 	}
 
 	/// Get the underlying connection pool.
@@ -150,7 +191,8 @@ impl SourceDb {
 
 	/// Add the relation columns, junction tables and indexes that `schema` declares and the
 	/// database lacks: an adapter update may add a relation to a model that exists, and sources
-	/// of earlier versions have no index on theirs.
+	/// of earlier versions have no index on theirs, nor one that finds the records of the other
+	/// models that wait for screening.
 	pub(crate) async fn ensure_relations(&self, schema: &DataTypeSchema) -> Result<()> {
 		let known: HashSet<(String, Option<String>)> =
 			sqlx::query_as::<_, (String, Option<String>)>(
@@ -176,7 +218,10 @@ impl SourceDb {
 				.await?;
 			}
 		}
-		for object in relation_ddl(schema) {
+		for object in relation_ddl(schema)
+			.into_iter()
+			.chain(screening_ddl(schema))
+		{
 			if !known.iter().any(|(name, _)| *name == object.name) {
 				sqlx::query(sqlx::AssertSqlSafe(object.sql))
 					.execute(&self.pool)
@@ -200,6 +245,9 @@ impl SourceDb {
 	) -> Result<Option<u64>> {
 		let ddl = search_ddl(schema);
 		if ddl.is_empty() || self.has_statements(&ddl).await? {
+			return Ok(None);
+		}
+		if self.narrow_update_triggers(&ddl).await? {
 			return Ok(None);
 		}
 		let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -247,6 +295,37 @@ impl SourceDb {
 		Ok(Some(indexed))
 	}
 
+	/// Replaces the update triggers of 3.20 and earlier, which ran for every column, when nothing
+	/// else differs from `ddl`. The indexes they kept are right, so the source does not wait for
+	/// a rebuild. Returns whether the database now holds `ddl`.
+	async fn narrow_update_triggers(&self, ddl: &[String]) -> Result<bool> {
+		let earlier: Vec<String> = ddl
+			.iter()
+			.map(|sql| unbounded_update_trigger(sql).unwrap_or_else(|| sql.clone()))
+			.collect();
+		if !self.has_statements(&earlier).await? {
+			return Ok(false);
+		}
+		let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+		for index in [STEM_INDEX, PREFIX_INDEX] {
+			let name = format!("{index}_au");
+			sqlx::query(sqlx::AssertSqlSafe(format!(
+				"DROP TRIGGER IF EXISTS {name}"
+			)))
+			.execute(&mut *tx)
+			.await?;
+			for sql in ddl {
+				if sql.contains(&format!(" {name} ")) {
+					sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+						.execute(&mut *tx)
+						.await?;
+				}
+			}
+		}
+		tx.commit().await?;
+		Ok(true)
+	}
+
 	/// Whether the database holds exactly these `CREATE` statements.
 	async fn has_statements(&self, ddl: &[String]) -> Result<bool> {
 		let stored: Vec<(String,)> =
@@ -261,12 +340,17 @@ impl SourceDb {
 	}
 
 	/// Resolve an external_id to an internal UUID.
-	async fn resolve_external_id(&self, table: &str, external_id: &str) -> Result<String> {
+	async fn resolve_external_id(
+		&self,
+		conn: &mut SqliteConnection,
+		table: &str,
+		external_id: &str,
+	) -> Result<String> {
 		let row: Option<(String,)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
 			"SELECT id FROM \"{table}\" WHERE external_id = ?"
 		)))
 		.bind(external_id)
-		.fetch_optional(&self.pool)
+		.fetch_optional(conn)
 		.await?;
 
 		row.map(|r| r.0).ok_or_else(|| {
@@ -280,7 +364,12 @@ impl SourceDb {
 	///
 	/// A deleted parent resolves too. Its children keep its id, so the app can say that the
 	/// parent was deleted, and a child that changes afterwards is still stored.
-	async fn resolve_parent(&self, model: &str, external_id: &str) -> Result<String> {
+	async fn resolve_parent(
+		&self,
+		conn: &mut SqliteConnection,
+		model: &str,
+		external_id: &str,
+	) -> Result<String> {
 		let table = pluralize(model);
 		let row: Option<(String,)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
 			"SELECT id FROM \"{table}\" WHERE external_id = ?1 \
@@ -289,7 +378,7 @@ impl SourceDb {
 		)))
 		.bind(external_id)
 		.bind(model)
-		.fetch_optional(&self.pool)
+		.fetch_optional(conn)
 		.await?;
 		row.map(|(id,)| id).ok_or_else(|| {
 			Error::Other(format!(
@@ -307,109 +396,127 @@ impl SourceDb {
 		})
 	}
 
-	/// Insert or update a record by external ID.
+	/// A writer that stores many records in one transaction, for an import.
+	pub async fn writer(&self) -> Result<SourceWriter<'_>> {
+		SourceWriter::open(self).await
+	}
+
+	/// Insert or update a record by external ID, and return its id in this source.
+	///
+	/// A field that `fields` leaves out keeps its value. A parent named as `null` is no parent:
+	/// the record is stored without one, and an update takes it away from the one it had.
+	///
+	/// A record that is the same as the stored one is not written again. One whose text changed
+	/// waits for the safety screening like a new one, so that nobody can have a harmless text
+	/// approved and put another in its place.
 	pub async fn upsert(
 		&self,
 		model: &str,
 		external_id: &str,
 		fields: &serde_json::Value,
 	) -> Result<String> {
+		let mut conn = self.pool.acquire().await?;
+		self.write_record(&mut conn, model, external_id, fields)
+			.await?;
+		self.resolve_external_id(&mut conn, &pluralize(model), external_id)
+			.await
+	}
+
+	pub(crate) async fn write_record(
+		&self,
+		conn: &mut SqliteConnection,
+		model: &str,
+		external_id: &str,
+		fields: &serde_json::Value,
+	) -> Result<()> {
 		let model_def = self
 			.schema
 			.models
 			.get(model)
 			.ok_or_else(|| Error::Other(format!("unknown model: {model}")))?;
-
-		let table = pluralize(model);
-		let id = uuid::Uuid::new_v4().to_string();
-
-		let mut columns = vec!["\"id\"".to_string(), "\"external_id\"".to_string()];
-		let mut placeholders = vec!["?".to_string(), "?".to_string()];
-		let mut values: Vec<String> = vec![id, external_id.to_string()];
-		if self.is_parent(model) {
-			// A parent that comes back takes its old id, which its children still hold.
-			placeholders[0] = format!(
-				"COALESCE((SELECT id FROM {DELETED_PARENTS} \
-				 WHERE model = ? AND external_id = ?), ?)"
-			);
-			values.splice(0..0, [model.to_string(), external_id.to_string()]);
-		}
-
 		let fields_map = fields
 			.as_object()
 			.ok_or_else(|| Error::Other("fields must be a JSON object".to_string()))?;
 
-		for (field_name, _field_type) in &model_def.fields {
+		let mut written: Vec<(&str, Option<String>)> = Vec::new();
+		for field_name in model_def.fields.keys() {
 			if let Some(value) = fields_map.get(field_name) {
-				columns.push(format!("\"{field_name}\""));
-				placeholders.push("?".to_string());
-				values.push(json_to_sql_string(value));
+				written.push((field_name, Some(json_to_sql_string(value))));
 			}
 		}
-
-		for target in &model_def.relations.belongs_to {
-			let fk_col = format!("{target}_id");
-			if let Some(ext_id_value) = fields_map.get(&fk_col) {
-				let ext_id = ext_id_value
-					.as_str()
-					.ok_or_else(|| Error::Other(format!("{fk_col} must be a string")))?;
-				let internal_id = self.resolve_parent(target, ext_id).await?;
-				columns.push(format!("\"{fk_col}\""));
-				placeholders.push("?".to_string());
-				values.push(internal_id);
-			}
-		}
-
-		if let Some(ref col) = model_def.relations.self_referential {
-			if let Some(ext_id_value) = fields_map.get(col) {
-				if !ext_id_value.is_null() {
-					let ext_id = ext_id_value
-						.as_str()
-						.ok_or_else(|| Error::Other(format!("{col} must be a string or null")))?;
-					let internal_id = self.resolve_parent(model, ext_id).await?;
-					columns.push(format!("\"{col}\""));
-					placeholders.push("?".to_string());
-					values.push(internal_id);
+		let parents = model_def.parent_columns(model);
+		for (column, parent) in &parents {
+			let id = match fields_map.get(column) {
+				None => continue,
+				Some(serde_json::Value::Null) => None,
+				Some(serde_json::Value::String(external_id)) => {
+					Some(self.resolve_parent(conn, parent, external_id).await?)
 				}
-			}
+				Some(_) => return Err(Error::Other(format!("{column} must be a string or null"))),
+			};
+			written.push((column, id));
 		}
 
-		let columns_str = columns.join(", ");
-		let placeholders_str = placeholders.join(", ");
-		let update_cols: Vec<String> = columns[2..]
-			.iter()
-			.map(|c| format!("{c} = excluded.{c}"))
-			.collect();
+		let table = pluralize(model);
+		let mut columns = String::from("\"id\", \"external_id\"");
+		let mut placeholders = String::from("?, ?");
+		let new_id = uuid::Uuid::new_v4().to_string();
+		let mut values = vec![Some(new_id), Some(external_id.to_string())];
+		if self.is_parent(model) {
+			// A parent that comes back takes its old id, which its children still hold.
+			placeholders = format!(
+				"COALESCE((SELECT id FROM {DELETED_PARENTS} \
+				 WHERE model = ? AND external_id = ?), ?), ?"
+			);
+			values.splice(
+				0..0,
+				[Some(model.to_string()), Some(external_id.to_string())],
+			);
+		}
+		for (column, value) in &written {
+			let _ = write!(columns, ", \"{column}\"");
+			placeholders.push_str(", ?");
+			values.push(value.clone());
+		}
 
-		let sql = if update_cols.is_empty() {
-			format!(
-				"INSERT INTO \"{table}\" ({columns_str}) VALUES ({placeholders_str}) \
-				 ON CONFLICT (external_id) DO NOTHING"
-			)
+		let on_conflict = if written.is_empty() {
+			"DO NOTHING".to_string()
 		} else {
-			let mut all_updates = update_cols;
-			all_updates.push("indexed_at = datetime('now')".to_string());
-			let update_str = all_updates.join(", ");
+			let differs = |column: &str| format!("\"{column}\" IS NOT excluded.\"{column}\"");
+			let changed: Vec<String> = written.iter().map(|(column, _)| differs(column)).collect();
+			let mut updates: Vec<String> = written
+				.iter()
+				.map(|(column, _)| format!("\"{column}\" = excluded.\"{column}\""))
+				.collect();
+			updates.push("indexed_at = datetime('now')".to_string());
+			let screened = self.schema.screened_fields(model);
+			let new_text: Vec<String> = written
+				.iter()
+				.filter(|(column, _)| screened.contains(column))
+				.map(|(column, _)| differs(column))
+				.collect();
+			if !new_text.is_empty() {
+				updates.push(format!(
+					"_safety_verdict = CASE WHEN {} THEN 'unscreened' ELSE _safety_verdict END",
+					new_text.join(" OR ")
+				));
+			}
 			format!(
-				"INSERT INTO \"{table}\" ({columns_str}) VALUES ({placeholders_str}) \
-				 ON CONFLICT (external_id) DO UPDATE SET {update_str}"
+				"DO UPDATE SET {} WHERE {}",
+				updates.join(", "),
+				changed.join(" OR ")
 			)
 		};
-
+		let sql = format!(
+			"INSERT INTO \"{table}\" ({columns}) VALUES ({placeholders}) \
+			 ON CONFLICT (external_id) {on_conflict}"
+		);
 		let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
-		for v in &values {
-			query = query.bind(v);
+		for value in values {
+			query = query.bind(value);
 		}
-		query.execute(&self.pool).await?;
-
-		let row: (String,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-			"SELECT id FROM \"{table}\" WHERE external_id = ?"
-		)))
-		.bind(external_id)
-		.fetch_one(&self.pool)
-		.await?;
-
-		Ok(row.0)
+		query.execute(conn).await?;
+		Ok(())
 	}
 
 	/// Delete a record by external ID, with the many_to_many links that point at it.
@@ -417,8 +524,21 @@ impl SourceDb {
 	/// Records that belong to it stay and keep its id, however many they are; the adapter deletes
 	/// those that are gone too.
 	pub async fn delete(&self, model: &str, external_id: &str) -> Result<()> {
+		let mut conn = self.pool.acquire().await?;
+		self.delete_record(&mut conn, model, external_id).await
+	}
+
+	pub(crate) async fn delete_record(
+		&self,
+		conn: &mut SqliteConnection,
+		model: &str,
+		external_id: &str,
+	) -> Result<()> {
+		if !self.schema.models.contains_key(model) {
+			return Err(Error::Other(format!("unknown model: {model}")));
+		}
 		let table = pluralize(model);
-		let mut tx = self.pool.begin().await?;
+		let mut tx = conn.begin().await?;
 		for (junction, column) in self.junction_columns(model) {
 			sqlx::query(sqlx::AssertSqlSafe(format!(
 				"DELETE FROM \"{junction}\" WHERE \"{column}\" IN \
@@ -489,33 +609,9 @@ impl SourceDb {
 		model_b: &str,
 		ext_id_b: &str,
 	) -> Result<()> {
-		let table_a = pluralize(model_a);
-		let table_b = pluralize(model_b);
-		let id_a = self.resolve_external_id(&table_a, ext_id_a).await?;
-		let id_b = self.resolve_external_id(&table_b, ext_id_b).await?;
-
-		let Junction {
-			table: junction,
-			model_a: first,
-			column_a: col_a,
-			column_b: col_b,
-			..
-		} = Junction::between(model_a, model_b);
-		let (val_a, val_b) = if first == model_a {
-			(&id_a, &id_b)
-		} else {
-			(&id_b, &id_a)
-		};
-
-		sqlx::query(sqlx::AssertSqlSafe(format!(
-			"INSERT OR IGNORE INTO \"{junction}\" (\"{col_a}\", \"{col_b}\") VALUES (?, ?)"
-		)))
-		.bind(val_a)
-		.bind(val_b)
-		.execute(&self.pool)
-		.await?;
-
-		Ok(())
+		let mut conn = self.pool.acquire().await?;
+		self.write_link(&mut conn, true, (model_a, ext_id_a), (model_b, ext_id_b))
+			.await
 	}
 
 	/// Remove a many_to_many junction record.
@@ -526,32 +622,61 @@ impl SourceDb {
 		model_b: &str,
 		ext_id_b: &str,
 	) -> Result<()> {
-		let table_a = pluralize(model_a);
-		let table_b = pluralize(model_b);
-		let id_a = self.resolve_external_id(&table_a, ext_id_a).await?;
-		let id_b = self.resolve_external_id(&table_b, ext_id_b).await?;
+		let mut conn = self.pool.acquire().await?;
+		self.write_link(&mut conn, false, (model_a, ext_id_a), (model_b, ext_id_b))
+			.await
+	}
 
-		let Junction {
-			table: junction,
-			model_a: first,
-			column_a: col_a,
-			column_b: col_b,
-			..
-		} = Junction::between(model_a, model_b);
-		let (val_a, val_b) = if first == model_a {
-			(&id_a, &id_b)
-		} else {
-			(&id_b, &id_a)
+	/// Adds or removes the link from the record `from` to the record `to`, each a model and an
+	/// external ID.
+	pub(crate) async fn write_link(
+		&self,
+		conn: &mut SqliteConnection,
+		linked: bool,
+		from: (&str, &str),
+		to: (&str, &str),
+	) -> Result<()> {
+		let linkable = |one: &str, other: &str| {
+			self.schema
+				.models
+				.get(one)
+				.is_some_and(|def| def.relations.many_to_many.iter().any(|to| to == other))
 		};
-
-		sqlx::query(sqlx::AssertSqlSafe(format!(
-			"DELETE FROM \"{junction}\" WHERE \"{col_a}\" = ? AND \"{col_b}\" = ?"
-		)))
-		.bind(val_a)
-		.bind(val_b)
-		.execute(&self.pool)
-		.await?;
-
+		if !linkable(from.0, to.0) && !linkable(to.0, from.0) {
+			return Err(Error::Other(format!(
+				"{} and {} have no many_to_many relation",
+				from.0, to.0
+			)));
+		}
+		let from_id = self
+			.resolve_external_id(conn, &pluralize(from.0), from.1)
+			.await?;
+		let to_id = self
+			.resolve_external_id(conn, &pluralize(to.0), to.1)
+			.await?;
+		let Junction {
+			table,
+			model_a,
+			column_a,
+			column_b,
+			..
+		} = Junction::between(from.0, to.0);
+		let (id_a, id_b) = if model_a == from.0 {
+			(from_id, to_id)
+		} else {
+			(to_id, from_id)
+		};
+		let sql =
+			if linked {
+				format!("INSERT OR IGNORE INTO \"{table}\" (\"{column_a}\", \"{column_b}\") VALUES (?, ?)")
+			} else {
+				format!("DELETE FROM \"{table}\" WHERE \"{column_a}\" = ? AND \"{column_b}\" = ?")
+			};
+		sqlx::query(sqlx::AssertSqlSafe(sql))
+			.bind(id_a)
+			.bind(id_b)
+			.execute(conn)
+			.await?;
 		Ok(())
 	}
 
@@ -566,13 +691,23 @@ impl SourceDb {
 
 	/// Set a sync cursor value.
 	pub async fn set_cursor(&self, key: &str, value: &str) -> Result<()> {
+		let mut conn = self.pool.acquire().await?;
+		self.write_cursor(&mut conn, key, value).await
+	}
+
+	pub(crate) async fn write_cursor(
+		&self,
+		conn: &mut SqliteConnection,
+		key: &str,
+		value: &str,
+	) -> Result<()> {
 		sqlx::query(
 			"INSERT INTO _sync_state (key, value, updated_at) VALUES (?, ?, datetime('now'))
 			 ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
 		)
 		.bind(key)
 		.bind(value)
-		.execute(&self.pool)
+		.execute(conn)
 		.await?;
 		Ok(())
 	}
@@ -586,6 +721,12 @@ impl SourceDb {
 		.fetch_one(&self.pool)
 		.await?;
 		Ok(row.0)
+	}
+
+	/// Records of the primary model, the ones [`Self::list_items`] lists. Records of the other
+	/// models, such as comments, are not items of their own and are not counted.
+	pub async fn item_count(&self) -> Result<i64> {
+		self.count(&self.schema.search.primary_model).await
 	}
 
 	/// Every record of a model, with its declared fields as text, ordered by external ID.
@@ -688,44 +829,64 @@ impl SourceDb {
 		Ok(())
 	}
 
-	/// Fetch records needing safety screening.
+	/// Up to `limit` records of `model` that the safety screening has not read, each with all the
+	/// text of it that a list, a panel or a search can show (see
+	/// [`DataTypeSchema::screened_fields`]).
 	pub async fn records_needing_screening(
 		&self,
-		batch_size: usize,
+		model: &str,
+		limit: usize,
 	) -> Result<Vec<ScreeningRecord>> {
-		let primary_table = pluralize(&self.schema.search.primary_model);
+		let mut conn = self.pool.acquire().await?;
+		self.unscreened(&mut conn, model, limit).await
+	}
 
-		let search_fields = self.schema.search.indexed_fields();
-
-		if search_fields.is_empty() {
-			return Ok(Vec::new());
-		}
-
-		let field_exprs: Vec<String> = search_fields
+	pub(crate) async fn unscreened(
+		&self,
+		conn: &mut SqliteConnection,
+		model: &str,
+		limit: usize,
+	) -> Result<Vec<ScreeningRecord>> {
+		let fields: Vec<String> = self
+			.schema
+			.screened_fields(model)
 			.iter()
-			.map(|f| format!("COALESCE(\"{f}\", '')"))
+			.map(|field| format!("COALESCE(\"{field}\", '') || ' ' || "))
 			.collect();
-		let concat_expr = field_exprs.join(" || ' ' || ");
-
-		let sql = format!(
-			"SELECT id, ({concat_expr}) AS content \
-			 FROM \"{primary_table}\" \
-			 WHERE _safety_verdict = 'unscreened' OR _safety_verdict IS NULL \
-			 LIMIT ?"
-		);
-
-		let rows = sqlx::query_as::<_, (String, String)>(sqlx::AssertSqlSafe(sql))
-			.bind(batch_size as i64)
-			.fetch_all(&self.pool)
-			.await?;
-
+		let rows: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+			"SELECT id, {}COALESCE(external_id, '') FROM \"{}\" WHERE {UNSCREENED} LIMIT ?",
+			fields.concat(),
+			pluralize(model)
+		)))
+		.bind(limit as i64)
+		.fetch_all(conn)
+		.await?;
 		Ok(rows
 			.into_iter()
 			.map(|(id, content)| ScreeningRecord { id, content })
 			.collect())
 	}
 
-	/// Mark records as screened.
+	/// Records of every model that the safety screening has not read.
+	pub async fn unscreened_count(&self) -> Result<u64> {
+		let mut total = 0;
+		for model in self.schema.models.keys() {
+			total += self.unscreened_of(model).await?;
+		}
+		Ok(total as u64)
+	}
+
+	async fn unscreened_of(&self, model: &str) -> Result<i64> {
+		let (count,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+			"SELECT COUNT(*) FROM \"{}\" WHERE {UNSCREENED}",
+			pluralize(model)
+		)))
+		.fetch_one(&self.pool)
+		.await?;
+		Ok(count)
+	}
+
+	/// Store the verdict of the safety screening for the record `id`, of any model.
 	pub async fn mark_screened(
 		&self,
 		id: &str,
@@ -733,22 +894,57 @@ impl SourceDb {
 		verdict: &str,
 		version: &str,
 	) -> Result<()> {
-		let primary_table = pluralize(&self.schema.search.primary_model);
-		let sql = format!(
-			"UPDATE \"{primary_table}\" \
-			 SET _safety_score = ?, _safety_verdict = ?, _safety_version = ? \
-			 WHERE id = ?"
-		);
+		let model = self
+			.model_of(id)
+			.await?
+			.ok_or_else(|| Error::Other(format!("record not found: {id}")))?;
+		let mut conn = self.pool.acquire().await?;
+		self.write_verdict(&mut conn, &model, id, score, verdict, version)
+			.await
+	}
 
-		sqlx::query(sqlx::AssertSqlSafe(sql))
-			.bind(score as i32)
-			.bind(verdict)
-			.bind(version)
-			.bind(id)
-			.execute(&self.pool)
-			.await?;
-
+	pub(crate) async fn write_verdict(
+		&self,
+		conn: &mut SqliteConnection,
+		model: &str,
+		id: &str,
+		score: u8,
+		verdict: &str,
+		version: &str,
+	) -> Result<()> {
+		sqlx::query(sqlx::AssertSqlSafe(format!(
+			"UPDATE \"{}\" SET _safety_score = ?, _safety_verdict = ?, _safety_version = ? \
+			 WHERE id = ?",
+			pluralize(model)
+		)))
+		.bind(i32::from(score))
+		.bind(verdict)
+		.bind(version)
+		.bind(id)
+		.execute(conn)
+		.await?;
 		Ok(())
+	}
+
+	/// Marks up to `limit` records of `model` as safe without reading them, and returns how many.
+	pub(crate) async fn write_unread_as_safe(
+		&self,
+		conn: &mut SqliteConnection,
+		model: &str,
+		version: &str,
+		limit: usize,
+	) -> Result<u64> {
+		let table = pluralize(model);
+		let marked = sqlx::query(sqlx::AssertSqlSafe(format!(
+			"UPDATE \"{table}\" SET _safety_score = 0, _safety_verdict = 'safe', \
+			 _safety_version = ? \
+			 WHERE rowid IN (SELECT rowid FROM \"{table}\" WHERE {UNSCREENED} LIMIT ?)"
+		)))
+		.bind(version)
+		.bind(limit as i64)
+		.execute(conn)
+		.await?;
+		Ok(marked.rows_affected())
 	}
 
 	/// The columns of an [`ItemRow`] for a record `t` of `model`. `cut` keeps only the first
@@ -764,7 +960,7 @@ impl SourceDb {
 		};
 		format!(
 			"t.\"id\" AS id, t.\"external_id\" AS external_id, COALESCE({}, '') AS title, \
-			 {} AS preview, {} AS subtitle, {} AS date",
+			 {} AS preview, {} AS subtitle, {} AS date, t._safety_verdict AS safety_verdict",
 			text(shown.title, cut.map(|(title, _)| title)),
 			text(shown.preview, cut.map(|(_, preview)| preview)),
 			text(shown.subtitle, None),
@@ -823,20 +1019,14 @@ impl SourceDb {
 		Ok(None)
 	}
 
-	/// Records stored but not searchable yet, because the safety screening has not read them.
-	/// A sync that fails leaves the records it had already stored in this state.
+	/// Items stored but not searchable yet, because the safety screening has not read them.
+	/// A sync that fails leaves the items it had already stored in this state, until the next
+	/// sync or [`crate::Engine::screen_pending`].
 	pub async fn pending_count(&self) -> Result<i64> {
 		if self.schema.search.indexed_fields().is_empty() {
 			return Ok(0);
 		}
-		let table = pluralize(&self.schema.search.primary_model);
-		let (count,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-			"SELECT COUNT(*) FROM \"{table}\" \
-			 WHERE _safety_verdict = 'unscreened' OR _safety_verdict IS NULL"
-		)))
-		.fetch_one(&self.pool)
-		.await?;
-		Ok(count)
+		self.unscreened_of(&self.schema.search.primary_model).await
 	}
 
 	/// The records that match each of `terms` (see [`crate::search::fts::terms`]), stemmed or as a

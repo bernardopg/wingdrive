@@ -188,6 +188,70 @@ fn library_list_json_is_valid_and_instance_reaches_isolated_rpc() {
 	assert_eq!(value[0]["id"], "550e8400-e29b-41d4-a716-446655440000");
 }
 
+/// A service may put an escape sequence in a title to change the window or hide a line. People
+/// see that something is there, and a program that reads JSON gets the text as it is.
+#[test]
+fn text_of_a_source_cannot_command_the_terminal() {
+	use serde_json::{json, Value};
+	const LIBRARY: &str = "550e8400-e29b-41d4-a716-446655440000";
+	let evil = "\u{1b}]0;owned\u{7}Plan\u{1b}[8m\u{9b}2K\r\u{202e}";
+	let item = json!({"id": "i1", "external_id": evil, "title": evil, "subtitle": evil,
+		"preview": format!("first {evil}\nsecond"), "date": evil, "quarantined": true});
+	let source = json!({"id": LIBRARY, "name": evil, "data_type": "mail", "adapter_id": "mail",
+		"item_count": 1, "last_synced": null, "status": "idle", "stale": true, "progress": null});
+	let hit = json!({"id": "i1", "external_id": evil, "title": evil, "subtitle": null,
+		"preview": null, "snippet": format!("the \u{2}Plan\u{3} {evil}"), "date": null,
+		"source_id": LIBRARY, "source_name": evil, "adapter_id": "mail", "data_type": "mail",
+		"flagged": false});
+	let found = json!({"hits": [hit], "sources": [
+		{"source": source, "match_count": 1, "pending_count": 0, "failed": false}]});
+	let config = json!({"adapter_id": "mail", "config": {"folder": evil}, "stored_secrets": []});
+	for (args, method, answer) in [
+		(vec!["list"], "query:sources.list", json!([source])),
+		(vec!["show", LIBRARY], "query:sources.get", source.clone()),
+		(
+			vec!["items", LIBRARY],
+			"query:sources.list_items",
+			json!([item]),
+		),
+		(
+			vec!["item", LIBRARY, "i1"],
+			"query:sources.get_item",
+			item.clone(),
+		),
+		(vec!["search", "plan"], "query:sources.search", found),
+		(vec!["config", LIBRARY], "query:sources.config", config),
+	] {
+		for format in ["human", "json"] {
+			let libraries = json!([{"id": LIBRARY, "name": "Home", "path": "home", "stats": null}]);
+			let (instance, dir, server) = json_rpc_fixture(
+				&["query:libraries.list", method],
+				vec![libraries, answer.clone()],
+			);
+			let data_dir = dir.path().to_str().unwrap();
+			let mut all = vec!["--data-dir", data_dir, "--instance", &instance];
+			all.extend(["--format", format, "sources"]);
+			all.extend(&args);
+			let out = run(&all);
+			server.join().unwrap();
+			assert!(out.status.success(), "{args:?}: {out:?}");
+			let text = String::from_utf8(out.stdout).unwrap();
+			if format == "json" {
+				let printed: Value = serde_json::from_str(&text).unwrap();
+				assert_eq!(printed, answer, "{args:?}");
+				continue;
+			}
+			let commands = |c: char| (c.is_control() && c != '\n') || c == '\u{202e}';
+			assert!(!text.contains(commands), "{args:?}: {text:?}");
+			assert!(text.contains("Plan"), "{args:?}: {text:?}");
+			assert!(
+				text.contains('�') || args[0] == "config",
+				"{args:?}: {text:?}"
+			);
+		}
+	}
+}
+
 /// A `wing` whose stdout is a pipe that nobody reads any more.
 fn run_into_closed_pipe(args: &[&str]) -> Output {
 	let (reader, writer) = std::io::pipe().unwrap();
