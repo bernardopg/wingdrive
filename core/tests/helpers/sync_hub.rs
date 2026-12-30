@@ -19,7 +19,10 @@ use std::{
 
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, ModelTrait, QueryFilter, Set};
 use tempfile::TempDir;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::{
+	io::{AsyncReadExt, AsyncWriteExt},
+	sync::Notify,
+};
 use uuid::Uuid;
 use wing_core::{
 	config::AppConfig,
@@ -98,6 +101,16 @@ pub struct Hub {
 	pub page: Mutex<Option<usize>>,
 	/// Answers that still arrive before every connection breaks
 	pub answers_left: Mutex<Option<usize>>,
+	/// Stops the next request for the records of a model
+	pub hold: Mutex<Option<Hold>>,
+}
+
+/// Holds one request back, so that a case can do something at that moment.
+#[derive(Clone)]
+pub struct Hold {
+	pub model: &'static str,
+	pub reached: Arc<Notify>,
+	pub release: Arc<Notify>,
 }
 
 impl Hub {
@@ -254,6 +267,16 @@ impl NetworkTransport for Link {
 		target: Uuid,
 		request: SyncMessage,
 	) -> anyhow::Result<SyncMessage> {
+		if let SyncMessage::StateRequest { model_types, .. } = &request {
+			let hold = {
+				let mut hold = self.hub.hold.lock().unwrap();
+				hold.take_if(|hold| model_types.iter().any(|model| model == hold.model))
+			};
+			if let Some(hold) = hold {
+				hold.reached.notify_one();
+				hold.release.notified().await;
+			}
+		}
 		let mut request = serde_json::to_value(&request)?;
 		if let Some(page) = *self.hub.page.lock().unwrap() {
 			for fields in request.as_object_mut().into_iter().flatten() {

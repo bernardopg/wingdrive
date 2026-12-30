@@ -2641,16 +2641,25 @@ impl PeerSync {
 		}
 	}
 
+	/// How many live changes the buffer had no room for since the last call.
+	///
+	/// Nobody knows whose they were. So this device is not caught up with any peer then, and
+	/// the next catch-up with each of them starts before what is missing.
+	fn take_dropped_count(&self) -> u64 {
+		let dropped = self.buffer.get_and_reset_dropped_count();
+		if dropped > 0 {
+			self.caught_up.lock().unwrap().clear();
+		}
+		dropped
+	}
+
 	pub async fn finish_catch_up(&self, peer: Uuid, reason: &str) {
 		let previous = {
 			let mut state = self.state.write().await;
 			std::mem::replace(&mut *state, DeviceSyncState::Ready)
 		};
 		tracing::debug!(from_state = ?previous, to_state = ?DeviceSyncState::Ready, %peer, reason, "Sync state transition");
-		if self.buffer.get_and_reset_dropped_count() > 0 {
-			// Changes of any peer are gone from the buffer, so a catch-up has to fetch them.
-			self.caught_up.lock().unwrap().clear();
-		}
+		self.take_dropped_count();
 		self.apply_buffered_updates().await;
 	}
 
@@ -2960,7 +2969,7 @@ impl PeerSync {
 			.await?;
 
 		// Log buffer overflow if any drops occurred
-		let dropped_count = self.buffer.get_and_reset_dropped_count();
+		let dropped_count = self.take_dropped_count();
 		if dropped_count > 0 {
 			if let Some(event_logger) = self.metrics.event_logger().read().await.as_ref() {
 				use crate::infra::sync::{EventSeverity, SyncEventLog, SyncEventType};
@@ -3141,6 +3150,13 @@ impl PeerSync {
 	/// Get the sync event bus
 	pub fn sync_events(&self) -> &Arc<crate::infra::sync::SyncEventBus> {
 		&self.sync_events
+	}
+
+	/// Limits the buffer for updates that come during a backfill (test helper)
+	///
+	/// Its real limit takes 100,000 updates to reach.
+	pub fn limit_buffer_for_test(&self, updates: usize) {
+		self.buffer.set_max_size(updates);
 	}
 
 	/// Set sync state (test/debug helper)

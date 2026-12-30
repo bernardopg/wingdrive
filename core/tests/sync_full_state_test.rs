@@ -17,7 +17,7 @@ use sea_orm::{
 	Statement, Value,
 };
 use sync_hub::{
-	devices, eventually, eventually_in, within, within_limit, Device, LARGE_LIMIT, LIMIT,
+	devices, eventually, eventually_in, within, within_limit, Device, Hold, LARGE_LIMIT, LIMIT,
 };
 use tempfile::TempDir;
 use uuid::Uuid;
@@ -28,7 +28,11 @@ use wing_core::{
 	},
 	service::{
 		network::protocol::sync::messages::SyncMessage,
-		sync::metrics::{snapshot::SyncMetricsSnapshot, types::ErrorEvent},
+		sync::{
+			metrics::{snapshot::SyncMetricsSnapshot, types::ErrorEvent},
+			state::{DeviceSyncState, PeerInfo},
+			BackfillOutcome,
+		},
 		Service,
 	},
 	timestamp::Timestamp,
@@ -205,11 +209,14 @@ async fn send_live(from: &Device, to: &Device, name: &str) {
 		[name.into()],
 	);
 	let row = db.query_one_raw(statement).await.unwrap().unwrap();
-	let uuid: Uuid = row.try_get_by_index(0).unwrap();
+	send_record_live(from, to, "entry", row.try_get_by_index(0).unwrap()).await;
+}
+
+async fn send_record_live(from: &Device, to: &Device, model: &str, uuid: Uuid) {
 	let handler = from.hub.handler(to.id, from.id).unwrap();
 	let request = SyncMessage::StateRequest {
 		library_id: from.library.id(),
-		model_types: vec!["entry".into()],
+		model_types: vec![model.into()],
 		device_id: Some(from.id),
 		since: None,
 		checkpoint: None,
@@ -222,7 +229,7 @@ async fn send_live(from: &Device, to: &Device, name: &str) {
 	let record = records.into_iter().find(|r| r.uuid == uuid).unwrap();
 	let live = SyncMessage::StateChange {
 		library_id: from.library.id(),
-		model_type: "entry".into(),
+		model_type: model.into(),
 		record_uuid: uuid,
 		device_id: from.id,
 		data: record.data,
@@ -234,6 +241,17 @@ async fn send_live(from: &Device, to: &Device, name: &str) {
 		.await
 		.unwrap()
 		.is_none());
+}
+
+/// Renames a volume and tells `to` about it as it happens.
+async fn rename_volume_live(from: &Device, to: &Device, uuid: Uuid) {
+	run(
+		from,
+		"UPDATE volumes SET display_name = 'renamed', last_seen_at = ? WHERE uuid = ?",
+		[Timestamp::now().into(), uuid.into()],
+	)
+	.await;
+	send_record_live(from, to, "volume", uuid).await;
 }
 
 /// Reads the state as a new device does, but does not store it, which takes minutes in a debug
@@ -556,6 +574,67 @@ async fn a_live_change_does_not_hide_the_ones_that_were_missed() {
 			assert_eq!(size(&bob, "file 00002").await, 2);
 			bob.catch_up(&alice).await;
 			assert_eq!(size(&bob, "file 00001").await, 2, "restart: {restart}");
+		}
+	})
+	.await;
+}
+
+/// Bob fetches the whole library of Alice again. When he has her volumes, more changes of volumes
+/// come live than he can keep, from her or from Carol, with whom he was caught up before.
+#[tokio::test]
+async fn changes_that_a_backfill_had_no_room_for_come_with_the_next_catch_up() {
+	within_limit(async {
+		for from_carol in [false, true] {
+			let dir = TempDir::new().unwrap();
+			let (hub, [alice, bob, carol]) = devices(&dir, false).await;
+			let owner = if from_carol { &carol } else { &alice };
+			let mut volumes = Vec::new();
+			for name in ["one", "two", "three", "four", "five"] {
+				let volume = helpers::create_test_volume(&owner.library, owner.id, name, name);
+				volumes.push(volume.await.unwrap());
+			}
+			for peer in [&alice, &carol] {
+				bob.catch_up(peer).await;
+			}
+			let renamed = "volumes WHERE display_name = 'renamed'";
+			assert_eq!(count(&bob, "volumes").await, count(owner, "volumes").await);
+
+			let hold = Hold {
+				model: "entry",
+				reached: Default::default(),
+				release: Default::default(),
+			};
+			*hub.hold.lock().unwrap() = Some(hold.clone());
+			let peer_sync = bob.sync().peer_sync();
+			peer_sync.limit_buffer_for_test(2);
+			peer_sync
+				.set_state_for_test(DeviceSyncState::Uninitialized)
+				.await;
+			let peer = PeerInfo {
+				device_id: alice.id,
+				is_online: true,
+				latency_ms: 1.0,
+				has_complete_state: true,
+				active_syncs: 0,
+			};
+			let live = async {
+				hold.reached.notified().await;
+				for volume in &volumes[..4] {
+					rename_volume_live(owner, &bob, *volume).await;
+				}
+				hold.release.notify_one();
+			};
+			let manager = bob.sync().backfill_manager();
+			let (backfill, ()) = tokio::join!(manager.start_backfill(vec![peer]), live);
+			assert_eq!(backfill.unwrap(), BackfillOutcome::Completed);
+			assert_eq!(count(&bob, renamed).await, 2, "there was room for two");
+
+			// Before the sync loop comes to its next catch-up, one more change arrives.
+			rename_volume_live(owner, &bob, volumes[4]).await;
+			assert_eq!(count(&bob, renamed).await, 3);
+			bob.catch_up(owner).await;
+			let received = count(&bob, renamed).await;
+			assert_eq!(received, 5, "from Carol: {from_carol}");
 		}
 	})
 	.await;

@@ -145,22 +145,18 @@ impl BackfillManager {
 		let peer =
 			select_backfill_peer(available_peers.clone()).map_err(|e| anyhow::anyhow!("{}", e))?;
 		let result = self.run_backfill(peer, available_peers).await;
-		if matches!(result, Ok(BackfillOutcome::Skipped)) {
-			return result;
-		}
-		self.finish_pass(peer, result).await
+		self.report_failure(peer, &result).await;
+		result
 	}
 
-	/// Puts the reason of a failed pass into the sync status, and remembers a complete one.
-	async fn finish_pass<T>(&self, peer: Uuid, result: Result<T>) -> Result<T> {
-		self.peer_sync.set_caught_up(peer, result.is_ok());
-		if let Err(error) = &result {
+	/// Puts the reason of a failed pass into the sync status.
+	async fn report_failure<T>(&self, peer: Uuid, result: &Result<T>) {
+		if let Err(error) = result {
 			let message = format!("Could not catch up with a device: {error:#}");
 			self.peer_sync
 				.report_error("catch_up", message, None, peer)
 				.await;
 		}
-		result
 	}
 
 	async fn run_backfill(
@@ -271,6 +267,9 @@ impl BackfillManager {
 				peer: selected_peer,
 				progress: 0,
 			};
+			// Only a catch-up says that nothing is missing. It follows the backfill, and
+			// brings the live changes that the buffer had no room for.
+			self.peer_sync.set_caught_up(selected_peer, false);
 			info!(
 				from_state = ?old_state,
 				to_state = ?DeviceSyncState::Backfilling { peer: selected_peer, progress: 0 },
@@ -493,7 +492,9 @@ impl BackfillManager {
 		let result = self
 			.run_catch_up(peer, effective_state_watermark, reconcile)
 			.await;
-		self.finish_pass(peer, result).await
+		self.peer_sync.set_caught_up(peer, result.is_ok());
+		self.report_failure(peer, &result).await;
+		result
 	}
 
 	async fn run_catch_up(
