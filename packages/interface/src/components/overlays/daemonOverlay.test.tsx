@@ -73,8 +73,8 @@ describe('connection state', () => {
 	test('a host that cannot open the logs offers only the restart', async () => {
 		await mount(<Screen />, {platform: host().platform});
 		await waitForText('Daemon Disconnected');
-		const restart = button(/^(Restart Daemon|Starting Daemon)/);
-		expect([...restart.parentElement!.querySelectorAll('button')]).toEqual([restart as HTMLButtonElement]);
+		const row = button('Restart Daemon').parentElement!;
+		expect([...row.querySelectorAll('button')].map((element) => element.textContent)).toEqual(['Restart Daemon']);
 	});
 
 	test('a disconnect after a connection is not a new startup', async () => {
