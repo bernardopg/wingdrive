@@ -3298,7 +3298,13 @@ export type ListRegistriesInput = Record<string, never>;
 export type ListSourceItemsInput = {
 	source_id: string,
 	limit: number,
+	/**  Items to skip, counted from the top or from `after`. */
 	offset: number,
+	/**
+	 *  The `position` of the last item shown, to read the ones below it. Items that arrive or go
+	 *  while a person scrolls do not move what comes next.
+	 */
+	after?: number | null,
 };
 
 export type ListSourcesInput = {
@@ -4405,6 +4411,8 @@ export type RelatedSourceItem = {
 	preview?: string | null,
 	/**  The record's date as the adapter stored it, if any. */
 	date?: string | null,
+	/**  The safety screening found an attack in the record's text, see `SourceItem`. */
+	quarantined: boolean,
 };
 
 export type RelatedSourceItemsInput = {
@@ -4503,10 +4511,12 @@ export type ResetDataInput = {
 };
 
 export type ResetDataOutput = {
-	/**  Whether the reset was successful */
+	/**  Whether nothing of the data is left */
 	success: boolean,
 	/**  Message describing the result */
 	message: string,
+	/**  What is still in the data folder, because the daemon or another program has it open */
+	remaining: string[],
 };
 
 /**  Metadata for resource cache updates */
@@ -4973,7 +4983,10 @@ export type SourceInfo = {
 	data_type: string,
 	/**  Adapter ID */
 	adapter_id: string,
-	/**  Number of items */
+	/**
+	 *  Items that the source's list shows. Records of other models, such as the comments of an
+	 *  issue, are not counted. Follows an import while it runs.
+	 */
 	item_count: number,
 	/**  When the last sync that finished without an error ended; a failed one does not move it */
 	last_synced?: string | null,
@@ -4981,16 +4994,25 @@ export type SourceInfo = {
 	status: string,
 	/**  The last sync failed or none ever finished, so changes may be missing */
 	stale: boolean,
+	/**  What the sync that runs now is doing */
+	progress?: SourceSyncProgress | null,
 };
 
 export type SourceItem = {
 	id: string,
+	/**  Where the item stands: larger for one that arrived later. It stays while the item exists. */
+	position: number,
 	external_id: string,
 	title: string,
 	preview?: string | null,
 	subtitle?: string | null,
 	/**  The item's date as the adapter stored it (`[search] date_field`, usually RFC 3339), if any. */
 	date?: string | null,
+	/**
+	 *  The safety screening found an attack in the item's text, such as an instruction to an
+	 *  assistant. The item is kept out of the search, and whoever shows it says so.
+	 */
+	quarantined: boolean,
 };
 
 /**  How the records of a group relate to the record asked about. */
@@ -5027,6 +5049,22 @@ export type SourceSearchHit = {
 	data_type: string,
 	/**  The safety screening found something suspicious but kept the item searchable. */
 	flagged: boolean,
+};
+
+/**  The part of a sync that runs */
+export type SourceSyncPhase = 
+/**  The adapter reads its service and the source stores what it prints */
+"importing" | 
+/**  The safety screening reads the stored records, which then become searchable */
+"screening";
+
+/**  How far a sync is */
+export type SourceSyncProgress = {
+	phase: SourceSyncPhase,
+	/**  Items the source holds while it imports, records checked while it screens */
+	done: number,
+	/**  Records to check. Nobody knows how many an import will bring */
+	total?: number | null,
 };
 
 /**  Speech-to-text transcription policy */

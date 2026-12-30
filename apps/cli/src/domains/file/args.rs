@@ -1,8 +1,9 @@
 use clap::Args;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
 use wing_core::{
-	domain::addressing::{WingPath, WingPathBatch},
+	common::utils::strip_windows_extended_prefix,
+	domain::addressing::{WingPath, WingPathBatch, WingPathParseError},
 	ops::files::{
 		copy::input::{CopyMethod, FileCopyInput},
 		create_folder::input::CreateFolderInput,
@@ -11,27 +12,48 @@ use wing_core::{
 	},
 };
 
-/// Builds a local WingPath resolved against the CLI's working directory.
+/// `path` as it is from the folder of this shell.
 ///
-/// The daemon runs with its own working directory, so a relative path sent
-/// unchanged would point somewhere else. Symlinks are not followed, so
-/// deleting or renaming a link acts on the link itself.
-pub fn local_path(path: PathBuf) -> WingPath {
-	// `local://<device>/path` addresses a paired device; anything else is a
-	// path on this machine.
-	if let Some(uri) = path.to_str().filter(|p| p.contains("://")) {
-		if let Ok(parsed) = WingPath::from_uri(uri) {
-			return parsed;
-		}
+/// The daemon runs in a folder of its own, so a relative path sent unchanged would point
+/// somewhere else. Links are not followed, so that deleting or renaming a link acts on the link
+/// itself. Only a path with `..` needs that, because the folder before the dots can be a link.
+pub fn shell_path(path: &Path) -> PathBuf {
+	let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+	if !absolute
+		.components()
+		.any(|part| part == Component::ParentDir)
+	{
+		return absolute;
 	}
-	WingPath::local(std::path::absolute(&path).unwrap_or(path))
+	let resolved = match (absolute.parent(), absolute.file_name()) {
+		(Some(parent), Some(name)) => parent.canonicalize().map(|parent| parent.join(name)),
+		_ => absolute.canonicalize(),
+	};
+	resolved.map_or(absolute, strip_windows_extended_prefix)
+}
+
+/// What `text` addresses: `local://<device>/path`, `s3://bucket/path` and the like, or else a
+/// path on this machine.
+pub fn address(text: &str) -> Result<WingPath, WingPathParseError> {
+	if text.contains("://") {
+		WingPath::from_uri(text)
+	} else {
+		Ok(WingPath::local(shell_path(Path::new(text))))
+	}
+}
+
+/// As [`address`], for a path that need not be text. What is no valid address is a path.
+pub fn local_path(path: PathBuf) -> WingPath {
+	path.to_str()
+		.and_then(|text| address(text).ok())
+		.unwrap_or_else(|| WingPath::local(shell_path(&path)))
 }
 
 /// `path` for the actions that take a path instead of a WingPath.
 ///
 /// `wing location list` prints `local://<this device>/path`, which names the same file as
-/// `/path`. The address of another device stays an address, so that the daemon can say what it
-/// knows about it.
+/// `/path`. Any other address stays one. The daemon knows more of them: a library can have
+/// given this device another slug, and only its database says so.
 pub fn plain_path(path: PathBuf) -> PathBuf {
 	match local_path(path.clone()).as_local_path() {
 		Some(local) => local.to_path_buf(),
@@ -288,6 +310,28 @@ mod tests {
 
 		let elsewhere = PathBuf::from("local://other-device/folder/file");
 		assert_eq!(plain_path(elsewhere.clone()), elsewhere);
+	}
+
+	#[test]
+	fn dots_are_resolved_without_following_the_last_link() {
+		let root = tempfile::tempdir().unwrap();
+		// The long form of Windows has no dots: `join("..")` already removes a part of it.
+		let root = strip_windows_extended_prefix(root.path().canonicalize().unwrap());
+		std::fs::create_dir_all(root.join("a").join("b")).unwrap();
+		let below = root.join("a");
+		let dotted = root.join("a").join("b").join("..");
+		assert_eq!(shell_path(&dotted), below);
+		assert_eq!(shell_path(&dotted.join("missing")), below.join("missing"));
+		#[cfg(unix)]
+		{
+			std::os::unix::fs::symlink(root.join("a").join("b"), root.join("a").join("link"))
+				.unwrap();
+			assert_eq!(shell_path(&dotted.join("link")), below.join("link"));
+			// Nothing to resolve it with, so the daemon says what is wrong. Windows removes the
+			// dots without looking at the disk.
+			let missing = root.join("missing").join("..").join("file");
+			assert_eq!(shell_path(&missing), missing);
+		}
 	}
 
 	#[test]

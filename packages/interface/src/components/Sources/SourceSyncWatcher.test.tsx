@@ -3,7 +3,7 @@ import {afterEach, expect, test} from 'bun:test';
 import {act, cleanup, fakeDaemon, mount, waitFor} from '../../__tests__/harness';
 import {useLibraryQuery} from '../../contexts/WingDriveContext';
 
-const {SourceSyncWatcher, isSourceSyncEnd} = await import('./SourceSyncWatcher');
+const {SourceSyncWatcher, isSourceSyncEnd, isSourceSyncProgress} = await import('./SourceSyncWatcher');
 
 afterEach(cleanup);
 
@@ -26,10 +26,11 @@ test('a finished source sync refreshes the source queries', async () => {
 	const fetched = () => daemon.callsTo('query:sources.list').length;
 	const before = fetched();
 
-	// Other jobs and other events leave the list alone.
+	// Other jobs leave the list alone.
 	await act(async () => {
 		daemon.emit({JobCompleted: {job_id: 'a', job_type: 'indexer', device_id: 'd', output: {type: 'Empty'}}});
-		daemon.emit({JobProgress: {job_id: 'b', job_type: 'source_sync'}});
+		daemon.emit({JobProgress: {job_id: 'b', job_type: 'indexer'}});
+		daemon.emit({JobStarted: {job_id: 'b', job_type: 'source_sync'}});
 	});
 	expect(fetched()).toBe(before);
 
@@ -39,6 +40,37 @@ test('a finished source sync refreshes the source queries', async () => {
 	});
 	await waitFor(() => view.text().includes('1 sources'));
 	expect(fetched()).toBe(before + 1);
+});
+
+function SourceItems() {
+	const {data} = useLibraryQuery({type: 'sources.list_items', input: {source_id: 's', limit: 1, offset: 0}});
+	return <p>{data ? 'items' : 'no items'}</p>;
+}
+
+test('a running sync refreshes how far it is, but not the items', async () => {
+	let count = 0;
+	const daemon = fakeDaemon({
+		'query:sources.list': () => Array.from({length: count}),
+		'query:sources.list_items': []
+	});
+	const view = await mount(
+		<>
+			<SourceSyncWatcher />
+			<SourceList />
+			<SourceItems />
+		</>,
+		{daemon}
+	);
+	await waitFor(() => view.text().includes('0 sources') && view.text().endsWith('items'));
+	const items = daemon.callsTo('query:sources.list_items').length;
+	count = 3;
+	await act(async () => {
+		daemon.emit({JobProgress: {job_id: 'b', job_type: 'source_sync'}});
+	});
+	await waitFor(() => view.text().includes('3 sources'));
+	expect(daemon.callsTo('query:sources.list_items')).toHaveLength(items);
+	expect(isSourceSyncProgress({JobCompleted: {job_type: 'source_sync'}})).toBe(false);
+	expect(isSourceSyncProgress(null)).toBe(false);
 });
 
 test('failed and cancelled syncs count as ended', () => {

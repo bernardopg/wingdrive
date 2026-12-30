@@ -1,13 +1,21 @@
 //! Deleting a source: only the folder of a registered source goes, whatever the id says, and a
-//! deletion that was cut short can be repeated.
+//! deletion that was cut short can be repeated. Work on a source ends when it is deleted.
 
+mod support;
+
+use std::future::Future;
 use std::path::Path;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde_json::json;
+use support::Stuck;
 use wing_archive::adapter::script::ScriptAdapter;
+use wing_archive::adapter::Adapter;
+use wing_archive::db::SourceDb;
 use wing_archive::source::SourceManager;
-use wing_archive::{Engine, EngineConfig, Error, SourceInfo};
+use wing_archive::{DataTypeSchema, Engine, EngineConfig, Error, SourceInfo, SyncReport};
 
 const MANIFEST: &str = r#"
 [adapter]
@@ -212,4 +220,173 @@ async fn a_deletion_that_was_cut_short_finishes_when_repeated() {
 		engine.delete_source(&stuck.id).await,
 		Err(Error::SourceNotFound(_))
 	));
+}
+
+/// Files of the source `id` that this process has open, also those already deleted. Windows
+/// needs no list: it does not delete a folder with an open file.
+fn open_files(id: &str) -> Vec<String> {
+	let Ok(files) = std::fs::read_dir("/proc/self/fd") else {
+		return Vec::new();
+	};
+	files
+		.flatten()
+		.filter_map(|file| std::fs::read_link(file.path()).ok())
+		.map(|file| file.to_string_lossy().into_owned())
+		.filter(|file| file.contains(id))
+		.collect()
+}
+
+/// Deletes a source that something works on, and checks that nothing is left of it.
+async fn delete_at_once(engine: &Engine, source: &SourceInfo) {
+	let folder = engine.sources().source_dir(&source.id).unwrap();
+	tokio::time::timeout(Duration::from_secs(10), engine.delete_source(&source.id))
+		.await
+		.expect("the deletion waits for the work")
+		.unwrap();
+	assert_eq!(open_files(&source.id), Vec::<String>::new());
+	assert!(!folder.exists());
+}
+
+/// The screening of a large source can take minutes, and starts by itself. A deletion ends it,
+/// and the screening goes on with the other sources.
+#[tokio::test]
+async fn a_source_is_deleted_while_it_is_screened() {
+	let dir = tempfile::tempdir().unwrap();
+	let screener = Arc::new(Stuck::after(0));
+	let engine = library(dir.path(), "home").await;
+	let engine = Arc::new(engine.with_screener(screener.clone()));
+	let (kept, gone) = (add(&engine, "Kept").await, add(&engine, "Gone").await);
+	for source in [&kept, &gone] {
+		let db = engine.sources().open(&source.id).await.unwrap();
+		db.upsert("note", "1", &json!({ "title": source.name }))
+			.await
+			.unwrap();
+		db.close().await;
+	}
+
+	let screening = tokio::spawn({
+		let engine = engine.clone();
+		async move { engine.screen_pending().await }
+	});
+	let waiting = tokio::time::timeout(Duration::from_secs(60), screener.waiting.notified());
+	waiting.await.expect("the screening starts");
+	// The screening decides which source comes first; that one is read now.
+	let reads_kept = screener.asked.lock().unwrap()[0].contains("Kept");
+	let (first, second) = if reads_kept {
+		(&kept, &gone)
+	} else {
+		(&gone, &kept)
+	};
+	delete_at_once(&engine, first).await;
+	let screened = tokio::time::timeout(Duration::from_secs(10), screening)
+		.await
+		.expect("the screening goes on")
+		.unwrap();
+	assert_eq!(screened.unwrap(), 1, "the record of the other source");
+	assert_eq!(names(&engine).await, [second.name.as_str()]);
+}
+
+/// Stores one record, writes another one and then waits for a service that never answers, unless
+/// it `answers`.
+struct Service {
+	schema: DataTypeSchema,
+	answers: bool,
+	waiting: tokio::sync::Notify,
+}
+
+impl Adapter for Service {
+	fn id(&self) -> &str {
+		"service"
+	}
+	fn name(&self) -> &str {
+		"Service"
+	}
+	fn data_type(&self) -> &str {
+		"note"
+	}
+	fn schema(&self) -> Option<&DataTypeSchema> {
+		Some(&self.schema)
+	}
+	fn sync<'a>(
+		&'a self,
+		db: &'a SourceDb,
+		_config: &'a serde_json::Value,
+	) -> Pin<Box<dyn Future<Output = wing_archive::Result<SyncReport>> + Send + 'a>> {
+		Box::pin(async move {
+			let mut writer = db.writer().await?;
+			let stored = json!({"title": "Stored"});
+			writer.upsert("note", "1", &stored).await?;
+			writer.commit().await?;
+			let waits = json!({"title": "In a batch"});
+			writer.upsert("note", "2", &waits).await?;
+			if !self.answers {
+				self.waiting.notify_one();
+				std::future::pending::<()>().await;
+			}
+			writer.finish().await?;
+			Ok(SyncReport::default())
+		})
+	}
+}
+
+/// A library with one source of [`Service`].
+async fn service(root: &Path, answers: bool) -> (Arc<Engine>, Arc<Service>, SourceInfo) {
+	let engine = library(root, "home").await;
+	let lines = ScriptAdapter::from_dir(&root.join("lines")).unwrap();
+	let service = Arc::new(Service {
+		schema: lines.schema().clone(),
+		answers,
+		waiting: tokio::sync::Notify::new(),
+	});
+	engine.adapters().register(service.clone());
+	let source = engine.create_source("Service", "service", json!({}));
+	let source = source.await.unwrap();
+	(Arc::new(engine), service, source)
+}
+
+/// A deletion ends an import, however long it would take, and the sync says why it ended.
+#[tokio::test]
+async fn a_source_is_deleted_while_it_imports() {
+	let dir = tempfile::tempdir().unwrap();
+	let (engine, service, source) = service(dir.path(), false).await;
+	let sync = tokio::spawn({
+		let (engine, id) = (engine.clone(), source.id.clone());
+		async move { engine.sync(&id).await }
+	});
+	tokio::time::timeout(Duration::from_secs(60), service.waiting.notified())
+		.await
+		.expect("the import starts");
+	delete_at_once(&engine, &source).await;
+	let report = tokio::time::timeout(Duration::from_secs(10), sync)
+		.await
+		.expect("the import ends")
+		.unwrap()
+		.unwrap();
+	let error = report.error.expect("not a good sync");
+	assert!(error.contains("being deleted"), "{error}");
+	assert!(names(&engine).await.is_empty());
+	assert!(matches!(
+		engine.sync(&source.id).await,
+		Err(Error::SourceNotFound(_))
+	));
+}
+
+/// A deletion that the system refused leaves a source that syncs like before.
+#[tokio::test]
+async fn a_source_that_could_not_be_deleted_syncs_again() {
+	let dir = tempfile::tempdir().unwrap();
+	let (engine, _, source) = service(dir.path(), true).await;
+	let folder = engine.sources().source_dir(&source.id).unwrap();
+	let aside = dir.path().join("aside");
+	std::fs::rename(&folder, &aside).unwrap();
+	std::fs::write(&folder, "x").unwrap();
+	assert!(engine.delete_source(&source.id).await.is_err());
+	std::fs::remove_file(&folder).unwrap();
+	std::fs::rename(&aside, &folder).unwrap();
+
+	let report = engine.sync(&source.id).await.unwrap();
+	assert_eq!(report.error, None);
+	let source = engine.get_source(&source.id).await.unwrap();
+	assert_eq!((source.status.as_str(), source.item_count), ("idle", 2));
+	delete_at_once(&engine, &source).await;
 }

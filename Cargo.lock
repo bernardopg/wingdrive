@@ -13008,7 +13008,9 @@ dependencies = [
  "tokio",
  "toml",
  "tracing",
+ "tracing-subscriber",
  "uuid",
+ "windows-sys 0.101.0",
  "wing-time",
 ]
 

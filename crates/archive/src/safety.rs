@@ -4,7 +4,9 @@
 //! For now, all content is marked as safe.
 
 use serde::{Deserialize, Serialize};
+use std::future::Future;
 use std::path::Path;
+use std::pin::Pin;
 
 use crate::error::Result;
 
@@ -158,8 +160,33 @@ impl Default for SafetyPolicy {
 	}
 }
 
+/// Reads text and says how likely it is to be an attack on a program that follows it.
+pub trait Screener: Send + Sync + 'static {
+	/// Stored next to each verdict, to tell which screener gave it.
+	fn version(&self) -> &str;
+
+	/// One verdict for each text, in the same order.
+	fn screen_batch<'a>(
+		&'a self,
+		texts: Vec<String>,
+	) -> Pin<Box<dyn Future<Output = Result<Vec<SafetyVerdict>>> + Send + 'a>>;
+}
+
 /// Stub safety screening model (returns all safe).
 pub struct SafetyModel;
+
+impl Screener for SafetyModel {
+	fn version(&self) -> &str {
+		SAFETY_MODEL_VERSION
+	}
+
+	fn screen_batch<'a>(
+		&'a self,
+		texts: Vec<String>,
+	) -> Pin<Box<dyn Future<Output = Result<Vec<SafetyVerdict>>> + Send + 'a>> {
+		Box::pin(SafetyModel::screen_batch(self, texts))
+	}
+}
 
 impl SafetyModel {
 	/// Create a new stub safety model.
