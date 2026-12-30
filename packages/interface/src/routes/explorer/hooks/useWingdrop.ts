@@ -76,7 +76,8 @@ export function useWingdrop() {
 					return error ? {status: 'failed', error} : failed(result.error);
 				}
 				if (result.status === 'timeout') return {status: 'unknown'};
-				return {status: result.status};
+				// The output of a drop says nothing more, so it is not missed.
+				return {status: result.status === 'resultLost' ? 'completed' : result.status};
 			} catch (error) {
 				return failed(error);
 			}

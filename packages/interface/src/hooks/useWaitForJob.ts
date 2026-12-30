@@ -17,7 +17,9 @@ import { useWingDriveClient } from "../contexts/WingDriveContext";
 
 export type JobResult =
 	/** The output is null when the event with it was lost: the core does not keep it. */
-	| { status: "completed"; output: JobOutput | null }
+	| { status: "completed"; output: JobOutput }
+	/** The job completed, but its output was lost with the event. Some of its items can have failed. */
+	| { status: "resultLost" }
 	| { status: "failed"; error: string }
 	| { status: "cancelled" }
 	| { status: "timeout" };
@@ -87,7 +89,7 @@ export function useWaitForJob() {
 				const end = await readJobEnd(client, id);
 				// The core stores every job that this waits for, so a missing one says nothing about its end.
 				if (!end || end.status === "gone") return null;
-				return end.status === "completed" ? { status: "completed", output: null } : end;
+				return end.status === "completed" ? { status: "resultLost" } : end;
 			};
 
 			const unsubscribe = await client

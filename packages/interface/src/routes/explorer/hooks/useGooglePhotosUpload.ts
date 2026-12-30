@@ -66,7 +66,7 @@ export function useGooglePhotosUpload() {
 				);
 				if (result.status === 'failed') {
 					toast.error(t('googlePhotos.failed', {error: String(result.error)}));
-				} else if (result.status === 'completed') {
+				} else if (result.status === 'completed' || result.status === 'resultLost') {
 					toast.success(t('googlePhotos.uploaded', {email: account.email}));
 				}
 			} catch (error) {

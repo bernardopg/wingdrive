@@ -279,7 +279,7 @@ function FileOperationDialog(props: FileOperationDialogProps) {
 			const outcome = summarizeFileOperation(operation, result);
 			// The job journals what it changed, so the core can reverse a copy,
 			// an overwrite or a move, and skips whatever changed since.
-			if (outcome.status === 'success' || outcome.status === 'partial') {
+			if (['success', 'partial', 'resultLost'].includes(outcome.status)) {
 				undo.recordJournaled(operation, receipt.id);
 			}
 
@@ -394,6 +394,8 @@ title={operation === 'copy' ? t("fileOperation.copyingFiles") : t("fileOperation
 ? t("fileOperation.cancelled")
 					: outcome.status === 'running'
 ? t("fileOperation.stillRunning")
+						: outcome.status === 'resultLost'
+? t("fileOperation.resultLost")
 : t("fileOperation.failed");
 		return (
 			<Dialog

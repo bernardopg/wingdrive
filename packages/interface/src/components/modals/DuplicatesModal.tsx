@@ -73,7 +73,7 @@ function DuplicatesDialog(props: DuplicatesDialogProps) {
 		)
 			.then(({ result }) => {
 				if (cancelled) return;
-				if (result.status === "completed" && result.output?.type === "DuplicateDetection") {
+				if (result.status === "completed" && result.output.type === "DuplicateDetection") {
 					const found = result.output.data.groups ?? [];
 					setGroups(found);
 					setRemovals(defaultRemovals(found));
@@ -82,7 +82,7 @@ function DuplicatesDialog(props: DuplicatesDialogProps) {
 						result.status === "failed"
 							? result.error
 							: t(
-									result.status === "completed"
+									result.status === "resultLost"
 										? "duplicates.scanResultLost"
 										: result.status === "timeout"
 											? "duplicates.scanTimedOut"
@@ -136,7 +136,13 @@ function DuplicatesDialog(props: DuplicatesDialogProps) {
 				throw new Error(
 					result.status === "failed"
 						? result.error
-						: t(result.status === "timeout" ? "duplicates.removeTimedOut" : "duplicates.removeCancelled"),
+						: t(
+								result.status === "resultLost"
+									? "duplicates.removeResultLost"
+									: result.status === "timeout"
+										? "duplicates.removeTimedOut"
+										: "duplicates.removeCancelled",
+							),
 				);
 			}
 			undo.recordJournaled("remove duplicates", receipt.id);

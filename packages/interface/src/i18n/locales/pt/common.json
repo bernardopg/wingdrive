@@ -68,7 +68,9 @@
 		"skippedCount_one": "{{count}} ignorado",
 		"skippedCount_other": "{{count}} ignorados",
 		"someRunning": "alguns ainda estão em execução em Tarefas",
-		"someCancelled": "alguns foram cancelados"
+		"someCancelled": "alguns foram cancelados",
+		"resultLost": "A {{operation}} terminou, mas o resultado não chegou. Alguns itens podem ter falhado, então confira os arquivos.",
+		"someResultLost": "o resultado de alguns não chegou"
 	},
 	"undo": {
 		"done": "Desfeito: {{label}}",
@@ -76,6 +78,7 @@
 		"skipped_one": "{{count}} item mudou desde então e foi mantido. {{reason}}",
 		"skipped_other": "{{count}} itens mudaram desde então e foram mantidos. {{reason}}",
 		"cancelled": "o desfazer foi cancelado",
+		"resultLost": "o resultado não chegou. Confira os arquivos.",
 		"labels": {
 			"rename": "renomeação",
 			"batch rename": "renomeação em lote",

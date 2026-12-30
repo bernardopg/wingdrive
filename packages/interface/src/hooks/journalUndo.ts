@@ -4,6 +4,7 @@ import type {JobResult} from './useWaitForJob';
 export type UndoMessages = {
 	skipped: (count: number, reason: string) => string;
 	cancelled: () => string;
+	resultLost: () => string;
 };
 
 /**
@@ -29,7 +30,7 @@ export function journaledUndo(
 			if (result.status === 'cancelled') throw new Error(messages.cancelled());
 			if (
 				result.status === 'completed' &&
-				result.output?.type === 'FileUndo' &&
+				result.output.type === 'FileUndo' &&
 				result.output.data.skipped_count > 0
 			) {
 				throw new Error(
@@ -41,6 +42,8 @@ export function journaledUndo(
 			}
 			// A timeout means the job is still running; it finishes on its own.
 			remaining.pop();
+			// The core refuses to undo an operation twice, so this one must not come again.
+			if (result.status === 'resultLost') throw new Error(messages.resultLost());
 		}
 	};
 }

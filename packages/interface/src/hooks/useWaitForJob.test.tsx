@@ -98,13 +98,13 @@ describe('useWaitForJob', () => {
 	describe('when events were lost', () => {
 		const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-		it('asks the core for the end of the job, and has no output', async () => {
+		it('asks the core for the end of the job, and says that the result is lost', async () => {
 			job = {status: 'completed'};
 			asked.length = 0;
 			const pending = waitForJob(async () => ({id: 'job-1'}));
 			await tick();
 			emit!('Refresh');
-			expect((await pending).result).toEqual({status: 'completed', output: null});
+			expect((await pending).result).toEqual({status: 'resultLost'});
 			expect(asked).toEqual([['query:jobs.info', {job_id: 'job-1'}]]);
 		});
 
@@ -135,7 +135,7 @@ describe('useWaitForJob', () => {
 				emit!('Refresh');
 				return {id: 'job-1'};
 			});
-			expect(result).toEqual({status: 'completed', output: null});
+			expect(result).toEqual({status: 'resultLost'});
 		});
 	});
 });

@@ -86,6 +86,12 @@ describe('summarizeFileOperation', () => {
 		expect(outcome.status).toBe('running');
 	});
 
+	it('does not call a job a success when its result was lost', () => {
+		const outcome = summarizeFileOperation('move', {status: 'resultLost'});
+		expect(outcome.status).toBe('resultLost');
+		expect(outcome.message).toBe('The move ended, but its result did not arrive. Some items may have failed, so check the files.');
+	});
+
 	it('passes the job error through', () => {
 		const outcome = summarizeFileOperation('move', {
 			status: 'failed',
@@ -121,6 +127,15 @@ describe('combineFileOperations', () => {
 		]);
 		expect(outcome.failed).toBe(1);
 		expect(outcome.details).toEqual(['Could not duplicate: boom']);
+	});
+
+	it('says that the result of some jobs is not known', () => {
+		const outcome = combineFileOperations('duplicate', [
+			summarizeFileOperation('duplicate', copied(1)),
+			summarizeFileOperation('duplicate', {status: 'resultLost'})
+		]);
+		expect(outcome.status).toBe('partial');
+		expect(outcome.message).toBe('Duplicated 1 item, the result of some did not arrive');
 	});
 
 	it('stays success when every job succeeded', () => {

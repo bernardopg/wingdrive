@@ -336,7 +336,7 @@ export function SelectionProvider({
 				);
 				if (
 					result.status !== 'completed' ||
-					(result.output?.type === 'FileMove' &&
+					(result.output.type === 'FileMove' &&
 						result.output.data.failed_count > 0)
 				) {
 					refetchListings();

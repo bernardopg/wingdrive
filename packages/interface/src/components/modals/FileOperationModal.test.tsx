@@ -164,6 +164,19 @@ describe('how it ends', () => {
 		await waitForText('locked.db: permission denied');
 	});
 
+	test('a move whose result was lost asks to check the files, and keeps the cut on the clipboard', async () => {
+		const done = mock(() => {});
+		const daemon = copier(() => 'Refresh', {
+			'query:jobs.info': {id: 'job-1', name: 'file_copy', status: 'completed', progress: 1, created_at: ''}
+		});
+		await open(daemon, {operation: 'move', onComplete: done});
+		await click(button('Move'));
+		await waitForText('The move ended, but its result did not arrive.');
+		expect(document.body.textContent).toContain('Result Unknown');
+		// The clipboard drops a cut when the dialog reports completion.
+		expect(done).not.toHaveBeenCalled();
+	});
+
 	test('a refusal to queue the job is shown as an error', async () => {
 		const daemon = copier(null, {
 			'action:files.copy.input': () => {

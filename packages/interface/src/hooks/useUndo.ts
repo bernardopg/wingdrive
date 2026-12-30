@@ -46,6 +46,7 @@ export function useUndo() {
 					{
 						skipped: (count, reason) => i18n.t("common:undo.skipped", {count, reason}),
 						cancelled: () => i18n.t("common:undo.cancelled"),
+						resultLost: () => i18n.t("common:undo.resultLost"),
 					}
 				)
 			);
