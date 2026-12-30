@@ -209,6 +209,16 @@ impl From<LocationRescanArgs> for LocationRescanInput {
 }
 
 #[derive(Args, Debug)]
+pub struct LocationAcceptDiskArgs {
+	/// A location that says that another disk is mounted. The others on the same disk go with it
+	pub location_id: Uuid,
+
+	/// Give the locations to the new disk. Without it the command only compares
+	#[arg(long, default_value_t = false)]
+	pub apply: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct LocationExportArgs {
 	/// UUID of the location to export
 	pub location_id: Uuid,

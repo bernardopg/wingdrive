@@ -1,3 +1,4 @@
+mod accept_disk;
 mod args;
 
 use anyhow::Result;
@@ -32,6 +33,8 @@ pub enum LocationCmd {
 	Remove(LocationRemoveArgs),
 	/// Rescan a location
 	Rescan(LocationRescanArgs),
+	/// Keep a location whose files you copied to a new disk: compare first, then --apply
+	AcceptDisk(LocationAcceptDiskArgs),
 	/// Export a location to a SQL dump file
 	Export(LocationExportArgs),
 	/// Import a location from a SQL dump file
@@ -113,6 +116,7 @@ pub async fn run(ctx: &Context, cmd: LocationCmd) -> Result<()> {
 				println!("Rescan requested for {}", o.location_id);
 			});
 		}
+		LocationCmd::AcceptDisk(args) => accept_disk::run(ctx, args).await?,
 		LocationCmd::Export(args) => {
 			let output_path = args.output.clone();
 			let input: wing_core::ops::locations::export::LocationExportInput = args.into();
