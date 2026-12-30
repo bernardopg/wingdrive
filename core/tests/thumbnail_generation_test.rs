@@ -391,20 +391,166 @@ async fn the_thumbnail_processor_filters_entries_and_reads_its_settings() -> any
 	assert!(thumbnail_exists(&harness, &dot.content_uuid, "tiny@1x").await?);
 	assert!(!thumbnail_exists(&harness, &dot.content_uuid, "grid@1x").await?);
 
-	// The bulk action queues a thumbnail job for the library.
-	let receipt = ThumbnailAction::new(ThumbnailInput {
-		paths: vec![dot.path.clone()],
-		size: 128,
-		quality: 80,
-	})
-	.execute(harness.library.clone(), harness.core.context.clone())
-	.await
-	.map_err(|e| anyhow::anyhow!(e.to_string()))?;
-	assert_eq!(receipt.job_name, "thumbnail_generation");
-	if let Some(job) = harness.library.jobs().get_job(receipt.id).await {
-		tokio::time::timeout(Duration::from_secs(30), job.wait()).await??;
+	harness.shutdown().await?;
+	Ok(())
+}
+
+/// Runs `media.thumbnail` and returns how many files got thumbnails.
+async fn make_thumbnails(harness: &IndexingHarness, input: ThumbnailInput) -> Result<u64, String> {
+	let receipt = ThumbnailAction::new(input)
+		.execute(harness.library.clone(), harness.core.context.clone())
+		.await
+		.map_err(|e| e.to_string())?;
+	let job = harness.library.jobs().get_job(receipt.id).await;
+	let job = job.expect("a live job");
+	let output = tokio::time::timeout(Duration::from_secs(30), job.wait()).await;
+	match output.expect("the job ends").unwrap() {
+		JobOutput::ThumbnailGeneration {
+			generated_count,
+			error_count: 0,
+			..
+		} => Ok(generated_count),
+		other => panic!("unexpected output {other:?}"),
+	}
+}
+
+/// VSS-007: the request covered the whole library and ignored the quality.
+#[tokio::test]
+async fn a_request_for_thumbnails_keeps_to_its_paths_and_quality() -> anyhow::Result<()> {
+	let harness = IndexingHarnessBuilder::new("thumbnail-request")
+		.build()
+		.await?;
+	let location = harness.create_test_location("media").await?;
+	location.create_dir("trip/day").await?;
+	// Noise, so that the quality shows in the size.
+	let mut seed = 7_u32;
+	let mut noise = |path: &str| {
+		let picture = image::RgbImage::from_fn(300, 300, |_, _| {
+			seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+			image::Rgb([(seed >> 24) as u8, (seed >> 16) as u8, (seed >> 8) as u8])
+		});
+		picture.save(location.path().join(path))
+	};
+	for path in ["a.png", "b.png", "trip/c.png", "trip/day/d.png"] {
+		noise(path)?;
+	}
+	location.index("Requests", IndexMode::Content).await?;
+	let request = |paths: &[&str]| ThumbnailInput {
+		paths: paths
+			.iter()
+			.map(|path| location.path().join(path))
+			.collect(),
+		size: 256,
+		quality: None,
+		force: false,
+	};
+
+	// A folder stands for the files below it, and a file that is named twice is one.
+	let made = make_thumbnails(&harness, request(&["trip", "a.png", "trip/c.png"])).await;
+	assert_eq!(made, Ok(3));
+	for (name, exists) in [("a", true), ("b", false), ("c", true), ("d", true)] {
+		let file = find_indexed(&harness, location.path(), name, "png").await?;
+		let found = thumbnail_exists(&harness, &file.content_uuid, "grid@1x").await?;
+		assert_eq!(found, exists, "{name}");
+	}
+	assert_eq!(make_thumbnails(&harness, request(&["trip"])).await, Ok(0));
+
+	// The quality of the request wins over the one of the library.
+	let a = find_indexed(&harness, location.path(), "a", "png").await?;
+	let size = async |quality: Option<u8>| -> anyhow::Result<i64> {
+		let input = ThumbnailInput {
+			quality,
+			force: true,
+			..request(&["a.png"])
+		};
+		assert_eq!(make_thumbnails(&harness, input).await, Ok(1));
+		let row = entities::sidecar::Entity::find()
+			.filter(entities::sidecar::Column::ContentUuid.eq(a.content_uuid))
+			.one(harness.library.db().conn())
+			.await?;
+		Ok(row.expect("a thumbnail").size)
+	};
+	let default = size(None).await?;
+	assert_eq!(size(Some(85)).await?, default);
+	let small = size(Some(5)).await?;
+	assert!(small * 2 < default, "{small} and {default} bytes");
+	harness
+		.library
+		.update_config(|config| config.settings.thumbnail_quality = 5)
+		.await?;
+	assert_eq!(size(None).await?, small);
+	assert_eq!(size(Some(85)).await?, default);
+
+	for (input, reason) in [
+		(request(&["nowhere.png"]), "is not indexed"),
+		(
+			ThumbnailInput {
+				size: 300,
+				..request(&["a.png"])
+			},
+			"128, 256, 512, 1024, 2048",
+		),
+		(
+			ThumbnailInput {
+				quality: Some(0),
+				..request(&["a.png"])
+			},
+			"from 1 to 100",
+		),
+	] {
+		let error = make_thumbnails(&harness, input).await.unwrap_err();
+		assert!(error.contains(reason), "{error}");
 	}
 
+	// Without paths it covers the library.
+	assert_eq!(make_thumbnails(&harness, request(&[])).await, Ok(1));
+	harness.shutdown().await?;
+	Ok(())
+}
+
+/// VSS-007: the job had a list of its own and left out what a regeneration made.
+#[tokio::test]
+async fn the_job_makes_thumbnails_of_every_picture_that_a_request_does() -> anyhow::Result<()> {
+	let harness = IndexingHarnessBuilder::new("thumbnail-formats")
+		.build()
+		.await?;
+	let location = harness.create_test_location("media").await?;
+	let picture = image::RgbImage::from_pixel(30, 20, image::Rgb([9, 90, 200]));
+	picture.save(location.path().join("scan.tiff"))?;
+	picture.save(location.path().join("texture.tga"))?;
+	location
+		.write_file(
+			"logo.svg",
+			r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10"/></svg>"#,
+		)
+		.await?;
+	location.write_file("notes.txt", "no picture").await?;
+	location.index("Formats", IndexMode::Content).await?;
+
+	let job = harness
+		.library
+		.jobs()
+		.dispatch(ThumbnailJob::new(ThumbnailJobConfig::default()))
+		.await?;
+	let output = tokio::time::timeout(Duration::from_secs(60), job.wait()).await??;
+	let JobOutput::ThumbnailGeneration {
+		generated_count,
+		error_count,
+		missing_count,
+		..
+	} = output
+	else {
+		panic!("unexpected output {output:?}");
+	};
+	assert_eq!((generated_count, error_count, missing_count), (3, 0, 0));
+	for (name, extension) in [("scan", "tiff"), ("texture", "tga"), ("logo", "svg")] {
+		let file = find_indexed(&harness, location.path(), name, extension).await?;
+		assert!(thumbnail_exists(&harness, &file.content_uuid, "grid@1x").await?);
+		let (again, _) = regenerate(&harness, file.entry.uuid.unwrap(), None, true)
+			.await
+			.unwrap();
+		assert_eq!(again, 3, "{name}");
+	}
 	harness.shutdown().await?;
 	Ok(())
 }
@@ -482,8 +628,8 @@ async fn proxy_requests_use_the_requested_resolution_and_skip_other_files() -> a
 			&clip.path,
 			&ProxyVariants::all(),
 			false,
-			"ultrafast",
 			true,
+			&|_| {},
 		)
 		.await?,
 		0
@@ -606,9 +752,8 @@ async fn gaussian_splats_are_made_once_by_the_sharp_command() -> anyhow::Result<
 	use wing_core::{
 		infra::job::types::JobId,
 		ops::media::splat::{
-			generate_splat_from_image, is_splat_supported, GaussianSplatJob,
-			GaussianSplatJobConfig, GaussianSplatProcessor, GenerateSplatAction,
-			GenerateSplatInput,
+			generate_splat_from_image, GaussianSplatJob, GaussianSplatJobConfig,
+			GaussianSplatProcessor, GenerateSplatAction, GenerateSplatInput,
 		},
 	};
 
@@ -633,8 +778,6 @@ async fn gaussian_splats_are_made_once_by_the_sharp_command() -> anyhow::Result<
 	dirs.extend(std::env::split_paths(&path));
 	std::env::set_var("PATH", std::env::join_paths(dirs)?);
 
-	assert!(is_splat_supported("image/png"));
-	assert!(!is_splat_supported("image/gif"));
 	let out = tempfile::tempdir()?;
 	let ply = generate_splat_from_image(
 		&room.path,
@@ -725,6 +868,7 @@ async fn gaussian_splats_are_made_once_by_the_sharp_command() -> anyhow::Result<
 			total_processed,
 			success_count,
 			error_count,
+			..
 		} = tokio::time::timeout(Duration::from_secs(30), job.wait()).await??
 		else {
 			panic!("unexpected splat job output");
@@ -763,6 +907,7 @@ async fn gaussian_splats_are_made_once_by_the_sharp_command() -> anyhow::Result<
 		total_processed,
 		success_count,
 		error_count,
+		..
 	} = tokio::time::timeout(Duration::from_secs(30), job.wait()).await??
 	else {
 		panic!("unexpected splat job output");

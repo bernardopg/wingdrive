@@ -25,30 +25,18 @@ use std::sync::Arc;
 #[cfg(feature = "speech-to-text")]
 use tokio_util::sync::CancellationToken;
 
-/// Transcribe audio/video to text using whisper
+/// Transcribe audio/video to text using the Whisper model in the file `model_path`
 #[cfg(feature = "speech-to-text")]
 pub async fn transcribe_audio_file(
 	source_path: &Path,
-	model: &str,
+	model_path: &Path,
 	language: Option<&str>,
-	data_dir: &Path,
 ) -> Result<String> {
 	use tokio::task::spawn_blocking;
 
 	let source = source_path.to_path_buf();
-	let model_name = model.to_string();
+	let model_path = model_path.to_path_buf();
 	let lang = language.map(|s| s.to_string());
-
-	// Get model path from data directory
-	let model_path = crate::ops::models::get_whisper_models_dir(data_dir)
-		.join(format!("ggml-{}.bin", model_name));
-
-	if !model_path.exists() {
-		anyhow::bail!(
-			"Whisper model not found: {}. Please download it first.",
-			model_path.display()
-		);
-	}
 
 	let stop = CancellationToken::new();
 	// A cancelled job drops this future. Whisper asks for it at each step of the model.
@@ -155,19 +143,6 @@ fn format_srt_timestamp(seconds: f64) -> String {
 	let millis = ((seconds % 1.0) * 1000.0).floor() as u32;
 
 	format!("{:02}:{:02}:{:02},{:03}", hours, minutes, secs, millis)
-}
-
-/// Check if a file type supports speech-to-text based on content kind
-pub fn is_speech_supported(mime_type: &str, registry: &crate::filetype::FileTypeRegistry) -> bool {
-	use crate::domain::ContentKind;
-
-	if let Some(file_type) = registry.get_by_mime(mime_type) {
-		// Speech-to-text supported for audio and video
-		matches!(file_type.category, ContentKind::Audio | ContentKind::Video)
-	} else {
-		// Fallback to direct MIME check
-		mime_type.starts_with("audio/") || mime_type.starts_with("video/")
-	}
 }
 
 /// Get audio duration in seconds using ffprobe (public for job progress estimation)

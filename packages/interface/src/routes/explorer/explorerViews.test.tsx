@@ -2,7 +2,7 @@ import type { DirectoryListingInput, File, FileSearchInput, SearchStartInput } f
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { laptopPath, mountExplorer } from '../../__tests__/explorerHarness';
 import { deviceFixture, locationFixture } from '../../__tests__/fixtures';
-import { act, button, byRole, captureMenus, cleanup, click, contextMenu, doubleClick, fakeDaemon, fakeLayout, fakePlatform, fileFixture, press, settle, type as typeText, waitFor, waitForText, type Answer } from '../../__tests__/harness';
+import { act, button, byRole, captureMenus, cleanup, click, contextMenu, doubleClick, everyFormat, fakeDaemon, fakeLayout, fakePlatform, fileFixture, press, settle, type as typeText, waitFor, waitForText, type Answer } from '../../__tests__/harness';
 import type { Platform } from '../../contexts/PlatformContext';
 import type { ViewMode } from './context';
 
@@ -35,6 +35,7 @@ function library(extra: Record<string, Answer> = {}) {
 	};
 	return fakeDaemon({
 		'query:jobs.list': {jobs: []},
+		'query:media.formats': everyFormat,
 		'query:devices.list': [deviceFixture()],
 		'query:locations.list': {locations: [locationFixture()]},
 		'query:volumes.list': {volumes: []},

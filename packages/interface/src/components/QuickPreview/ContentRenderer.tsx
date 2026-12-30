@@ -99,17 +99,11 @@ function ImageRenderer({ file, onZoomChange }: ContentRendererProps) {
 	const splatSidecar = file.sidecars?.find(
 		(s) => s.kind === "gaussian_splat" && s.format === "ply",
 	);
-	const hasSplat = !!splatSidecar;
 
 	// Build sidecar URL for the splat
 	const splatUrl =
-		hasSplat && file.content_identity?.uuid
-			? buildSidecarUrl(
-					file.content_identity.uuid,
-					splatSidecar!.kind,
-					splatSidecar!.variant,
-					splatSidecar!.format,
-				)
+		splatSidecar && file.content_identity?.uuid
+			? buildSidecarUrl(file.content_identity.uuid, splatSidecar)
 			: null;
 
 	// Notify parent of zoom state changes
@@ -157,12 +151,7 @@ function ImageRenderer({ file, onZoomChange }: ContentRendererProps) {
 		const contentUuid = file.content_identity?.uuid;
 		if (!highest || !contentUuid) return null;
 
-		return buildSidecarUrl(
-			contentUuid,
-			highest.kind,
-			highest.variant,
-			highest.format,
-		);
+		return buildSidecarUrl(contentUuid, highest);
 	};
 
 	const thumbnailUrl = getHighestResThumbnail();
@@ -178,7 +167,7 @@ function ImageRenderer({ file, onZoomChange }: ContentRendererProps) {
 	const persistentShimmer = null;
 
 	// Render splat view separately (not overlayed)
-	if (showSplat && hasSplat && splatUrl) {
+	if (showSplat && splatUrl) {
 		return (
 			<>
 				{/* Persistent shimmer - always ready */}
@@ -311,7 +300,7 @@ title={t("inspector.preview.showImage")}
 			{persistentShimmer}
 
 			{/* Splat Toggle (top-left) */}
-			{hasSplat && (
+			{splatSidecar && (
 				<div className="absolute top-4 left-4 z-10">
 					<CircleButton
 						icon={Cube}

@@ -3,6 +3,8 @@
 use crate::library::Library;
 use crate::ops::indexing::processor::{ProcessorEntry, ProcessorResult};
 use crate::ops::indexing::state::EntryKind;
+use crate::ops::media::formats;
+use crate::ops::models::{WhisperModel, WhisperModelManager};
 use crate::ops::sidecar::types::{SidecarFormat, SidecarKind, SidecarVariant};
 use anyhow::Result;
 use serde_json::Value;
@@ -13,6 +15,7 @@ pub struct SpeechToTextProcessor {
 	library: Arc<Library>,
 	model: String,
 	language: Option<String>,
+	regenerate: bool,
 }
 
 impl SpeechToTextProcessor {
@@ -21,6 +24,7 @@ impl SpeechToTextProcessor {
 			library,
 			model: "base".to_string(), // whisper base model
 			language: None,            // Auto-detect
+			regenerate: false,
 		}
 	}
 
@@ -31,6 +35,12 @@ impl SpeechToTextProcessor {
 
 	pub fn with_language(mut self, language: Option<String>) -> Self {
 		self.language = language;
+		self
+	}
+
+	/// Transcribes files again that have a transcript already
+	pub fn with_regenerate(mut self, regenerate: bool) -> Self {
+		self.regenerate = regenerate;
 		self
 	}
 
@@ -55,9 +65,11 @@ impl SpeechToTextProcessor {
 			return false;
 		}
 
-		entry.mime_type.as_ref().map_or(false, |m| {
-			super::is_speech_supported(m, self.library.core_context().file_type_registry())
-		})
+		formats::cover_type(
+			&SidecarKind::Transcript,
+			entry.mime_type.as_deref(),
+			entry.size,
+		)
 	}
 
 	pub async fn process(
@@ -100,7 +112,7 @@ impl SpeechToTextProcessor {
 				&SidecarKind::Transcript,
 				&SidecarVariant::new("srt"),
 				&SidecarFormat::Text,
-				false,
+				self.regenerate,
 			)
 			.await?
 		else {
@@ -108,18 +120,16 @@ impl SpeechToTextProcessor {
 			return Ok(ProcessorResult::success(0, 0));
 		};
 
-		// Transcribe audio
-		let data_dir = crate::config::default_data_dir()
-			.map_err(|e| anyhow::anyhow!("Failed to get data dir: {}", e))?;
-
 		let transcribed = async {
-			let srt = super::transcribe_audio_file(
-				&entry.path,
-				&self.model,
-				self.language.as_deref(),
-				&data_dir,
-			)
-			.await?;
+			let model = WhisperModel::from_str(&self.model)
+				.ok_or_else(|| anyhow::anyhow!("Unknown Whisper model: {}", self.model))?;
+			let models = WhisperModelManager::new(&self.library.core_context().data_dir);
+			let path = models
+				.find(&model)
+				.await
+				.ok_or_else(|| anyhow::anyhow!("{} is not downloaded yet", model.display_name()))?;
+			let language = self.language.as_deref();
+			let srt = super::transcribe_audio_file(&entry.path, &path, language).await?;
 			tokio::fs::write(draft.path(), &srt).await?;
 			anyhow::Ok(())
 		};

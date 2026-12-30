@@ -3,7 +3,7 @@ title: Virtual Sidecar System (VSS)
 sidebarTitle: Virtual Sidecars
 ---
 
-The Virtual Sidecar System (VSS) manages derivative data associated with your files - thumbnails, OCR text, video transcripts, embeddings, and other metadata-rich artifacts.
+The Virtual Sidecar System (VSS) manages derivative data associated with your files - thumbnails, video proxies, transcripts and 3D splats.
 
 ## Key Principles
 
@@ -20,7 +20,6 @@ The VSS handles two types of sidecars:
 **Managed Sidecars** - WingDrive-generated derivatives stored in `.winglibrary/sidecars/`:
 - Thumbnails (`.webp`)
 - Video proxies (`.mp4`)
-- OCR text (`.json`)
 - Subtitles and lyrics (`.srt`)
 
 **Reference Sidecars** - Pre-existing files treated as sidecars:
@@ -86,17 +85,9 @@ The VSS uses two tables in the WingDrive database:
 - `Pending`: the file is not there yet. You can always ask again. If no live job is working on the sidecar, because the last one was cancelled, failed or belonged to a daemon that has restarted, the call starts a new one. A row that says "ready" for a file that is not on this device counts as missing.
 - `Unsupported`: no job makes this sidecar for this content, for example a proxy of a text file or a variant that does not exist. The call starts nothing and leaves no row.
 
-These kinds start a job on request:
+`Pending` also covers a file that this device cannot read at the moment. See [Sources](#sources). No job starts then, and a later request starts one when a copy is there.
 
-| Kind | Variants | Source |
-| --- | --- | --- |
-| `thumb` | `icon`, `grid` and `detail`, each `@1x` and `@2x` | JPEG, PNG, GIF, WebP, BMP and PDF, and videos in builds with FFmpeg |
-| `thumbstrip` | `thumbstrip_preview`, `thumbstrip_detailed`, `thumbstrip_mobile` | Videos, in builds with FFmpeg |
-| `proxy` | `proxy_scrub`, `proxy_ultra`, `proxy_quick`, `proxy_edit` | Videos up to 5 GB |
-| `transcript` | `srt` | Audio and video, in builds with speech-to-text |
-| `gaussian_splat` | `ply` | JPEG, PNG, WebP, BMP and TIFF images |
-
-`ocr` and `embeddings` answer `Unsupported`. The OCR job has no engine yet and keeps its text in the database, and nothing makes embedding sidecars.
+`ocr` and `embeddings` answer `Unsupported`, because nothing makes them. See [What Is Made of What](#what-is-made-of-what).
 
 `SidecarManager::get_presence` reports `local: false` and no path for a sidecar that only peers have, with the IDs of those devices.
 
@@ -123,13 +114,55 @@ Scratch folders are in `sidecars/.generating/{run}/`, where `{run}` is a new ID 
 
 A cancelled job drops the file that it works on. See [How Fast a Cancel Is](/core/jobs#how-fast-a-cancel-is). A paused one finishes it first.
 
+### What Is Made of What
+
+`core/src/ops/media/formats.rs` decides which files get which derivative, for jobs, for the folder watcher and for single requests. Clients read the same table with the query `media.formats`, so the interface offers only what the daemon can make.
+
+A file qualifies in one of two ways. FFmpeg looks into a file, so for videos and audio the content that the indexer recognized is enough, whatever the name is. The image decoder goes by the name, so for pictures the extension decides.
+
+| Kind | Files | Options | Recipe | Made again when |
+| --- | --- | --- | --- | --- |
+| `thumb`: `icon`, `grid` and `detail`, each `@1x` and `@2x` | JPEG, PNG, GIF, WebP, BMP, TIFF, TGA, ICO, QOI, PNM, farbfeld, SVG and PDF. HEIC, HEIF and AVIF in builds with the `heif` feature, videos in builds with FFmpeg | Sizes and `regenerate` in the policy of a location. The quality is a setting of the library. `media.thumbnail` takes `paths`, `size`, `quality` and `force` | `webp-thumbnail@1` | The recipe is newer, or `regenerate` or `force` is set |
+| `thumbstrip`: `thumbstrip_preview`, `thumbstrip_detailed`, `thumbstrip_mobile` | Videos, in builds with FFmpeg | `regenerate` in the policy, `variants` and `force` in a request | `webp-thumbstrip@1` | As above |
+| `proxy`: `proxy_scrub`, `proxy_ultra`, `proxy_quick`, `proxy_edit` | Videos up to 5 GiB | `regenerate` in the policy, `resolution`, `use_hardware_accel` and `force` in a request | `h264-proxy@1` | As above |
+| `transcript`: `srt` | Audio and videos, in builds with speech-to-text. The released builds do not have it | `language`, `model` and `reprocess` in the policy, `language` and `model` in a request | `whisper-srt@1` | The recipe is newer, or `reprocess` is set |
+| `gaussian_splat`: `ply` | JPEG, PNG, WebP, BMP and TIFF | `model_path` in a request | `sharp-ply@1` | The recipe is newer |
+| `ocr` | Nothing. OCR has no engine, so a request is refused and stores no text | None | None | |
+| `embeddings` | Nothing | None | None | |
+
+The policy of a location counts when you start a job for that location with `locations.triggerJob`. The folder watcher makes thumbnails and thumbstrips of new and changed files with the default settings.
+
+The thumbnail quality of a library is the quality of the `grid` sizes. `icon` gets 5 less and `detail` 5 more, from 1 to 100. A new quality counts for thumbnails made after it.
+
+A proxy uses a hardware encoder when one works on this device. FFmpeg lists every encoder it was built with, so the first proxy after a start lets each candidate encode a few frames, and the answer counts for the videos after it. When none works, libx264 encodes on the processor. When the hardware fails in the middle of a video, libx264 encodes that video from the start, and the next proxy checks the hardware again. The log of the job names the encoder of each proxy.
+
+Whisper models are in `models/whisper` in the data folder of the daemon. Versions up to 3.20 kept them in the default data folder, whichever daemon asked. Models that are there are still found and are not downloaded again.
+
+### Sources
+
+A derivative belongs to a content, so any file with that content can be its source. WingDrive takes one that this device can read at that moment: first copies on local disks, then on network drives, and among equal ones the file that was asked for. Files of other devices and of disks that are not plugged in do not count. Only the thumbnail job can also fetch a file from a connected cloud.
+
+A job looks for the source right before it works on a file. When a file was deleted while the job was paused, or no copy can be read, the job leaves it out and goes on. The number of these files is `missing_count` in the report of the job, and the log of the job names them.
+
 ### Recipes
 
 A recipe is the name and version of the way to make one kind of sidecar, for example `webp-thumbnail@1`. The list is in `core/src/ops/sidecar/recipe.rs`.
 
-Raise the version when the same source and settings must give a different file. The next request or batch job that meets a file of an older version makes it again, and the old file stays readable until the new one replaces it. This costs every user CPU time, so do it only when the old files are wrong or much worse. The web and desktop servers let a browser cache sidecars for a year, so a client can go on showing the old file.
+Raise the version when the same source and settings must give a different file. The next request or batch job that meets a file of an older version makes it again, and the old file stays readable until the new one replaces it. This costs every user CPU time, so do it only when the old files are wrong or much worse.
 
-Files from before recipes were recorded count as version 1. An upgrade makes nothing again. Settings such as the thumbnail quality of a location are not part of the recipe, so a new setting only applies to files made after it.
+Files from before recipes were recorded count as version 1. An upgrade makes nothing again. Settings such as the thumbnail quality of a library are not part of the recipe, so a new setting only applies to files made after it.
+
+### Addresses of Previews
+
+The web and desktop servers serve a sidecar at `/sidecar/{library}/{content}/{kind}/{variant}.{format}`. That path stays the same when the file is made again, so a client adds `v`, the `updated_at` of the sidecar's record. The record changes each time the file is made again, and only then.
+
+| Address | Answer | Effect |
+| --- | --- | --- |
+| With `v` | `max-age=31536000, immutable` | The browser keeps the file for a year and never asks for it. A file that was made again has another address. |
+| Without `v` | `no-cache` and an `ETag` | The browser asks each time and gets `304 Not Modified` while the file is the same. |
+| Any, in a protected library | `no-store` | Nothing stays in the cache when the library is locked. |
+
+`sidecarUrl` in `packages/ts-client` builds these addresses.
 
 ## Current Implementation Status
 
@@ -144,7 +177,7 @@ The VSS is partially implemented. Here is a summary of the current status:
   - A `bootstrap_scan` function to synchronize the database with the filesystem.
   - Reference sidecars, which allow tracking files as sidecars without moving them.
 - **To-Do:**
-  - **OCR and embeddings:** Neither kind has a generator.
+  - **OCR and embeddings:** Neither kind has a generator. Versions up to 3.20 stored a placeholder as the text of a picture. A migration deletes it, and one that an older device sends is ignored.
   - **Resolution of `sidecar://` addresses:** File operations refuse them, and nothing transfers a sidecar from a peer.
   - **Filesystem Watcher:** A watcher for the `sidecars` directory is needed for real-time updates.
   - **Checksumming:** Checksumming of sidecar files for integrity verification is not yet implemented.

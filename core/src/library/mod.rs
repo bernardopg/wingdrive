@@ -751,6 +751,15 @@ impl Library {
 		Ok(None)
 	}
 
+	/// These thumbnails in the quality that this library is set to.
+	pub(crate) async fn thumbnail_variants(
+		&self,
+		variants: Vec<crate::ops::media::thumbnail::ThumbnailVariantConfig>,
+	) -> Vec<crate::ops::media::thumbnail::ThumbnailVariantConfig> {
+		let quality = self.config().await.settings.thumbnail_quality;
+		crate::ops::media::thumbnail::ThumbnailVariants::for_quality(variants, quality)
+	}
+
 	/// Start thumbnail generation job
 	#[cfg(feature = "ffmpeg")]
 	pub async fn generate_thumbnails(
@@ -759,8 +768,9 @@ impl Library {
 	) -> Result<crate::infra::job::handle::JobHandle> {
 		use crate::ops::media::thumbnail::{ThumbnailJob, ThumbnailJobConfig};
 
-		let config =
+		let mut config =
 			ThumbnailJobConfig::from_sizes(self.config().await.settings.thumbnail_sizes.clone());
+		config.variants = self.thumbnail_variants(config.variants).await;
 
 		let job = if let Some(ids) = entry_ids {
 			ThumbnailJob::for_entries(ids, config)

@@ -9,14 +9,15 @@ use std::sync::Arc;
 use tracing::{debug, warn};
 
 use super::{ProxyResolution, ProxyVariantConfig, ProxyVariants};
+use crate::ops::{media::formats, sidecar::SidecarKind};
 
 pub struct ProxyProcessor {
 	library: Arc<Library>,
 	pub variant: ProxyVariantConfig,
 	enabled: bool,
-	max_file_size_gb: u64,
+	/// A lower limit than the one that every proxy has
+	max_file_size_gb: Option<u64>,
 	use_hardware_accel: bool,
-	preset: String,
 	regenerate: bool,
 }
 
@@ -26,9 +27,8 @@ impl ProxyProcessor {
 			library,
 			variant: ProxyVariants::scrubbing(), // Only scrubbing proxy
 			enabled: false,                      // Disabled by default
-			max_file_size_gb: super::MAX_FILE_SIZE_GB,
+			max_file_size_gb: None,
 			use_hardware_accel: true,
-			preset: "ultrafast".to_string(),
 			regenerate: false,
 		}
 	}
@@ -44,12 +44,17 @@ impl ProxyProcessor {
 	}
 
 	pub fn with_max_file_size_gb(mut self, max_gb: u64) -> Self {
-		self.max_file_size_gb = max_gb;
+		self.max_file_size_gb = Some(max_gb);
 		self
 	}
 
 	pub fn with_hardware_accel(mut self, use_hw: bool) -> Self {
 		self.use_hardware_accel = use_hw;
+		self
+	}
+
+	pub fn with_regenerate(mut self, regenerate: bool) -> Self {
+		self.regenerate = regenerate;
 		self
 	}
 
@@ -59,7 +64,7 @@ impl ProxyProcessor {
 		}
 
 		if let Some(max_size) = settings.get("max_file_size_gb").and_then(|v| v.as_u64()) {
-			self.max_file_size_gb = max_size;
+			self.max_file_size_gb = Some(max_size);
 		}
 
 		if let Some(use_hw) = settings.get("use_hardware_accel").and_then(|v| v.as_bool()) {
@@ -92,12 +97,11 @@ impl ProxyProcessor {
 			return false;
 		}
 
-		// Check both MIME type and extension
-		let supported = super::is_proxy_supported(
-			entry.mime_type.as_deref(),
-			entry.size,
-			self.max_file_size_gb,
-		);
+		let is_small_enough = self
+			.max_file_size_gb
+			.is_none_or(|max| entry.size / (1024 * 1024 * 1024) <= max);
+		let supported = is_small_enough
+			&& formats::cover_type(&SidecarKind::Proxy, entry.mime_type.as_deref(), entry.size);
 		if !supported {
 			debug!(
 				"Skipping proxy generation for {}: not a video or too large ({} bytes)",
@@ -112,6 +116,17 @@ impl ProxyProcessor {
 		&self,
 		db: &sea_orm::DatabaseConnection,
 		entry: &ProcessorEntry,
+	) -> Result<ProcessorResult> {
+		self.process_and_log(db, entry, &|line| debug!("{line}"))
+			.await
+	}
+
+	/// Like `process`, for a job that tells people in `log` which encoder it uses.
+	pub(crate) async fn process_and_log(
+		&self,
+		db: &sea_orm::DatabaseConnection,
+		entry: &ProcessorEntry,
+		log: &(dyn Fn(String) + Send + Sync),
 	) -> Result<ProcessorResult> {
 		if !self.enabled {
 			return Ok(ProcessorResult::success(0, 0));
@@ -149,8 +164,8 @@ impl ProxyProcessor {
 			&entry.path,
 			&[self.variant.clone()],
 			self.use_hardware_accel,
-			&self.preset,
 			self.regenerate,
+			log,
 		)
 		.await
 		.map_err(|e| anyhow::anyhow!("Proxy generation failed: {}", e))?;

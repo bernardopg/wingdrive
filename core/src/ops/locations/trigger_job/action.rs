@@ -25,8 +25,11 @@ use uuid::Uuid;
 pub enum JobType {
 	Thumbnail,
 	Thumbstrip,
+	Proxy,
+	/// Refused: OCR has no engine yet.
 	Ocr,
 	SpeechToText,
+	/// Refused: nothing detects objects yet.
 	ObjectDetection,
 }
 
@@ -35,6 +38,7 @@ impl std::fmt::Display for JobType {
 		match self {
 			JobType::Thumbnail => write!(f, "thumbnail"),
 			JobType::Thumbstrip => write!(f, "thumbstrip"),
+			JobType::Proxy => write!(f, "proxy"),
 			JobType::Ocr => write!(f, "ocr"),
 			JobType::SpeechToText => write!(f, "speech_to_text"),
 			JobType::ObjectDetection => write!(f, "object_detection"),
@@ -114,7 +118,8 @@ impl LibraryAction for LocationTriggerJobAction {
 					.await
 					.map_err(ActionError::SeaOrm)?;
 
-				let config = job_policies.thumbnail.to_job_config();
+				let mut config = job_policies.thumbnail.to_job_config();
+				config.variants = library.thumbnail_variants(config.variants).await;
 				let job = if entry_uuids.is_empty() {
 					// No entries in location, but still dispatch job to log this
 					crate::ops::media::thumbnail::ThumbnailJob::new(config)
@@ -155,21 +160,33 @@ impl LibraryAction for LocationTriggerJobAction {
 				})?
 			}
 
-			JobType::Ocr => {
-				if !job_policies.ocr.enabled && !self.input.force {
+			JobType::Proxy => {
+				if !job_policies.proxy.enabled && !self.input.force {
 					return Err(ActionError::Validation {
 						field: "job_type".to_string(),
-						message: "OCR is disabled for this location. Use force=true to override."
-							.to_string(),
+						message:
+							"Proxy generation is disabled for this location. Use force=true to override."
+								.to_string(),
 					});
 				}
 
-				let config = job_policies.ocr.to_job_config(Some(self.input.location_id));
-				let job = crate::ops::media::ocr::OcrJob::new(config);
+				// Only what this location decides about: nested ones have their own policies
+				let entry_uuids = own_entries(db, self.input.location_id)
+					.await
+					.map_err(ActionError::SeaOrm)?;
+				let config = job_policies.proxy.to_job_config();
+				let job = crate::ops::media::proxy::ProxyJob::for_entries(entry_uuids, config);
 
 				library.jobs().dispatch(job).await.map_err(|e| {
-					ActionError::Internal(format!("Failed to dispatch OCR job: {}", e))
+					ActionError::Internal(format!("Failed to dispatch proxy job: {}", e))
 				})?
+			}
+
+			JobType::Ocr => {
+				return Err(ActionError::Validation {
+					field: "job_type".to_string(),
+					message: crate::ops::media::ocr::NO_ENGINE.to_string(),
+				});
 			}
 
 			#[cfg(feature = "speech-to-text")]

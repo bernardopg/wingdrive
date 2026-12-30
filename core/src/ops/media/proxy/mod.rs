@@ -17,36 +17,19 @@ pub use action::GenerateProxyAction;
 pub use config::{ProxyJobConfig, ProxyResolution, ProxyVariantConfig, ProxyVariants};
 pub use error::{ProxyError, ProxyResult};
 pub use generator::{ProxyGenerator, ProxyInfo};
-pub use hardware::{detect_hardware_accel, HardwareAccel};
+pub(crate) use hardware::Encoders;
+pub use hardware::HardwareAccel;
 pub use job::ProxyJob;
 pub use processor::ProxyProcessor;
 pub use state::{ProxyPhase, ProxyState};
 
 use crate::library::Library;
 use crate::ops::sidecar::types::SidecarKind;
+use generator::SOFTWARE_ENCODER;
 use std::path::Path;
 use std::sync::Arc;
 use tracing::{debug, warn};
 use uuid::Uuid;
-
-/// Videos above this size are too slow to encode for a preview.
-pub(crate) const MAX_FILE_SIZE_GB: u64 = 5;
-
-/// Check if a file can have a proxy, from its extension or MIME type and its size
-pub(crate) fn is_proxy_supported(
-	file_type: Option<&str>,
-	size: u64,
-	max_file_size_gb: u64,
-) -> bool {
-	size / (1024 * 1024 * 1024) <= max_file_size_gb
-		&& file_type.is_some_and(|file_type| {
-			file_type.starts_with("video/")
-				|| matches!(
-					file_type.to_lowercase().as_str(),
-					"mp4" | "mov" | "avi" | "mkv" | "webm" | "flv" | "wmv" | "m4v"
-				)
-		})
-}
 
 /// Generate proxy for a single video file
 ///
@@ -59,9 +42,9 @@ pub(crate) fn is_proxy_supported(
 /// * `content_uuid` - The UUID of the content identity
 /// * `video_path` - The filesystem path to the video file
 /// * `variants` - The proxy variants to generate
-/// * `use_hardware_accel` - Whether to use hardware acceleration if available
-/// * `preset` - FFmpeg preset (ultrafast, veryfast, fast, medium, slow)
-/// * `regenerate` - Whether to regenerate existing proxies
+/// * `use_hardware_accel` - Whether to use a hardware encoder when one works on this device
+/// * `regenerate` - Makes proxies again that exist already
+/// * `log` - Gets a line for each encoder that is used, before it starts
 ///
 /// # Returns
 /// Number of proxies successfully generated
@@ -71,8 +54,8 @@ pub async fn generate_proxy_for_file(
 	video_path: &Path,
 	variants: &[ProxyVariantConfig],
 	use_hardware_accel: bool,
-	preset: &str,
 	regenerate: bool,
+	log: &(dyn Fn(String) + Send + Sync),
 ) -> ProxyResult<usize> {
 	// Get sidecar manager
 	let sidecar_manager = library
@@ -104,14 +87,8 @@ pub async fn generate_proxy_for_file(
 			continue;
 		};
 
-		// Generate proxy using generator
-		let generator = ProxyGenerator::new(
-			variant_config.clone(),
-			preset.to_string(),
-			use_hardware_accel,
-		);
-
-		match generator.generate(video_path, draft.path()).await {
+		let encoders = use_hardware_accel.then(|| sidecar_manager.encoders());
+		match encode(variant_config, video_path, &draft.path(), encoders, log).await {
 			Ok(proxy_info) => {
 				if let Err(e) = sidecar_manager.publish(library, draft).await {
 					warn!(
@@ -143,4 +120,43 @@ pub async fn generate_proxy_for_file(
 	}
 
 	Ok(generated_count)
+}
+
+/// Makes one proxy, with the hardware among `encoders` when some of it works.
+///
+/// Hardware that passed its check can still fail in the middle of a video: a driver stops, or
+/// another app takes the last session that a card allows. The processor starts that video over.
+async fn encode(
+	variant: &ProxyVariantConfig,
+	video: &Path,
+	output: &Path,
+	encoders: Option<&Encoders>,
+	log: &(dyn Fn(String) + Send + Sync),
+) -> ProxyResult<ProxyInfo> {
+	let name = variant.variant.as_str();
+	let hardware = match encoders {
+		Some(encoders) => encoders.working().await,
+		None => None,
+	};
+	let software = ProxyGenerator::new(variant.clone(), None);
+	if let (Some(encoders), Some(hardware)) = (encoders, hardware) {
+		let encoder = hardware.encoder_name();
+		log(format!("Encoding {name} with {encoder}"));
+		let made = ProxyGenerator::new(variant.clone(), Some(hardware))
+			.generate(video, output)
+			.await;
+		let Err(error @ ProxyError::FFmpegProcessFailed(_)) = made else {
+			return made;
+		};
+		log(format!("{encoder} failed: {error}"));
+		log(format!("Encoding {name} again with {SOFTWARE_ENCODER}"));
+		let made = software.generate(video, output).await;
+		// When the processor fails too, the video is at fault.
+		if made.is_ok() {
+			encoders.failed(hardware).await;
+		}
+		return made;
+	}
+	log(format!("Encoding {name} with {SOFTWARE_ENCODER}"));
+	software.generate(video, output).await
 }

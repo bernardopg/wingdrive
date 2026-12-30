@@ -17,7 +17,7 @@ const bunTest: string = 'bun:test';
 const {mock} = (await import(bunTest)) as {mock: {module(specifier: string, factory: () => unknown): void}};
 mock.module('@wingdrive/assets/svgs/ext/Extras/urls', () => ({beardedIconUrls: {}}));
 
-import type {File, WingDriveClient} from '@wingdrive/ts-client';
+import type {File, MediaFormatsOutput, WingDriveClient} from '@wingdrive/ts-client';
 import type {ReactElement, ReactNode} from 'react';
 import type {Platform} from '../contexts/PlatformContext';
 import type {ServerContextValue} from '../contexts/ServerContext';
@@ -133,7 +133,7 @@ export const fakeServer: ServerContextValue = {
 	serverUrl: 'http://127.0.0.1:9420',
 	libraryId: 'library-1',
 	isReady: true,
-	buildSidecarUrl: (contentUuid, kind, variant, format) =>
+	buildSidecarUrl: (contentUuid, {kind, variant, format}) =>
 		`http://127.0.0.1:9420/sidecar/library-1/${contentUuid}/${kind}/${variant}.${format}`,
 	buildThumbUrl: (physicalPath, size) =>
 		`http://127.0.0.1:9420/thumb?path=${encodeURIComponent(physicalPath)}&size=${size}`
@@ -320,6 +320,17 @@ export async function press(target: Element | Document | Window, key: string, in
 	});
 	await settle(1);
 }
+
+/** What `media.formats` answers in a build that has everything. */
+export const everyFormat: MediaFormatsOutput = {
+	derivatives: [
+		{kind: 'thumb', extensions: ['jpg', 'png', 'heic', 'pdf'], content_kinds: ['video'], max_bytes: null},
+		{kind: 'thumbstrip', extensions: [], content_kinds: ['video'], max_bytes: null},
+		{kind: 'proxy', extensions: [], content_kinds: ['video'], max_bytes: 5 * 1024 ** 3},
+		{kind: 'transcript', extensions: [], content_kinds: ['audio', 'video'], max_bytes: null},
+		{kind: 'gaussian_splat', extensions: ['jpg', 'png'], content_kinds: [], max_bytes: null}
+	]
+};
 
 let nextFile = 0;
 

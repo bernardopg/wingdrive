@@ -29,9 +29,12 @@ use crate::{
 		job::types::JobId,
 	},
 	library::Library,
-	ops::sidecar::{
-		SidecarFormat, SidecarKind, SidecarPath, SidecarPathBuilder, SidecarRecipe, SidecarStatus,
-		SidecarVariant,
+	ops::{
+		media::proxy::Encoders,
+		sidecar::{
+			SidecarFormat, SidecarKind, SidecarPath, SidecarPathBuilder, SidecarRecipe,
+			SidecarStatus, SidecarVariant,
+		},
 	},
 };
 use draft::Claims;
@@ -72,6 +75,7 @@ pub struct SidecarManager {
 	/// anything is still working on it.
 	generation_jobs: Mutex<HashMap<SidecarKey, JobId>>,
 	claims: Claims,
+	encoders: Encoders,
 	/// Names the scratch folder of this run of the app.
 	run: String,
 }
@@ -84,8 +88,15 @@ impl SidecarManager {
 			path_builders: RwLock::new(HashMap::new()),
 			generation_jobs: Mutex::new(HashMap::new()),
 			claims: Claims::default(),
+			encoders: Encoders::default(),
 			run: Uuid::new_v4().to_string(),
 		}
+	}
+
+	/// The hardware encoders of this device. They are kept here, so that every job and the watcher
+	/// share one check.
+	pub(crate) fn encoders(&self) -> &Encoders {
+		&self.encoders
 	}
 
 	/// Initialize path builder for a library

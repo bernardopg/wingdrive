@@ -11,7 +11,7 @@ use uuid::Uuid;
 #[cfg(feature = "ffmpeg")]
 use {
 	super::processor::ThumbstripProcessor,
-	crate::ops::indexing::{path_resolver::PathResolver, processor::ProcessorEntry},
+	crate::ops::{media::source, sidecar::SidecarKind},
 };
 
 /// Generate thumbstrip for a single video file
@@ -59,68 +59,9 @@ impl LibraryAction for GenerateThumbstripAction {
 	) -> Result<Self::Output, ActionError> {
 		#[cfg(feature = "ffmpeg")]
 		{
-			use crate::infra::db::entities;
-			use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
-
-			let db = library.db().conn();
-
-			// Load entry by UUID
-			let entry = entities::entry::Entity::find()
-				.filter(entities::entry::Column::Uuid.eq(self.input.entry_uuid))
-				.one(db)
-				.await
-				.map_err(|e| ActionError::Internal(format!("Failed to load entry: {}", e)))?
-				.ok_or_else(|| ActionError::Internal("Entry not found".to_string()))?;
-
-			// Get full path
-			let path = PathResolver::get_full_path(db, entry.id)
-				.await
-				.map_err(|e| ActionError::Internal(format!("Failed to resolve path: {}", e)))?;
-
-			// Get MIME type
-			let mime_type = if let Some(content_id) = entry.content_id {
-				if let Ok(Some(ci)) = entities::content_identity::Entity::find_by_id(content_id)
-					.one(db)
-					.await
-				{
-					if let Some(mime_id) = ci.mime_type_id {
-						if let Ok(Some(mime)) = entities::mime_type::Entity::find_by_id(mime_id)
-							.one(db)
-							.await
-						{
-							Some(mime.mime_type)
-						} else {
-							None
-						}
-					} else {
-						None
-					}
-				} else {
-					None
-				}
-			} else {
-				return Err(ActionError::Internal(
-					"Entry has no content identity".to_string(),
-				));
-			};
-
-			// Build processor entry
-			let kind = match entry.kind {
-				0 => crate::ops::indexing::state::EntryKind::File,
-				1 => crate::ops::indexing::state::EntryKind::Directory,
-				2 => crate::ops::indexing::state::EntryKind::Symlink,
-				_ => crate::ops::indexing::state::EntryKind::File,
-			};
-
-			let proc_entry = ProcessorEntry {
-				id: entry.id,
-				uuid: entry.uuid,
-				path: path.clone(),
-				kind,
-				size: entry.size as u64,
-				content_id: entry.content_id,
-				mime_type: mime_type.clone(),
-			};
+			let source =
+				source::for_request(&library, &SidecarKind::Thumbstrip, self.input.entry_uuid)
+					.await?;
 
 			// Create thumbstrip processor with custom settings
 			let mut processor =
@@ -136,17 +77,13 @@ impl LibraryAction for GenerateThumbstripAction {
 					.map_err(|e| ActionError::Internal(format!("Invalid settings: {}", e)))?;
 			}
 
-			// Check if processor should run
-			if !processor.should_process(&proc_entry) {
-				return Err(ActionError::Internal(
-					"File type does not support thumbstrips (not a video)".to_string(),
-				));
-			}
-
 			// Process the file
-			let result = processor.process(db, &proc_entry).await.map_err(|e| {
-				ActionError::Internal(format!("Thumbstrip generation failed: {}", e))
-			})?;
+			let result = processor
+				.process(library.db().conn(), &source)
+				.await
+				.map_err(|e| {
+					ActionError::Internal(format!("Thumbstrip generation failed: {}", e))
+				})?;
 
 			if !result.success {
 				return Err(ActionError::Internal(

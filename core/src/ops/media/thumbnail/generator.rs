@@ -1,6 +1,10 @@
 //! Thumbnail generation engine using existing WingDrive crates
 
 use super::error::{ThumbnailError, ThumbnailResult};
+use crate::{
+	domain::ContentKind,
+	ops::{media::formats, sidecar::SidecarKind},
+};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use wing_media_metadata::exif::Orientation;
@@ -23,25 +27,18 @@ pub enum ThumbnailGenerator {
 }
 
 impl ThumbnailGenerator {
-	/// Create appropriate generator for a MIME type
-	pub fn for_mime_type(mime_type: &str) -> ThumbnailResult<Self> {
-		match mime_type {
-			mime if mime.starts_with("image/") => Ok(Self::Image(ImageGenerator::new())),
-			mime if mime.starts_with("video/") => {
-				#[cfg(feature = "ffmpeg")]
-				{
-					Ok(Self::Video(VideoGenerator::new()))
-				}
-				#[cfg(not(feature = "ffmpeg"))]
-				{
-					Err(ThumbnailError::other(
-						"Video thumbnail generation requires FFmpeg feature to be enabled",
-					))
-				}
-			}
-			"application/pdf" => Ok(Self::Document(DocumentGenerator::new())),
-			_ => Err(ThumbnailError::unsupported_format(mime_type)),
+	/// The generator for a file with this MIME type or extension.
+	///
+	/// `media::formats` says which files have one in this build.
+	pub fn for_mime_type(file_type: &str) -> ThumbnailResult<Self> {
+		if !formats::cover_type(&SidecarKind::Thumb, Some(file_type), 0) {
+			return Err(ThumbnailError::unsupported_format(file_type));
 		}
+		Ok(match formats::kind_of(file_type) {
+			ContentKind::Video => Self::Video(VideoGenerator::new()),
+			ContentKind::Document => Self::Document(DocumentGenerator::new()),
+			_ => Self::Image(ImageGenerator::new()),
+		})
 	}
 
 	/// Generate thumbnail

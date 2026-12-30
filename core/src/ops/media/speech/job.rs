@@ -7,7 +7,10 @@ use crate::{
 		job::{prelude::*, traits::DynJob},
 	},
 	location::nesting,
-	ops::{indexing::processor::ProcessorEntry, media::request_key, sidecar::types::SidecarKind},
+	ops::{
+		media::{formats, request_key, source},
+		sidecar::types::SidecarKind,
+	},
 };
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
@@ -26,7 +29,7 @@ pub struct SpeechToTextJobConfig {
 	pub model: String,
 	/// Language code (None = auto-detect)
 	pub language: Option<String>,
-	/// Reprocess files that already have subtitles
+	/// Transcribe files again that already have subtitles
 	pub reprocess: bool,
 }
 
@@ -49,6 +52,9 @@ pub struct SpeechJobState {
 	processed: usize,
 	success_count: usize,
 	error_count: usize,
+	/// Last, because older MessagePack checkpoints omit it.
+	#[serde(default)]
+	missing_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -74,6 +80,7 @@ impl SpeechToTextJob {
 				processed: 0,
 				success_count: 0,
 				error_count: 0,
+				missing_count: 0,
 			},
 		}
 	}
@@ -110,6 +117,7 @@ impl JobHandler for SpeechToTextJob {
 					total_processed: self.state.processed,
 					success_count: self.state.success_count,
 					error_count: self.state.error_count,
+					missing_count: self.state.missing_count,
 				});
 			}
 		}
@@ -121,35 +129,22 @@ impl JobHandler for SpeechToTextJob {
 
 		let processor = SpeechToTextProcessor::new(ctx.library_arc())
 			.with_model(self.config.model.clone())
-			.with_language(self.config.language.clone());
+			.with_language(self.config.language.clone())
+			.with_regenerate(self.config.reprocess);
 
 		let total = self.state.entries.len();
 
 		while self.state.processed < total {
 			ctx.check_interrupt().await?;
 
-			let (entry_id, path, mime_type) = &self.state.entries[self.state.processed];
-
-			// Load entry to get content_id
-			let entry_model = entry::Entity::find_by_id(*entry_id)
-				.one(ctx.library_db())
-				.await?
-				.ok_or_else(|| JobError::execution("Entry not found"))?;
-
-			let proc_entry = ProcessorEntry {
-				id: *entry_id,
-				uuid: entry_model.uuid,
-				path: path.clone(),
-				kind: crate::ops::indexing::state::EntryKind::File,
-				size: entry_model.size as u64,
-				content_id: entry_model.content_id,
-				mime_type: mime_type.clone(),
-			};
-
-			if !processor.should_process(&proc_entry) {
+			let file = &self.state.entries[self.state.processed];
+			let Some(proc_entry) = source::for_job(&ctx, &SidecarKind::Transcript, file).await?
+			else {
+				self.state.missing_count += 1;
 				self.state.processed += 1;
 				continue;
-			}
+			};
+			let path = proc_entry.path.as_path();
 
 			// Get audio duration for progress estimation
 			let audio_duration = super::get_audio_duration_public(path).await.unwrap_or(1.0);
@@ -215,14 +210,15 @@ impl JobHandler for SpeechToTextJob {
 
 		self.state.phase = SpeechPhase::Complete;
 		ctx.log(format!(
-			"Speech-to-text complete: {} success, {} errors",
-			self.state.success_count, self.state.error_count
+			"Speech-to-text complete: {} success, {} errors, {} without a readable copy",
+			self.state.success_count, self.state.error_count, self.state.missing_count
 		));
 
 		Ok(SpeechToTextJobOutput {
 			total_processed: self.state.processed,
 			success_count: self.state.success_count,
 			error_count: self.state.error_count,
+			missing_count: self.state.missing_count,
 		})
 	}
 }
@@ -234,13 +230,11 @@ impl SpeechToTextJob {
 		ctx.log("Starting speech-to-text discovery");
 
 		// Ensure whisper model is downloaded FIRST
-		let data_dir = crate::config::default_data_dir()
-			.map_err(|e| JobError::execution(format!("Failed to get data dir: {}", e)))?;
-
 		let model = crate::ops::models::WhisperModel::from_str(&self.config.model)
 			.ok_or_else(|| JobError::execution(format!("Invalid model: {}", self.config.model)))?;
 
-		let _model_path = crate::ops::models::ensure_whisper_model(ctx, model, &data_dir).await?;
+		let data_dir = &ctx.library().core_context().data_dir;
+		let _model_path = crate::ops::models::ensure_whisper_model(ctx, model, data_dir).await?;
 
 		ctx.log("Model ready, discovering files...");
 
@@ -251,11 +245,15 @@ impl SpeechToTextJob {
 			ctx.log(format!("Single file mode: processing entry {}", entry_uuid));
 
 			// Load the specific entry
-			let entry_model = entry::Entity::find()
+			let Some(entry_model) = entry::Entity::find()
 				.filter(entry::Column::Uuid.eq(entry_uuid))
 				.one(db)
 				.await?
-				.ok_or_else(|| JobError::execution("Entry not found"))?;
+			else {
+				ctx.log("The file is gone");
+				self.state.missing_count = 1;
+				return Ok(());
+			};
 
 			if let Some(content_id) = entry_model.content_id {
 				if let Ok(Some(ci)) = content_identity::Entity::find_by_id(content_id)
@@ -265,9 +263,10 @@ impl SpeechToTextJob {
 					if let Some(mime_id) = ci.mime_type_id {
 						if let Ok(Some(mime)) = mime_type::Entity::find_by_id(mime_id).one(db).await
 						{
-							if super::is_speech_supported(
-								&mime.mime_type,
-								ctx.library().core_context().file_type_registry(),
+							if formats::cover_type(
+								&SidecarKind::Transcript,
+								Some(&mime.mime_type),
+								entry_model.size as u64,
 							) {
 								if let Ok(path) = crate::ops::indexing::PathResolver::get_full_path(
 									db,
@@ -314,9 +313,10 @@ impl SpeechToTextJob {
 					if let Some(mime_id) = ci.mime_type_id {
 						if let Ok(Some(mime)) = mime_type::Entity::find_by_id(mime_id).one(db).await
 						{
-							if super::is_speech_supported(
-								&mime.mime_type,
-								ctx.library().core_context().file_type_registry(),
+							if formats::cover_type(
+								&SidecarKind::Transcript,
+								Some(&mime.mime_type),
+								entry_model.size as u64,
 							) {
 								if let Ok(path) = crate::ops::indexing::PathResolver::get_full_path(
 									db,
@@ -351,6 +351,8 @@ pub struct SpeechToTextJobOutput {
 	pub total_processed: usize,
 	pub success_count: usize,
 	pub error_count: usize,
+	/// Files that are gone, or of which this device can read no copy now
+	pub missing_count: usize,
 }
 
 impl From<SpeechToTextJobOutput> for JobOutput {
@@ -359,6 +361,7 @@ impl From<SpeechToTextJobOutput> for JobOutput {
 			total_processed: output.total_processed,
 			success_count: output.success_count,
 			error_count: output.error_count,
+			missing_count: output.missing_count,
 		}
 	}
 }

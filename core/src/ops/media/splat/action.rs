@@ -67,7 +67,6 @@ impl LibraryAction for GenerateSplatAction {
 			location_id: None,
 			entry_uuid: Some(self.input.entry_uuid), // Single file mode
 			model_path: self.input.model_path,
-			reprocess: false,
 		};
 
 		// Create job

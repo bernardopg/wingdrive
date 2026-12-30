@@ -50,6 +50,9 @@ pub enum JobOutput {
 		skipped_count: u64,
 		error_count: u64,
 		total_size_bytes: u64,
+		/// Files that were gone, or of which this device could read no copy
+		#[serde(default)]
+		missing_count: u64,
 	},
 
 	/// File move/rename operation output
@@ -109,6 +112,9 @@ pub enum JobOutput {
 		total_processed: usize,
 		success_count: usize,
 		error_count: usize,
+		/// Files that were gone, or of which this device could read no copy
+		#[serde(default)]
+		missing_count: usize,
 	},
 
 	/// Gaussian splat generation output
@@ -116,6 +122,9 @@ pub enum JobOutput {
 		total_processed: usize,
 		success_count: usize,
 		error_count: usize,
+		/// Files that were gone, or of which this device could read no copy
+		#[serde(default)]
+		missing_count: usize,
 	},
 
 	/// Generic output with custom data
@@ -247,12 +256,17 @@ impl fmt::Display for JobOutput {
 				generated_count,
 				skipped_count,
 				error_count,
+				missing_count,
 				total_size_bytes,
 			} => {
 				write!(
 					f,
-					"Generated {} thumbnails ({} skipped, {} errors, {} bytes)",
-					generated_count, skipped_count, error_count, total_size_bytes
+					"Generated {} thumbnails ({} skipped, {} errors{}, {} bytes)",
+					generated_count,
+					skipped_count,
+					error_count,
+					without_a_copy(*missing_count),
+					total_size_bytes
 				)
 			}
 			Self::FileMove {
@@ -328,26 +342,42 @@ impl fmt::Display for JobOutput {
 				total_processed,
 				success_count,
 				error_count,
+				missing_count,
 			} => {
 				write!(
 					f,
-					"Speech-to-text: {} processed ({} success, {} errors)",
-					total_processed, success_count, error_count
+					"Speech-to-text: {} processed ({} success, {} errors{})",
+					total_processed,
+					success_count,
+					error_count,
+					without_a_copy(*missing_count as u64)
 				)
 			}
 			Self::GaussianSplat {
 				total_processed,
 				success_count,
 				error_count,
+				missing_count,
 			} => {
 				write!(
 					f,
-					"Gaussian splat: {} processed ({} success, {} errors)",
-					total_processed, success_count, error_count
+					"Gaussian splat: {} processed ({} success, {} errors{})",
+					total_processed,
+					success_count,
+					error_count,
+					without_a_copy(*missing_count as u64)
 				)
 			}
 			Self::Custom(_) => write!(f, "Custom output"),
 		}
+	}
+}
+
+/// The part of a summary about files that a job had to leave out. Empty when there were none.
+fn without_a_copy(count: u64) -> String {
+	match count {
+		0 => String::new(),
+		count => format!(", {count} without a readable copy"),
 	}
 }
 
@@ -409,6 +439,10 @@ mod tests {
 				"Generated 5 thumbnails (1 skipped, 0 errors, 900 bytes)",
 			),
 			(
+				r#"{"type":"ThumbnailGeneration","data":{"generated_count":5,"skipped_count":1,"error_count":0,"missing_count":2,"total_size_bytes":900}}"#,
+				"Generated 5 thumbnails (1 skipped, 0 errors, 2 without a readable copy, 900 bytes)",
+			),
+			(
 				r#"{"type":"FileMove","data":{"moved_count":1,"failed_count":0,"total_bytes":7}}"#,
 				"Moved 1 files (0 failed, 0 skipped, 7 bytes)",
 			),
@@ -439,6 +473,10 @@ mod tests {
 			(
 				r#"{"type":"GaussianSplat","data":{"total_processed":2,"success_count":0,"error_count":2}}"#,
 				"Gaussian splat: 2 processed (0 success, 2 errors)",
+			),
+			(
+				r#"{"type":"GaussianSplat","data":{"total_processed":2,"success_count":1,"error_count":0,"missing_count":1}}"#,
+				"Gaussian splat: 2 processed (1 success, 0 errors, 1 without a readable copy)",
 			),
 		];
 		for (json, summary) in cases {

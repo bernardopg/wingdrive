@@ -3,11 +3,12 @@
 use super::processor::ProxyProcessor;
 use super::{ProxyJobConfig, ProxyPhase, ProxyState};
 use crate::{
-	infra::{
-		db::entities::entry,
-		job::{prelude::*, traits::DynJob},
+	domain::ContentKind,
+	infra::job::{prelude::*, traits::DynJob},
+	ops::{
+		media::{formats, request_key, source},
+		sidecar::types::SidecarKind,
 	},
-	ops::{indexing::processor::ProcessorEntry, media::request_key, sidecar::types::SidecarKind},
 };
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
@@ -59,18 +60,32 @@ impl ProxyJob {
 		let db = ctx.library_db();
 
 		// Query for video entries with content
-		let mut query = entry::Entity::find()
+		let videos = entry::Entity::find()
 			.filter(entry::Column::Kind.eq(0)) // Files only
 			.join(JoinType::InnerJoin, entry::Relation::ContentIdentity.def())
 			.filter(content_identity::Column::KindId.eq(2)) // Video kind
 			.filter(content_identity::Column::Uuid.is_not_null());
-		if let Some(ids) = &self.entry_ids {
-			query = query.filter(entry::Column::Uuid.is_in(ids.clone()));
+		let mut results = Vec::new();
+		for ids in source::parts(self.entry_ids.as_deref()) {
+			let mut query = videos.clone();
+			if let Some(ids) = ids {
+				query = query.filter(entry::Column::Uuid.is_in(ids.iter().copied()));
+			}
+			results.extend(
+				query
+					.all(db)
+					.await
+					.map_err(|e| JobError::execution(format!("Database query failed: {}", e)))?,
+			);
 		}
-		let results = query
-			.all(db)
-			.await
-			.map_err(|e| JobError::execution(format!("Database query failed: {}", e)))?;
+		if let Some(ids) = &self.entry_ids {
+			self.state.missing_count = source::count_gone(db, ids).await?;
+		}
+		// A file that is too large is left out on purpose, and does not count as missing.
+		results.retain(|file| {
+			formats::of(&SidecarKind::Proxy)
+				.is_some_and(|formats| formats.cover(None, ContentKind::Video, file.size as u64))
+		});
 
 		ctx.log(format!("Found {} video entries", results.len()));
 
@@ -117,6 +132,8 @@ pub struct ProxyJobOutput {
 	pub total_processed: usize,
 	pub success_count: usize,
 	pub error_count: usize,
+	/// Files that are gone, or of which this device can read no copy now
+	pub missing_count: usize,
 	pub total_encoding_time_secs: u64,
 }
 
@@ -127,6 +144,7 @@ impl From<ProxyJobOutput> for JobOutput {
 			"total_processed": output.total_processed,
 			"success_count": output.success_count,
 			"error_count": output.error_count,
+			"missing_count": output.missing_count,
 			"encoding_time_secs": output.total_encoding_time_secs,
 		}))
 	}
@@ -167,6 +185,7 @@ impl JobHandler for ProxyJob {
 					.with_variant(variant.clone())
 					.with_enabled(true)
 					.with_hardware_accel(self.config.use_hardware_accel)
+					.with_regenerate(self.config.regenerate)
 			})
 			.collect();
 
@@ -176,7 +195,8 @@ impl JobHandler for ProxyJob {
 		while self.state.processed < total {
 			ctx.check_interrupt().await?;
 
-			let (entry_id, path, mime_type) = &self.state.entries[self.state.processed];
+			let file = &self.state.entries[self.state.processed];
+			let path = &file.1;
 
 			ctx.log(format!(
 				"Processing {}/{}: {}",
@@ -185,31 +205,11 @@ impl JobHandler for ProxyJob {
 				path.display()
 			));
 
-			// Load entry model
-			let entry_model = entry::Entity::find_by_id(*entry_id)
-				.one(ctx.library_db())
-				.await?
-				.ok_or_else(|| JobError::execution("Entry not found"))?;
-
-			// Build processor entry
-			let proc_entry = ProcessorEntry {
-				id: *entry_id,
-				uuid: entry_model.uuid,
-				path: path.clone(),
-				kind: crate::ops::indexing::state::EntryKind::File,
-				size: entry_model.size as u64,
-				content_id: entry_model.content_id,
-				mime_type: mime_type.clone(),
-			};
-
-			// Check if the processors should run
-			if !processors
-				.iter()
-				.all(|processor| processor.should_process(&proc_entry))
-			{
+			let Some(proc_entry) = source::for_job(&ctx, &SidecarKind::Proxy, file).await? else {
+				self.state.missing_count += 1;
 				self.state.processed += 1;
 				continue;
-			}
+			};
 
 			// Time the encoding
 			let start = std::time::Instant::now();
@@ -217,7 +217,10 @@ impl JobHandler for ProxyJob {
 			let mut created = 0;
 			let mut failure = None;
 			for processor in &processors {
-				match processor.process(ctx.library_db(), &proc_entry).await {
+				let made = processor
+					.process_and_log(ctx.library_db(), &proc_entry, &|line| ctx.log(line))
+					.await;
+				match made {
 					Ok(result) if result.success => created += result.artifacts_created,
 					Ok(result) => failure = Some(result.error.unwrap_or_default()),
 					Err(e) => failure = Some(e.to_string()),
@@ -256,14 +259,18 @@ impl JobHandler for ProxyJob {
 
 		self.state.phase = ProxyPhase::Complete;
 		ctx.log(format!(
-			"Proxy generation complete: {} success, {} errors, total encoding time: {}s",
-			self.state.success_count, self.state.error_count, self.state.total_encoding_time_secs
+			"Proxy generation complete: {} success, {} errors, {} without a readable copy, total encoding time: {}s",
+			self.state.success_count,
+			self.state.error_count,
+			self.state.missing_count,
+			self.state.total_encoding_time_secs
 		));
 
 		Ok(ProxyJobOutput {
 			total_processed: self.state.processed,
 			success_count: self.state.success_count,
 			error_count: self.state.error_count,
+			missing_count: self.state.missing_count,
 			total_encoding_time_secs: self.state.total_encoding_time_secs,
 		})
 	}
@@ -274,19 +281,6 @@ impl JobHandler for ProxyJob {
 			self.state.processed,
 			self.state.entries.len(),
 			self.state.total_encoding_time_secs
-		));
-		Ok(())
-	}
-
-	async fn on_pause(&mut self, ctx: &JobContext<'_>) -> JobResult {
-		ctx.log("Pausing proxy generation job - state will be preserved");
-		Ok(())
-	}
-
-	async fn on_cancel(&mut self, ctx: &JobContext<'_>) -> JobResult {
-		ctx.log(format!(
-			"Cancelling proxy job - generated {} proxies",
-			self.state.success_count
 		));
 		Ok(())
 	}

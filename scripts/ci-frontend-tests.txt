@@ -87,6 +87,7 @@ packages/interface/src/routes/explorer/context.test.tsx
 packages/interface/src/util/keybinds/platform.test.ts
 packages/interface/src/util/keybinds/listener.test.ts
 packages/interface/src/hooks/useClipboard.test.tsx
+packages/interface/src/hooks/useDerivatives.test.ts
 packages/interface/src/hooks/useTheme.test.tsx
 packages/interface/src/routes/explorer/explorerUtils.test.ts
 packages/interface/src/hooks/useWaitForJob.test.tsx

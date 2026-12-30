@@ -15,6 +15,8 @@ pub const GENERIC_EXTENSIONS: [&str; 17] = [
 	"bmp", "dib", "ff", "gif", "ico", "jpg", "jpeg", "png", "pnm", "qoi", "tga", "icb", "vda",
 	"vst", "tiff", "tif", "webp",
 ];
+/// The part of `GENERIC_EXTENSIONS` that stands for TGA.
+pub const TGA_EXTENSIONS: [&str; 4] = ["tga", "icb", "vda", "vst"];
 pub const SVG_EXTENSIONS: [&str; 2] = ["svg", "svgz"];
 pub const PDF_EXTENSIONS: [&str; 1] = ["pdf"];
 #[cfg(feature = "heif")]
@@ -186,6 +188,9 @@ impl<'de> serde::Deserialize<'de> for ConvertibleExtension {
 	}
 }
 
+/// Every extension that [`format_image`](crate::format_image) reads in this build, in lower case.
+///
+/// HEIF and AVIF are there only with the `heif` feature.
 #[inline]
 #[must_use]
 pub fn all_compatible_extensions() -> Vec<String> {

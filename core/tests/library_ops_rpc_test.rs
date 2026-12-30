@@ -2014,10 +2014,10 @@ async fn locations_are_suggested_indexed_on_demand_and_exported_with_media() -> 
 	let error = rpc_error(
 		&harness,
 		"action:locations.triggerJob.input",
-		trigger("ocr", false),
+		trigger("ocr", true),
 	)
 	.await;
-	assert!(error.contains("OCR is disabled"), "{error}");
+	assert!(error.contains("OCR has no engine"), "{error}");
 	let error = rpc_error(
 		&harness,
 		"action:locations.triggerJob.input",

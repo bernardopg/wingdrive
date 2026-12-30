@@ -493,7 +493,7 @@ async fn library_lock_and_sharing_policy() {
 pub(super) fn app_config(token: Value) -> Value {
 	json!({"version":1,"data_dir":"/data","log_level":"info","telemetry_enabled":false,
 		"preferences":{"theme":"dark","language":"pt"},
-		"job_logging":{"enabled":true,"log_directory":"job_logs","max_file_size":10,"include_debug":false,"log_ephemeral_jobs":false},
+		"job_logging":{"enabled":true,"max_file_size":10,"include_debug":false,"log_ephemeral_jobs":false},
 		"services":{"networking_enabled":true,"volume_monitoring_enabled":true,"fs_watcher_enabled":true,"statistics_listener_enabled":true},
 		"logging":{"main_filter":"info","streams":[]},
 		"proxy_pairing":{"auto_accept_vouched":true,"auto_vouch_to_all":false,"vouch_signature_max_age":300,"vouch_response_timeout":30,"vouch_queue_retry_limit":3},

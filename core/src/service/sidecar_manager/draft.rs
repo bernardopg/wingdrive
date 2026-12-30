@@ -196,11 +196,18 @@ impl SidecarManager {
 			.await;
 	}
 
-	/// A scratch file for a generator that has to copy its source first.
-	pub async fn scratch_file(&self, library_id: &Uuid) -> Result<NamedTempFile> {
-		Ok(NamedTempFile::new_in(
-			self.scratch_folder(library_id).await?,
-		)?)
+	/// A scratch file for a generator that has to copy its source first. It gets the extension of
+	/// the source, because the image decoder goes by it.
+	pub async fn scratch_file(
+		&self,
+		library_id: &Uuid,
+		extension: Option<&str>,
+	) -> Result<NamedTempFile> {
+		let suffix = extension.map_or_else(String::new, |extension| format!(".{extension}"));
+		let folder = self.scratch_folder(library_id).await?;
+		Ok(tempfile::Builder::new()
+			.suffix(&suffix)
+			.tempfile_in(folder)?)
 	}
 
 	async fn scratch_folder(&self, library_id: &Uuid) -> Result<PathBuf> {

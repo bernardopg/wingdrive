@@ -1237,6 +1237,60 @@ async fn a_shutdown_keeps_the_jobs_that_did_not_start() {
 	f.finish().await;
 }
 
+/// A list of jobs is read again at this event. Without it, a job that waits for a worker was
+/// missing from the list until one was free.
+#[tokio::test]
+async fn a_new_job_is_announced_while_it_waits_for_a_worker() {
+	let f = Fixture::new("announced").await;
+	let busy = f.occupy_workers().await;
+	let mut events = f.core.events.subscribe();
+	let (waiting, stage) = f.dispatch("waiting").await;
+	let id = waiting.id().to_string();
+	let announced = within("the new job", async {
+		loop {
+			match events.recv().await.unwrap() {
+				Event::JobQueued {
+					job_id, job_type, ..
+				} if job_id == id => return job_type,
+				Event::JobStarted { job_id, .. } if job_id == id => panic!("started first"),
+				_ => {}
+			}
+		}
+	})
+	.await;
+	assert_eq!(announced, StageJob::NAME);
+	let listed = f.library.jobs().list_jobs(Some(JobStatus::Queued)).await;
+	assert!(listed.unwrap().iter().any(|job| job.id.to_string() == id));
+
+	stage.order(Order::Finish);
+	for (_, stage) in &busy {
+		stage.order(Order::Finish);
+	}
+	f.events.until(waiting.id(), "completed").await;
+	f.finish().await;
+}
+
+/// Every start turned the logs on again, whatever the setting said.
+#[tokio::test]
+async fn jobs_write_no_log_while_logs_are_turned_off() {
+	let f = Fixture::with_config("no log", |config| config.job_logging.enabled = false).await;
+	let run = async |actor: &str| {
+		let (handle, stage) = f.start(actor).await;
+		stage.order(Order::Finish);
+		f.events.until(handle.id(), "completed").await;
+		let logs = f.library.job_logs_dir();
+		logs.join(format!("{}.log", handle.id())).exists()
+	};
+	assert!(!run("silent").await);
+
+	// The setting counts for the next job, without a restart.
+	let mut logging = f.core.context.job_logging();
+	logging.enabled = true;
+	f.core.context.set_job_logging(logging);
+	assert!(run("logged").await);
+	f.finish().await;
+}
+
 #[tokio::test]
 async fn a_job_that_logs_without_end_keeps_its_file_below_the_limit() {
 	const LIMIT: u64 = 16 * 1024;

@@ -174,7 +174,6 @@
 		"imageProcessing": "Image Processing",
 		"generateBlurhash": "Generate Blurhash",
 		"regenerateThumbnail": "Regenerate Thumbnail",
-		"extractText": "Extract Text (OCR)",
 		"videoProcessing": "Video Processing",
 		"generateThumbstrip": "Generate Thumbstrip",
 		"extractSubtitles": "Extract Subtitles",
@@ -465,8 +464,6 @@
 		"generateThumbstripsDescription": "Create video storyboard grids (5×5 grid of frames)",
 		"generateProxies": "Generate Proxies",
 		"generateProxiesDescription": "Create scrubbing proxies for videos (~8s per video)",
-		"extractText": "Extract Text (OCR)",
-		"extractTextDescription": "OCR and text extraction from images/PDFs",
 		"speechToText": "Speech to Text",
 		"speechToTextDescription": "Transcribe audio and video files"
 	},

@@ -42,7 +42,7 @@ pub enum LocationCmd {
 	SetClass(LocationSetClassArgs),
 	/// Turn indexing on for a location added without it
 	EnableIndexing(LocationEnableIndexingArgs),
-	/// Run a media job (thumbnails, OCR, transcription) on a location
+	/// Run a media job (thumbnails, proxies, transcription) on a location
 	Run(LocationRunArgs),
 	/// List common folders worth adding, such as Documents and Pictures
 	Suggested,

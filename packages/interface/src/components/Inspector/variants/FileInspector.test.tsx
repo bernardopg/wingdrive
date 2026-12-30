@@ -6,6 +6,7 @@ import {
 	captureMenus,
 	cleanup,
 	click,
+	everyFormat,
 	fakeDaemon,
 	fakePlatform,
 	fileFixture,
@@ -137,6 +138,7 @@ function inspect(file: File, answers: Record<string, unknown> = {}, platform = f
 		'query:files.by_id': file,
 		'query:jobs.list': {jobs: []},
 		'query:devices.list': [],
+		'query:media.formats': everyFormat,
 		...answers
 	});
 	return mount(<FileInspector file={file} />, {
@@ -283,22 +285,33 @@ describe('quick actions', () => {
 		]);
 	});
 
-	test('a document has no processing jobs', async () => {
-		await inspect(fileFixture({content_kind: 'document'}));
+	test('a document has only thumbnails, and only when the daemon can draw it', async () => {
+		const menus = captureMenus();
+		await inspect(fileFixture({extension: 'pdf', content_kind: 'document'}));
+		await click(button('Processing Jobs'));
+		expect(menus.labels()).toEqual(['Regenerate Thumbnails']);
+		cleanup();
+		await inspect(fileFixture({extension: 'docx', content_kind: 'document'}));
 		expect(allByRole('button', 'Processing Jobs')).toHaveLength(0);
+	});
+
+	test('only what the daemon can make is offered', async () => {
+		const menus = captureMenus();
+		// A released build: no speech recognition, and no table entry for text recognition.
+		const formats = everyFormat.derivatives.filter((entry) => entry.kind !== 'transcript');
+		await inspect(video(), {'query:media.formats': {derivatives: formats}});
+		await click(button('Processing Jobs'));
+		expect(menus.labels()).not.toContain('Generate Subtitles');
+		expect(menus.labels()).toContain('Generate Thumbstrip');
+		cleanup();
+
+		await inspect(photo(), {'query:media.formats': {derivatives: []}});
+		expect(allByRole('button', 'Processing Jobs')).toHaveLength(0);
+		expect(allByRole('button', 'Regenerate Thumbnails')).toHaveLength(0);
 	});
 });
 
 describe('processing and tags', () => {
-	test('OCR is requested for the photo in English without forcing a rerun', async () => {
-		const file = photo();
-		const {daemon} = await inspect(file, {'action:media.ocr.extract.input': {}});
-		await click(button('Extract Text (OCR)'));
-		expect(daemon.callsTo('action:media.ocr.extract.input')).toEqual([
-			{entry_uuid: file.id, languages: ['eng'], force: false}
-		]);
-	});
-
 	test('subtitles are requested for audio with the base model', async () => {
 		const file = fileFixture({name: 'talk', extension: 'mp3', content_kind: 'audio', content_identity: {...identity!, kind: 'audio'}});
 		const {daemon} = await inspect(file, {'action:media.speech.transcribe.input': {}});

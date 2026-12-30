@@ -137,7 +137,25 @@ async fn sidecar_preview_resolves_library_and_serves_variant_types() {
 		let (head, body) = split_response(&response);
 		assert!(head.starts_with("HTTP/1.1 200"));
 		assert!(head.contains(&format!("content-type: {content_type}")));
+		assert!(head.contains("cache-control: no-cache"));
+		let versioned = format!("{route}/{kind}/{variant}?v=1&token={token}");
+		let response = get(&url, &versioned).await;
+		let (head, _) = split_response(&response);
 		assert!(head.contains("cache-control: public, max-age=31536000, immutable"));
+
+		// The same file is not sent twice, and one that was made again is.
+		let etag = head.lines().find_map(|line| line.strip_prefix("etag: "));
+		let known = format!("If-None-Match: {}\r\n", etag.unwrap());
+		let target = format!("{route}/{kind}/{variant}?token={token}");
+		let response = get_with_headers(&url, &target, &known).await;
+		assert!(response.starts_with(b"HTTP/1.1 304"));
+		tokio::fs::write(output.join(variant), b"made again")
+			.await
+			.unwrap();
+		let response = get_with_headers(&url, &target, &known).await;
+		let (head, changed) = split_response(&response);
+		assert!(head.starts_with("HTTP/1.1 200"));
+		assert_eq!(changed, b"made again");
 		assert_eq!(body, variant.as_bytes());
 	}
 

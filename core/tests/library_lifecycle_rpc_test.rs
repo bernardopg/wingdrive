@@ -396,17 +396,21 @@ async fn location_jobs_respect_policies_and_report_unsupported_kinds() -> Result
 		)
 	};
 
-	let error = trigger(location.uuid, "ocr", false).await.unwrap_err();
-	assert!(error.to_string().contains("OCR is disabled"), "{error}");
+	let error = trigger(location.uuid, "proxy", false).await.unwrap_err();
+	assert!(error.to_string().contains("is disabled"), "{error}");
+	for force in [false, true] {
+		let error = trigger(location.uuid, "ocr", force).await.unwrap_err();
+		assert!(error.to_string().contains("OCR has no engine"), "{error}");
+	}
 	let error = trigger(location.uuid, "object_detection", true)
 		.await
 		.unwrap_err();
 	assert!(error.to_string().contains("not yet implemented"), "{error}");
-	let error = trigger(Uuid::new_v4(), "ocr", true).await.unwrap_err();
+	let error = trigger(Uuid::new_v4(), "proxy", true).await.unwrap_err();
 	assert!(error.to_string().contains("not found"), "{error}");
 
-	let output = trigger(location.uuid, "ocr", true).await?;
-	assert_eq!(output["job_type"], "ocr");
+	let output = trigger(location.uuid, "proxy", true).await?;
+	assert_eq!(output["job_type"], "proxy");
 	assert_eq!(output["location_id"], json!(location.uuid));
 	let job_id: Uuid = serde_json::from_value(output["job_id"].clone())?;
 	let listed = rpc(&harness, "query:jobs.list", json!({ "status": null })).await?;
@@ -417,6 +421,50 @@ async fn location_jobs_respect_policies_and_report_unsupported_kinds() -> Result
 		.any(|job| job["id"] == json!(job_id)));
 	wait_for_job(&harness, &output["job_id"]).await?;
 
+	harness.shutdown().await
+}
+
+/// VSS-007: a request for the text of a picture stored the name of the file as its text.
+#[tokio::test]
+async fn a_request_for_text_is_refused_and_stores_nothing() -> Result<()> {
+	let harness = IndexingHarnessBuilder::new("rpc_ocr")
+		.disable_watcher()
+		.build()
+		.await?;
+	let folder = harness.create_test_location("scans").await?;
+	image::RgbImage::from_pixel(20, 20, image::Rgb([250, 250, 250]))
+		.save(folder.path().join("receipt.png"))?;
+	folder.index("Scans", IndexMode::Deep).await?;
+	let db = harness.library.db().conn();
+	let receipt = entities::entry::Entity::find()
+		.filter(entities::entry::Column::Name.eq("receipt"))
+		.one(db)
+		.await?
+		.unwrap();
+	let error = rpc(
+		&harness,
+		"action:media.ocr.extract.input",
+		json!({ "entry_uuid": receipt.uuid, "languages": null, "force": true }),
+	)
+	.await
+	.unwrap_err();
+	assert!(error.to_string().contains("OCR has no engine"), "{error}");
+	let texts = entities::content_identity::Entity::find()
+		.filter(entities::content_identity::Column::TextContent.is_not_null())
+		.all(db)
+		.await?;
+	assert_eq!(texts, []);
+
+	// The interface offers what this table lists.
+	let formats = rpc(&harness, "query:media.formats", json!({})).await?;
+	let kinds: Vec<_> = formats["derivatives"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.map(|formats| formats["kind"].as_str().unwrap())
+		.collect();
+	assert!(kinds.contains(&"thumb") && kinds.contains(&"proxy"));
+	assert!(!kinds.contains(&"ocr"), "{kinds:?}");
 	harness.shutdown().await
 }
 

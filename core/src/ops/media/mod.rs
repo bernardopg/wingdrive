@@ -2,7 +2,7 @@
 //!
 //! This module contains jobs for processing media files including:
 //! - Thumbnail generation
-//! - OCR (text extraction from images/PDFs)
+//! - OCR (text extraction from images, without an engine so far)
 //! - Speech-to-text (audio/video transcription)
 //! - Gaussian splat generation (3D view synthesis from images)
 //! - Video transcoding
@@ -11,9 +11,11 @@
 //! - Blurhash generation for image placeholders
 
 pub mod blurhash;
+pub mod formats;
 pub mod metadata_extractor;
 pub mod ocr;
 pub mod proxy;
+pub(crate) mod source;
 pub mod splat;
 
 pub mod speech;
@@ -26,7 +28,6 @@ pub use metadata_extractor::{extract_image_metadata, extract_image_metadata_with
 pub use metadata_extractor::{
 	extract_audio_metadata, extract_video_metadata, extract_video_metadata_with_blurhash,
 };
-pub use ocr::{OcrJob, OcrProcessor};
 pub use proxy::{ProxyJob, ProxyProcessor};
 pub use splat::{GaussianSplatJob, GaussianSplatProcessor};
 
@@ -106,7 +107,7 @@ mod tests {
 		}
 
 		let mut names = vec!["thumbnail_generation", "proxy_generation"];
-		names.extend(["gaussian_splat", "ocr"]);
+		names.push("gaussian_splat");
 		#[cfg(feature = "ffmpeg")]
 		names.push("thumbstrip_generation");
 		#[cfg(feature = "speech-to-text")]
@@ -124,6 +125,34 @@ mod tests {
 		let job: ProxyJob = rmp_serde::from_slice(&bytes).unwrap();
 		// Only a job for one file has a key.
 		assert_eq!(job.dedup_key(), None);
+	}
+
+	/// Options that had no effect are gone, and MessagePack knows fields only by their place.
+	#[test]
+	fn jobs_paused_by_version_3_20_go_on() {
+		let (file, other) = (Uuid::from_u128(1), Uuid::from_u128(2));
+		let entries = [(5, "/videos/a.mp4", Some("mp4"))];
+
+		let config = (ProxyVariants::all(), true, false, "veryfast");
+		let state = ("Processing", entries, 1, 1, 0, 30);
+		let stored = rmp_serde::to_vec(&(config, state, [file, other])).unwrap();
+		let job: ProxyJob = rmp_serde::from_slice(&stored).unwrap();
+		let job = serde_json::to_value(job).unwrap();
+		assert_eq!(job["config"]["regenerate"], true);
+		assert_eq!(job["config"]["use_hardware_accel"], false);
+		assert_eq!(job["state"]["entries"][0][1], "/videos/a.mp4");
+		assert_eq!(job["state"]["total_encoding_time_secs"], 30);
+		assert_eq!(job["state"]["missing_count"], 0);
+		assert_eq!(job["entry_ids"][1], other.to_string());
+
+		let config = (None::<Uuid>, Some(file), Some("/models/sharp.pt"), false);
+		let state = ("Processing", entries, 0, 0, 0);
+		let stored = rmp_serde::to_vec(&(config, state)).unwrap();
+		let job: GaussianSplatJob = rmp_serde::from_slice(&stored).unwrap();
+		let job = serde_json::to_value(job).unwrap();
+		assert_eq!(job["config"]["model_path"], "/models/sharp.pt");
+		assert_eq!(job["state"]["entries"][0][0], 5);
+		assert_eq!(job["state"]["missing_count"], 0);
 	}
 
 	#[test]

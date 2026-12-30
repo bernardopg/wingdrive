@@ -45,7 +45,7 @@ pub struct CoreContext {
 	// File type registry (loaded once at startup, never changes)
 	pub file_type_registry: Arc<FileTypeRegistry>,
 	// Job logging configuration
-	pub job_logging_config: Option<JobLoggingConfig>,
+	job_logging: Arc<std::sync::RwLock<JobLoggingConfig>>,
 	// Data directory path (for reset and cleanup operations)
 	pub data_dir: PathBuf,
 	/// The name of the instance, set by its daemon. The default instance has none.
@@ -88,7 +88,7 @@ impl CoreContext {
 			job_owners: Arc::default(),
 			remote_job_cache: Arc::new(RemoteJobCache::new()),
 			file_type_registry: Arc::new(FileTypeRegistry::new()),
-			job_logging_config: None,
+			job_logging: Arc::default(),
 			integrations: Arc::new(crate::service::integrations::IntegrationService::new(
 				data_dir.clone(),
 			)),
@@ -146,11 +146,18 @@ impl CoreContext {
 		*self.library_manager.write().await = Some(library_manager);
 	}
 
-	/// Set job logging configuration
+	/// Sets how jobs that start from now on write their log files.
 	///
 	/// The log files are in the folder of the library that a job belongs to.
-	pub fn set_job_logging(&mut self, config: JobLoggingConfig) {
-		self.job_logging_config = Some(config);
+	pub fn set_job_logging(&self, config: JobLoggingConfig) {
+		*self.job_logging.write().unwrap_or_else(|e| e.into_inner()) = config;
+	}
+
+	pub fn job_logging(&self) -> JobLoggingConfig {
+		self.job_logging
+			.read()
+			.unwrap_or_else(|e| e.into_inner())
+			.clone()
 	}
 
 	/// Helper method for services to get the networking service

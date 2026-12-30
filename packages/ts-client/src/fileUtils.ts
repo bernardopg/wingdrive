@@ -4,7 +4,9 @@ import type { ContentKind, File } from "./generated/types";
  * Get the content kind for a file, preferring content_identity.kind if available,
  * falling back to content_kind (identified by extension during ephemeral indexing).
  */
-export function getContentKind(file: File | null | undefined): ContentKind {
+export function getContentKind(
+	file: Pick<File, "content_identity" | "content_kind"> | null | undefined,
+): ContentKind {
 	return file?.content_identity?.kind ?? file?.content_kind ?? "unknown";
 }
 

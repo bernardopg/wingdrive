@@ -138,11 +138,13 @@ pub enum LocationJobArg {
 	Thumbnail,
 	/// Generate video scrub strips
 	Thumbstrip,
-	/// Read text in images
+	/// Encode small copies of videos for smooth playback
+	Proxy,
+	/// Read text in images (not available yet)
 	Ocr,
 	/// Transcribe audio and video
 	SpeechToText,
-	/// Detect objects in images
+	/// Detect objects in images (not available yet)
 	ObjectDetection,
 }
 
@@ -151,6 +153,7 @@ impl From<LocationJobArg> for JobType {
 		match arg {
 			LocationJobArg::Thumbnail => Self::Thumbnail,
 			LocationJobArg::Thumbstrip => Self::Thumbstrip,
+			LocationJobArg::Proxy => Self::Proxy,
 			LocationJobArg::Ocr => Self::Ocr,
 			LocationJobArg::SpeechToText => Self::SpeechToText,
 			LocationJobArg::ObjectDetection => Self::ObjectDetection,

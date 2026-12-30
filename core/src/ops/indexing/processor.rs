@@ -109,14 +109,6 @@ impl Default for LocationProcessorConfig {
 					}),
 				},
 				ProcessorConfig {
-					processor_type: "ocr".to_string(),
-					enabled: false, // Expensive, user opt-in.
-					settings: serde_json::json!({
-						"languages": ["eng"],
-						"min_confidence": 0.6
-					}),
-				},
-				ProcessorConfig {
 					processor_type: "speech_to_text".to_string(),
 					enabled: false, // Very expensive, user opt-in.
 					settings: serde_json::json!({
