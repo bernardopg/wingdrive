@@ -200,11 +200,15 @@ impl crate::infra::sync::Syncable for Model {
 		cursor: Option<(crate::timestamp::Timestamp, Uuid)>,
 		batch_size: usize,
 		db: &DatabaseConnection,
-	) -> Result<Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)>, sea_orm::DbErr> {
+	) -> Result<crate::infra::sync::SyncPage, sea_orm::DbErr> {
 		use crate::infra::sync::Syncable;
 		use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 
-		let mut query = Entity::find();
+		// A row without a UUID or a time has no place in a page, so it must not take one. The
+		// scan gives both to every row it completes.
+		let mut query = Entity::find()
+			.filter(Column::Uuid.is_not_null())
+			.filter(Column::IndexedAt.is_not_null());
 
 		// Filter by device ownership if specified (critical for device-owned data sync)
 		// Entries reference volumes, which reference devices - join through the chain
@@ -220,23 +224,6 @@ impl crate::infra::sync::Syncable for Model {
 			query = query
 				.join(JoinType::InnerJoin, super::entry::Relation::Volume.def())
 				.filter(super::volume::Column::DeviceId.eq(owner_device_uuid));
-
-			// Check how many entries match for debugging
-			let count_with_device = query.clone().count(db).await?;
-
-			tracing::debug!(
-				entries_with_device = count_with_device,
-				"Entries matching device ownership through volume"
-			);
-
-			if count_with_device == 0 {
-				// A device without locations owns no entries; that is a normal answer.
-				tracing::debug!(
-					device_uuid = %owner_device_uuid,
-					"No entries found for device, returning empty"
-				);
-				return Ok(Vec::new());
-			}
 		}
 
 		// Filter by watermark timestamp if specified
@@ -293,108 +280,20 @@ impl crate::infra::sync::Syncable for Model {
 				std::collections::HashMap::new()
 			};
 
-		// Serialize each row to JSON with its UUID and timestamp.
-		let mut staged: Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)> =
-			Vec::with_capacity(results.len());
-
+		let mut found = Vec::with_capacity(results.len());
 		for entry in results {
-			let uuid = match entry.uuid {
-				Some(u) => u,
-				None => continue,
+			let (Some(uuid), Some(indexed_at)) = (entry.uuid, entry.indexed_at) else {
+				continue;
 			};
-
-			// The sync cursor filters/orders on `indexed_at`, so a row with a
-			// NULL `indexed_at` would emit a cursor the next query predicate
-			// doesn't represent. Skip them — the indexed_at backfill migration
-			// populated every existing row, so this should be unreachable.
-			let indexed_at = match entry.indexed_at {
-				Some(ts) => ts,
-				None => {
-					tracing::warn!(
-						uuid = %uuid,
-						"Entry has NULL indexed_at; skipping sync until it's populated"
-					);
-					continue;
-				}
-			};
-
-			let mut json = match entry.to_sync_json() {
-				Ok(j) => j,
-				Err(e) => {
-					tracing::warn!(error = %e, uuid = %uuid, "Failed to serialize entry for sync");
-					continue;
-				}
-			};
-
+			let mut json = entry.to_sync_json();
 			// For directories, include the absolute path from directory_paths
 			// so receiving devices get identical paths for universal addressing.
-			if entry.kind == 1 {
-				if let Some(path) = directory_paths_map.get(&entry.id) {
-					if let Some(obj) = json.as_object_mut() {
-						obj.insert(
-							"directory_path".to_string(),
-							serde_json::Value::String(path.clone()),
-						);
-					}
-				}
+			if let (Ok(json), Some(path)) = (&mut json, directory_paths_map.get(&entry.id)) {
+				json["directory_path"] = path.clone().into();
 			}
-
-			staged.push((uuid, json, indexed_at));
+			found.push((uuid, indexed_at, json));
 		}
-
-		// Batch-convert FK integer IDs to UUIDs one FK type at a time across
-		// the whole batch — single DB round trip per FK, not per record × FK.
-		// Any record that fails resolution (missing target, bad value) is
-		// dropped before we return so peers never see a sender-local int.
-		let fk_mappings = <Model as Syncable>::foreign_key_mappings();
-		if !fk_mappings.is_empty() && !staged.is_empty() {
-			let mut payloads: Vec<serde_json::Value> =
-				staged.iter().map(|(_, json, _)| json.clone()).collect();
-			let mut failed_indices: std::collections::HashSet<usize> =
-				std::collections::HashSet::new();
-
-			for fk in &fk_mappings {
-				match crate::infra::sync::fk_mapper::convert_fks_to_uuids_batch(
-					&mut payloads,
-					fk,
-					db,
-				)
-				.await
-				{
-					Ok(failed) => failed_indices.extend(failed),
-					Err(e) => {
-						tracing::warn!(
-							error = %e,
-							fk_field = fk.local_field,
-							"Batch FK conversion failed for entries"
-						);
-						return Err(sea_orm::DbErr::Custom(format!(
-							"Entry FK batch conversion failed: {}",
-							e
-						)));
-					}
-				}
-			}
-
-			staged = staged
-				.into_iter()
-				.zip(payloads.into_iter())
-				.enumerate()
-				.filter_map(|(idx, ((uuid, _, ts), resolved))| {
-					if failed_indices.contains(&idx) {
-						tracing::warn!(
-							uuid = %uuid,
-							"Dropping entry with unresolved FK from sync batch"
-						);
-						None
-					} else {
-						Some((uuid, resolved, ts))
-					}
-				})
-				.collect();
-		}
-
-		Ok(staged)
+		crate::infra::sync::pages::page_of::<Self>(found, batch_size, db).await
 	}
 
 	/// Apply state change - already implemented in Model impl block below
@@ -542,13 +441,7 @@ impl Model {
 			return Ok(());
 		}
 
-		// Check if entry already exists by UUID
 		use sea_orm::{ActiveValue::NotSet, ColumnTrait, EntityTrait, QueryFilter, Set};
-
-		let existing = Entity::find()
-			.filter(Column::Uuid.eq(Some(entry_uuid)))
-			.one(db)
-			.await?;
 
 		// Extract all fields needed for upsert
 		let name: String =
@@ -604,6 +497,17 @@ impl Model {
 			}
 		}
 
+		// The row and its place in the tree are one write. A live change and a catch-up can store
+		// two entries at the same time, and each copies its place from the folder above it: from a
+		// folder that has none for a moment it would copy nothing.
+		let txn = crate::infra::db::begin_write(db).await?;
+
+		// Check if entry already exists by UUID
+		let existing = Entity::find()
+			.filter(Column::Uuid.eq(Some(entry_uuid)))
+			.one(&txn)
+			.await?;
+
 		// A row without a UUID is the entry that the owner has under this name. Nothing else could
 		// ever name that row, so an entry that is new here takes it over.
 		let entry_kind = EntryKind::from(kind);
@@ -611,7 +515,7 @@ impl Model {
 			(EntryKind::File | EntryKind::Directory, Some(parent_id)) => {
 				let extension = extension.as_deref();
 				Self::name_holder(entry_uuid, parent_id, &entry_kind, &name, extension)
-					.one(db)
+					.one(&txn)
 					.await?
 			}
 			_ => None,
@@ -655,21 +559,15 @@ impl Model {
 			parent_id: Set(parent_id),
 			volume_id: Set(volume_id),
 		};
-		let entry_id = match holder {
-			None => active.save(db).await?.id.unwrap(),
-			Some(holder) => {
-				let txn = crate::infra::db::begin_write(db).await?;
-				match &active.id {
-					Set(entry_id) if holder.uuid.is_none() => {
-						Self::absorb(holder.id, *entry_id, &txn).await?
-					}
-					_ => Self::set_aside(holder.id, &txn).await?,
+		if let Some(holder) = holder {
+			match &active.id {
+				Set(entry_id) if holder.uuid.is_none() => {
+					Self::absorb(holder.id, *entry_id, &txn).await?
 				}
-				let entry_id = active.save(&txn).await?.id.unwrap();
-				txn.commit().await?;
-				entry_id
+				_ => Self::set_aside(holder.id, &txn).await?,
 			}
-		};
+		}
+		let entry_id = active.save(&txn).await?.id.unwrap();
 
 		// Rebuild entry_closure for this synced entry, unless we're inside a
 		// backfill apply loop — in that case the post_backfill_rebuild hook
@@ -678,13 +576,12 @@ impl Model {
 			if moved {
 				// The rows below came with the old parent; they move along, or a location
 				// joined to an outer one would still look empty from there.
-				let txn = crate::infra::db::begin_write(db).await?;
 				crate::location::nesting::relink(&txn, entry_id, parent_id).await?;
-				txn.commit().await?;
 			} else {
-				Self::rebuild_entry_closure(entry_id, parent_id, db).await?;
+				Self::rebuild_entry_closure(entry_id, parent_id, &txn).await?;
 			}
 		}
+		txn.commit().await?;
 
 		// If this is a directory, create or update its entry in the directory_paths table
 		if entry_kind == EntryKind::Directory {
@@ -822,12 +719,12 @@ impl Model {
 	/// This is critical for maintaining the closure table when entries are synced.
 	/// Without this, synced entries only have self-references and cannot be queried
 	/// for descendants, which breaks subtree operations and location scoping.
-	async fn rebuild_entry_closure(
+	async fn rebuild_entry_closure<C: ConnectionTrait>(
 		entry_id: i32,
 		parent_id: Option<i32>,
-		db: &DatabaseConnection,
+		db: &C,
 	) -> Result<(), sea_orm::DbErr> {
-		use sea_orm::{ConnectionTrait, Set};
+		use sea_orm::Set;
 
 		// Delete existing closure records for this entry (as descendant)
 		// This ensures we don't have stale relationships if parent changed

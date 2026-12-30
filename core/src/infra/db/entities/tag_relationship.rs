@@ -128,60 +128,6 @@ impl Syncable for Model {
 		]
 	}
 
-	async fn query_for_sync(
-		_device_id: Option<Uuid>,
-		since: Option<crate::timestamp::Timestamp>,
-		_cursor: Option<(crate::timestamp::Timestamp, Uuid)>,
-		batch_size: usize,
-		db: &DatabaseConnection,
-	) -> Result<Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)>, sea_orm::DbErr> {
-		use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
-
-		let mut query = Entity::find();
-
-		if let Some(since_time) = since {
-			query = query.filter(Column::UpdatedAt.gte(since_time));
-		}
-
-		query = query.limit(batch_size as u64);
-
-		let results = query.all(db).await?;
-
-		let mut sync_results = Vec::new();
-		for rel in results {
-			let mut json = match rel.to_sync_json() {
-				Ok(j) => j,
-				Err(e) => {
-					tracing::warn!(error = %e, uuid = %rel.uuid, "Failed to serialize tag_relationship for sync");
-					continue;
-				}
-			};
-
-			// Convert FK integer IDs to UUIDs
-			let mut skip_record = false;
-			for fk in <Model as Syncable>::foreign_key_mappings() {
-				if let Err(e) =
-					crate::infra::sync::fk_mapper::convert_fk_to_uuid(&mut json, &fk, db).await
-				{
-					tracing::error!(
-						error = %e,
-						uuid = %rel.uuid,
-						fk_field = %fk.local_field,
-						"Failed to convert FK to UUID for tag_relationship, skipping record"
-					);
-					skip_record = true;
-					break;
-				}
-			}
-
-			if !skip_record {
-				sync_results.push((rel.uuid, json, rel.updated_at));
-			}
-		}
-
-		Ok(sync_results)
-	}
-
 	async fn post_backfill_rebuild(db: &DatabaseConnection) -> Result<(), sea_orm::DbErr> {
 		super::tag_closure::rebuild(db).await
 	}

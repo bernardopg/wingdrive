@@ -469,7 +469,7 @@ mod tests {
 	use super::*;
 	use crate::{
 		crypto::key_manager::KeyManager,
-		infra::sync::{SharedChangeEntry, SystemTimeSource, HLC},
+		infra::sync::{pages, SharedChangeEntry, SystemTimeSource, HLC},
 	};
 
 	fn at(minute: i64) -> Timestamp {
@@ -743,25 +743,20 @@ mod tests {
 			};
 			rows.push(row::join(db, row).await.unwrap());
 		}
-		rows.sort_by_key(|row| (row.updated_at, row.uuid));
+		rows.sort_by_key(|row| row.uuid);
 
 		let mut listed = Vec::new();
-		let mut cursor = None;
+		let mut after = None;
 		loop {
-			let page = row::Model::query_for_sync(None, None, cursor, 1, db)
-				.await
-				.unwrap();
-			let Some((uuid, _, updated_at)) = page.into_iter().next() else {
+			let page = pages::uuids_after::<row::Model>(after, 1, db);
+			let Some(uuid) = page.await.unwrap().first().copied() else {
 				break;
 			};
-			cursor = Some((updated_at, uuid));
-			listed.push(uuid);
+			let page = pages::rows_between::<row::Model>(after, uuid, db);
+			listed.extend(page.await.unwrap().rows.into_iter().map(|(uuid, _)| uuid));
+			after = Some(uuid);
 		}
 		assert_eq!(listed, rows.iter().map(|row| row.uuid).collect::<Vec<_>>());
-		let recent = row::Model::query_for_sync(None, Some(at(3)), None, 10, db)
-			.await
-			.unwrap();
-		assert_eq!(recent.len(), 1);
 
 		// A change can end a grant and nothing else.
 		let stored = rows[0].clone();

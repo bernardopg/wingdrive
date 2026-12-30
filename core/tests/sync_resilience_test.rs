@@ -52,13 +52,12 @@ async fn disconnect_then_reconnect_converges_after_backlog() -> anyhow::Result<(
 		.unblock_device(harness.device_alice_id)
 		.await;
 
-	// Unblocking the mock transport does not emit the production reconnect event.
 	harness
 		.library_bob
 		.sync_service()
 		.ok_or_else(|| anyhow::anyhow!("Bob has no sync service"))?
-		.peer_sync()
-		.exchange_watermarks_and_catchup(harness.device_alice_id)
+		.backfill_manager()
+		.catch_up_from_peer(harness.device_alice_id, None)
 		.await?;
 	harness.wait_for_sync(Duration::from_secs(60)).await?;
 	let offline_count = entities::entry::Entity::find()

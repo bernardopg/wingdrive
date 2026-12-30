@@ -1058,8 +1058,9 @@ mod tests {
 
 		async fn read_page(log: &PeerLog, peer: Uuid) -> (LogPage, bool) {
 			let start = log.start_page(peer, LogCursor::Start).await.unwrap();
+			let needs_state = start.needs_state;
 			let page = log.fill_page(start, 10, Room::new(1024 * 1024)).await;
-			(page.unwrap(), start.needs_state)
+			(page.unwrap(), needs_state)
 		}
 
 		let dir = TempDir::new().unwrap();

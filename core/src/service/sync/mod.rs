@@ -7,11 +7,13 @@
 pub mod activity;
 pub mod backfill;
 pub mod dependency;
+pub(crate) mod full_state;
 pub mod metrics;
 pub mod peer;
 pub mod protocol_handler;
 pub mod retry_queue;
 pub mod state;
+mod waiting;
 
 // No longer need SyncLogDb in leaderless architecture
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -477,6 +479,9 @@ impl SyncService {
 							last_catch_up.retain(|peer, _| {
 								reachable.contains(peer) || !now_reachable.contains(peer)
 							});
+							for gone in reachable.iter().filter(|peer| !now_reachable.contains(peer)) {
+								peer_sync.set_caught_up(*gone, false);
+							}
 							reachable = now_reachable.to_vec();
 							match partners {
 								Ok(partners) if !partners.is_empty() => {
@@ -494,7 +499,10 @@ impl SyncService {
 											.unwrap_or_default();
 
 										// Determine if we need to sync with this peer
-										let last = last_catch_up.get(&partner_id).map(|at| at.elapsed());
+										let last = last_catch_up
+											.get(&partner_id)
+											.filter(|_| peer_sync.is_caught_up(partner_id))
+											.map(|at| at.elapsed());
 										let needs_sync = match last {
 											None => {
 												debug!(peer = %partner_id, "Not caught up with this peer since it connected, needs catch-up");
@@ -715,6 +723,10 @@ impl SyncService {
 			.all(peer_sync.db().as_ref())
 			.await?;
 		peer_sync.peer_log().retain_receipts(&members).await?;
+		// The next full comparison gives a device that was away for longer everything again.
+		let days = config.retention.peer_log_max_retention_days;
+		let away_since = crate::timestamp::Timestamp::now() - ::time::Duration::days(days.into());
+		peer_sync.peer_log().give_up_waiting(away_since).await?;
 		let pruned_peer_log = peer_sync.peer_log().prune_acked().await.unwrap_or(0);
 
 		if pruned_tombstones > 0 || pruned_peer_log > 0 {

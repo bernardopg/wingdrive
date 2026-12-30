@@ -259,41 +259,6 @@ impl MockTransport {
 						}
 					}
 				}
-				SyncMessage::WatermarkExchangeRequest {
-					library_id,
-					device_id: _requesting_device_id,
-					my_state_watermark: peer_state_watermark,
-					my_shared_watermark: peer_shared_watermark,
-				} => {
-					let response = Self::watermark_exchange_response(
-						sync_service,
-						self.my_device_id,
-						library_id,
-						peer_state_watermark,
-						peer_shared_watermark,
-					)
-					.await;
-					self.send_sync_message(sender, response).await?;
-				}
-				SyncMessage::WatermarkExchangeResponse {
-					library_id: _,
-					device_id: peer_device_id,
-					state_watermark: peer_state_watermark,
-					shared_watermark: peer_shared_watermark,
-					needs_state_catchup,
-					needs_shared_catchup,
-				} => {
-					sync_service
-						.peer_sync()
-						.on_watermark_exchange_response(
-							peer_device_id,
-							peer_state_watermark,
-							peer_shared_watermark,
-							needs_state_catchup,
-							needs_shared_catchup,
-						)
-						.await?;
-				}
 				SyncMessage::StateRequest {
 					library_id,
 					model_types,
@@ -316,7 +281,7 @@ impl MockTransport {
 					});
 
 					// Query actual state from this device's database
-					let records = sync_service
+					let state = sync_service
 						.peer_sync()
 						.get_device_state(
 							model_types.clone(),
@@ -341,23 +306,18 @@ impl MockTransport {
 						vec![]
 					};
 
-					let has_more = records.len() >= batch_size;
-					let next_checkpoint = if has_more {
-						records
-							.last()
-							.map(|r| format!("{}|{}", r.timestamp.to_rfc3339(), r.uuid))
-					} else {
-						None
-					};
+					let has_more = state.next.is_some();
+					let next_checkpoint = checkpoint_of(&state);
 
 					let response = SyncMessage::StateResponse {
 						library_id,
 						model_type: model_types.first().cloned().unwrap_or_default(),
 						device_id: requested_device_id.unwrap_or(self.my_device_id),
-						records,
+						records: state.records,
 						deleted_uuids,
 						has_more,
 						checkpoint: next_checkpoint,
+						left_out: state.left_out,
 					};
 
 					self.send_sync_message(sender, response).await?;
@@ -410,35 +370,6 @@ impl MockTransport {
 			.get(&device_id)
 			.map(|q| q.len())
 			.unwrap_or(0)
-	}
-
-	/// The answer `responder` gives to a peer's watermark exchange request.
-	async fn watermark_exchange_response(
-		responder: &wing_core::service::sync::SyncService,
-		responder_id: Uuid,
-		library_id: Uuid,
-		peer_state_watermark: Option<wing_core::timestamp::Timestamp>,
-		peer_shared_watermark: Option<wing_core::infra::sync::HLC>,
-	) -> SyncMessage {
-		let (our_state_watermark, our_shared_watermark) =
-			responder.peer_sync().get_watermarks().await;
-
-		let needs_state_catchup = matches!((peer_state_watermark, our_state_watermark), (Some(p), Some(o)) if o > p)
-			|| matches!((peer_state_watermark, our_state_watermark), (None, Some(_)));
-		let needs_shared_catchup = matches!((peer_shared_watermark, our_shared_watermark), (Some(p), Some(o)) if o > p)
-			|| matches!(
-				(peer_shared_watermark, our_shared_watermark),
-				(None, Some(_))
-			);
-
-		SyncMessage::WatermarkExchangeResponse {
-			library_id,
-			device_id: responder_id,
-			state_watermark: our_state_watermark,
-			shared_watermark: our_shared_watermark,
-			needs_state_catchup,
-			needs_shared_catchup,
-		}
 	}
 
 	/// Receives a live shared change as the production protocol handler does.
@@ -518,31 +449,10 @@ impl MockTransport {
 					.await?;
 			}
 			// Request messages should go through send_sync_request, not deliver_message
-			SyncMessage::StateRequest { .. }
-			| SyncMessage::SharedChangeRequest { .. }
-			| SyncMessage::WatermarkExchangeRequest { .. } => {
+			SyncMessage::StateRequest { .. } | SyncMessage::SharedChangeRequest { .. } => {
 				tracing::warn!(
 					"Request message delivered via deliver_message instead of send_sync_request"
 				);
-			}
-			SyncMessage::WatermarkExchangeResponse {
-				library_id: _,
-				device_id: peer_device_id,
-				state_watermark: peer_state_watermark,
-				shared_watermark: peer_shared_watermark,
-				needs_state_catchup,
-				needs_shared_catchup,
-			} => {
-				sync_service
-					.peer_sync()
-					.on_watermark_exchange_response(
-						peer_device_id,
-						peer_state_watermark,
-						peer_shared_watermark,
-						needs_state_catchup,
-						needs_shared_catchup,
-					)
-					.await?;
 			}
 			SyncMessage::StateBatch {
 				model_type,
@@ -578,6 +488,8 @@ impl MockTransport {
 			SyncMessage::Heartbeat { .. } => {
 				// Heartbeat - no action needed in mock
 			}
+			// Only 3.20 and older send it.
+			SyncMessage::WatermarkExchangeRequest { .. } => {}
 			SyncMessage::Error { message, .. } => {
 				tracing::warn!(error = %message, "Sync error received");
 			}
@@ -655,37 +567,6 @@ impl NetworkTransport for MockTransport {
 			"[MockTransport] Delivering message to target sync service"
 		);
 
-		// A watermark exchange is a request whose answer travels back as its own
-		// message: the target compares watermarks and the sender handles the response.
-		if let SyncMessage::WatermarkExchangeRequest {
-			library_id,
-			my_state_watermark,
-			my_shared_watermark,
-			..
-		} = message
-		{
-			let response = Self::watermark_exchange_response(
-				&sync_service,
-				target_device,
-				library_id,
-				my_state_watermark,
-				my_shared_watermark,
-			)
-			.await;
-			let sender_service = self
-				.sync_services
-				.lock()
-				.await
-				.get(&self.my_device_id)
-				.and_then(|weak| weak.upgrade())
-				.ok_or_else(|| anyhow::anyhow!("sender sync service not registered"))?;
-			self.history
-				.lock()
-				.await
-				.push((target_device, self.my_device_id, response.clone()));
-			return MockTransport::deliver_message(&sender_service, target_device, response).await;
-		}
-
 		MockTransport::deliver_message(&sync_service, self.my_device_id, message).await?;
 
 		tracing::debug!(
@@ -753,7 +634,7 @@ impl NetworkTransport for MockTransport {
 				});
 
 				// Query actual state from target device's database
-				let records = sync_service
+				let state = sync_service
 					.peer_sync()
 					.get_device_state(model_types.clone(), *device_id, *since, cursor, *batch_size)
 					.await?;
@@ -772,23 +653,18 @@ impl NetworkTransport for MockTransport {
 					vec![]
 				};
 
-				let has_more = records.len() >= *batch_size;
-				let next_checkpoint = if has_more {
-					records
-						.last()
-						.map(|r| format!("{}|{}", r.timestamp.to_rfc3339(), r.uuid))
-				} else {
-					None
-				};
+				let has_more = state.next.is_some();
+				let next_checkpoint = checkpoint_of(&state);
 
 				SyncMessage::StateResponse {
 					library_id: request.library_id(),
 					model_type: model_types.first().cloned().unwrap_or_default(),
 					device_id: device_id.unwrap_or(target_device),
-					records,
+					records: state.records,
 					deleted_uuids,
 					checkpoint: next_checkpoint,
 					has_more,
+					left_out: state.left_out,
 				}
 			}
 			SyncMessage::SharedChangeRequest {
@@ -799,7 +675,7 @@ impl NetworkTransport for MockTransport {
 			} => {
 				sync_service
 					.peer_sync()
-					.answer_shared_request(self.my_device_id, *since_hlc, *cursor, *limit)
+					.answer_shared_request(self.my_device_id, *since_hlc, cursor.clone(), *limit)
 					.await?
 			}
 			_ => {
@@ -827,4 +703,11 @@ impl NetworkTransport for MockTransport {
 	fn transport_name(&self) -> &'static str {
 		"MockTransport"
 	}
+}
+
+/// Where a page of records ends, as the production handler says it.
+fn checkpoint_of(state: &wing_core::service::sync::peer::DeviceState) -> Option<String> {
+	let last = state.records.last().map(|r| (r.timestamp, r.uuid));
+	let (at, uuid) = state.next.or(last)?;
+	Some(format!("{}|{uuid}", at.to_rfc3339()))
 }

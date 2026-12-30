@@ -21,6 +21,7 @@ pub mod fk_mapper;
 pub mod hlc;
 pub mod log_exchange;
 mod log_schema;
+pub mod pages;
 pub mod peer_log;
 pub mod peer_watermarks;
 pub mod registry;
@@ -28,6 +29,7 @@ pub mod syncable;
 pub mod time_source;
 pub mod transaction;
 pub mod transport;
+pub mod waiting;
 pub mod watermarks;
 
 pub use backfill_context::{in_backfill, is_in_backfill};
@@ -50,7 +52,8 @@ pub use fk_mapper::{
 	map_sync_json_to_local, BatchFkMapResult, FKMapping,
 };
 pub use hlc::{HLCGenerator, HLC, MAX_CLOCK_AHEAD_MS};
-pub use log_exchange::{DeletedRecord, LogCursor, LogPosition};
+pub use log_exchange::{DeletedRecord, LogCursor, LogPosition, StatePlace};
+pub use pages::{LeftOut, SharedRows, SyncPage};
 pub use peer_log::{ChangeType, PeerLog, PeerLogError, RecordClock, SharedChangeEntry};
 pub use peer_watermarks::PeerWatermarkStore;
 pub use registry::{

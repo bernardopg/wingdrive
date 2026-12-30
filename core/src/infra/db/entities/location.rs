@@ -174,7 +174,7 @@ impl Syncable for Model {
 		cursor: Option<(crate::timestamp::Timestamp, Uuid)>,
 		batch_size: usize,
 		db: &DatabaseConnection,
-	) -> Result<Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)>, sea_orm::DbErr> {
+	) -> Result<crate::infra::sync::SyncPage, sea_orm::DbErr> {
 		use crate::infra::sync::Syncable;
 		use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 
@@ -215,38 +215,11 @@ impl Syncable for Model {
 
 		let results = query.all(db).await?;
 
-		// Convert to sync format with FK mapping
-		let mut sync_results = Vec::new();
-
-		'rows: for location in results {
-			// Serialize to JSON
-			let mut json = match location.to_sync_json() {
-				Ok(j) => j,
-				Err(e) => {
-					tracing::warn!(error = %e, uuid = %location.uuid, "Failed to serialize location for sync");
-					continue;
-				}
-			};
-
-			// Convert FK integer IDs to UUIDs
-			for fk in <Model as Syncable>::foreign_key_mappings() {
-				if let Err(e) =
-					crate::infra::sync::fk_mapper::convert_fk_to_uuid(&mut json, &fk, db).await
-				{
-					tracing::warn!(
-						error = %e,
-						uuid = %location.uuid,
-						fk_field = fk.local_field,
-						"Failed to convert FK to UUID, skipping location"
-					);
-					continue 'rows;
-				}
-			}
-
-			sync_results.push((location.uuid, json, location.updated_at));
-		}
-
-		Ok(sync_results)
+		let found = results
+			.into_iter()
+			.map(|location| (location.uuid, location.updated_at, location.to_sync_json()))
+			.collect();
+		crate::infra::sync::pages::page_of::<Self>(found, batch_size, db).await
 	}
 
 	/// Apply state change with idempotent upsert by UUID.

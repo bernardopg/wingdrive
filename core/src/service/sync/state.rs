@@ -134,7 +134,7 @@ const MAX_BUFFER_SIZE: usize = 100_000;
 /// Has a maximum size limit to prevent OOM during long backfills.
 pub struct BufferQueue {
 	queue: RwLock<BinaryHeap<BufferedUpdate>>,
-	max_size: usize,
+	max_size: std::sync::atomic::AtomicUsize,
 	dropped_count: std::sync::atomic::AtomicU64,
 }
 
@@ -143,7 +143,7 @@ impl BufferQueue {
 	pub fn new() -> Self {
 		Self {
 			queue: RwLock::new(BinaryHeap::new()),
-			max_size: MAX_BUFFER_SIZE,
+			max_size: MAX_BUFFER_SIZE.into(),
 			dropped_count: std::sync::atomic::AtomicU64::new(0),
 		}
 	}
@@ -152,7 +152,7 @@ impl BufferQueue {
 	pub fn with_max_size(max_size: usize) -> Self {
 		Self {
 			queue: RwLock::new(BinaryHeap::new()),
-			max_size,
+			max_size: max_size.into(),
 			dropped_count: std::sync::atomic::AtomicU64::new(0),
 		}
 	}
@@ -167,12 +167,13 @@ impl BufferQueue {
 		let mut queue = self.queue.write().await;
 
 		// Check if at capacity
-		if queue.len() >= self.max_size {
+		let max_size = self.max_size.load(std::sync::atomic::Ordering::Relaxed);
+		if queue.len() >= max_size {
 			self.dropped_count
 				.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 			warn!(
 				current_size = queue.len(),
-				max_size = self.max_size,
+				max_size,
 				total_dropped = self
 					.dropped_count
 					.load(std::sync::atomic::Ordering::Relaxed),
@@ -192,6 +193,12 @@ impl BufferQueue {
 	pub async fn pop_ordered(&self) -> Option<BufferedUpdate> {
 		let mut queue = self.queue.write().await;
 		queue.pop()
+	}
+
+	/// Changes how many updates the buffer takes. What it has already stays.
+	pub fn set_max_size(&self, max_size: usize) {
+		self.max_size
+			.store(max_size, std::sync::atomic::Ordering::Relaxed);
 	}
 
 	/// Get current buffer size

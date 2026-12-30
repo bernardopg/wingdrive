@@ -448,7 +448,7 @@ A device that announces a frame and never sends it costs no memory.
 | Job event, after a subscription | 64 MiB | The report of a duplicate search |
 | Page of sync records, as an answer | 256 MiB | 25,000 records |
 | Contents of a folder, as the answer to a pull | 256 MiB, 4 million files and 4 million folders | About 2.5 million paths of 100 bytes |
-| First answer about shared resources | 2 GiB | 100,000 rows of every shared table, 1.2 GB when each is full |
+| First answer about shared resources, for a device on 3.20 or older | 2 GiB | 100,000 rows of every shared table, 1.2 GB when each is full. Later versions send pages |
 
 - A larger frame ends its stream with an error. The connection stays open and serves other streams.
 - A frame that began and goes 60 seconds without a byte ends its stream too.

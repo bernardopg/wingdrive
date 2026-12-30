@@ -1,6 +1,5 @@
 use std::{collections::HashMap, sync::Arc};
 
-use ::time::Duration;
 use sea_orm::{
 	ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, ModelTrait, QueryFilter, Set,
 };
@@ -12,12 +11,12 @@ use wing_core::infra::{
 	db::entities::{collection, collection_entry, entry, tag, tag_closure, tag_relationship},
 	sync::{
 		apply_shared_change,
-		registry::{batch_lookup_ids_by_uuids, batch_lookup_uuids_by_ids, query_all_shared_models},
+		registry::{batch_lookup_ids_by_uuids, batch_lookup_uuids_by_ids},
 		ChangeType, Syncable,
 	},
 };
 
-use super::{create_library, shared_change};
+use super::{create_library, shared_change, shared_state};
 
 async fn insert_entry(db: &DatabaseConnection, uuid: Option<Uuid>, name: &str) -> entry::Model {
 	let at = wing_core::timestamp::Timestamp::from_timestamp(1_750_000_000, 0).unwrap();
@@ -139,29 +138,16 @@ async fn collection_membership_backfill_maps_foreign_keys_and_apply_preserves_lo
 		.unwrap();
 	assert_eq!(link.uuid, link_uuid);
 	assert_eq!(link.version, 2);
-	let cutoff = link.updated_at.min(collection.updated_at);
-	let rows = query_all_shared_models(Some(cutoff), 10, conn.clone())
-		.await
-		.unwrap();
+	let collections = shared_state::<collection::Model>(&conn, 10).await;
 	assert_eq!(
-		rows["collection"][0].1,
+		collections.rows[0].1,
 		json!({
 			"uuid": collection_uuid, "name": "Field notes", "description": "First draft"
 		})
 	);
 	payload["updated_at"] = json!(link.updated_at);
-	assert_eq!(
-		rows["collection_entry"],
-		[(link_uuid, payload, link.updated_at)]
-	);
-	assert!(query_all_shared_models(
-		Some(wing_core::timestamp::Timestamp::now() + Duration::days(1)),
-		10,
-		conn.clone()
-	)
-	.await
-	.unwrap()
-	.is_empty());
+	let links = shared_state::<collection_entry::Model>(&conn, 10).await;
+	assert_eq!(links.rows, [(link_uuid, payload)]);
 
 	apply_shared_change(
 		shared_change::<collection_entry::Model>(link_uuid, ChangeType::Delete, Value::Null),
@@ -223,11 +209,12 @@ async fn collection_backfill_skips_membership_without_a_portable_entry_id() {
 		.unwrap();
 	}
 
-	let rows = query_all_shared_models(Some(at), 10, conn.clone())
-		.await
-		.unwrap();
-	let links = &rows["collection_entry"];
+	let state = shared_state::<collection_entry::Model>(&conn, 1).await;
+	let links = state.rows;
 	assert_eq!(links.len(), 1, "{links:?}");
+	assert_eq!(state.left_out.len(), 1);
+	assert_eq!(state.left_out[0].record_uuid, unportable_link);
+	assert!(state.left_out[0].reason.contains("entry_id"));
 	assert_eq!(links[0].0, portable_link);
 	assert_eq!(links[0].1["entry_uuid"], json!(stable_entry_uuid));
 	assert!(links[0].1.get("entry_id").is_none());
@@ -318,10 +305,7 @@ async fn tag_relationship_backfill_and_rebuild_preserve_hierarchy() {
 	assert_eq!(row.normalized_strength(), 0.5);
 	assert!(!row.would_create_cycle());
 
-	let rows = query_all_shared_models(Some(parent.created_at), 10, conn.clone())
-		.await
-		.unwrap();
-	let links = &rows["tag_relationship"];
+	let links = shared_state::<tag_relationship::Model>(&conn, 2).await.rows;
 	assert_eq!(links.len(), 3);
 	let first = &links.iter().find(|link| link.0 == first_link).unwrap().1;
 	assert_eq!(first["parent_tag_uuid"], json!(parent.uuid));
