@@ -223,7 +223,11 @@ describe("device storage panel", () => {
 			execute.mockResolvedValueOnce({ status: "running" });
 			await act(async () => listener("Refresh"));
 			expect(screen.text()).toContain("Indexing: 40.0%");
-			execute.mockResolvedValueOnce({ status: "completed" });
+			execute.mockRejectedValueOnce(new Error("connection lost"));
+			await act(async () => listener("Refresh"));
+			expect(screen.text()).toContain("Indexing: 40.0%");
+			// The core does not store this job, so it answers null once the job ended.
+			execute.mockResolvedValueOnce(null);
 			await act(async () => listener("Refresh"));
 			expect(execute).toHaveBeenCalledWith("query:jobs.info", { job_id: "index-card" });
 			expect(screen.text()).not.toContain("Indexing:");

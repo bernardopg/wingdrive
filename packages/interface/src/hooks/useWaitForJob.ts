@@ -85,7 +85,9 @@ export function useWaitForJob() {
 			let hasLostEvents = false;
 			const readEnd = async (id: string): Promise<JobResult | null> => {
 				const end = await readJobEnd(client, id);
-				return end?.status === "completed" ? { status: "completed", output: null } : end;
+				// The core stores every job that this waits for, so a missing one says nothing about its end.
+				if (!end || end.status === "gone") return null;
+				return end.status === "completed" ? { status: "completed", output: null } : end;
 			};
 
 			const unsubscribe = await client
