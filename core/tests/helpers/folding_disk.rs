@@ -45,7 +45,7 @@ fn text(path: &Path) -> &str {
 }
 
 /// Runs a command as root and returns what it printed.
-fn as_root(command: &[&str]) -> Result<String, String> {
+pub fn as_root(command: &[&str]) -> Result<String, String> {
 	#[cfg(unix)]
 	// SAFETY: geteuid has no preconditions.
 	let is_root = unsafe { libc::geteuid() } == 0;

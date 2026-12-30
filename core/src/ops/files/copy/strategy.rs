@@ -40,6 +40,7 @@ use crate::{
 	service::network::{
 		core::FILE_TRANSFER_ALPN,
 		protocol::{
+			file_transfer::TransferState,
 			folder_tree::{inside, portable, FolderTree},
 			frame,
 		},
@@ -131,7 +132,20 @@ impl CopyStrategy for LocalMoveStrategy {
 			fs::create_dir_all(parent).await?;
 		}
 
-		fs::rename(source_path, dest_path).await?;
+		match rename_item(source_path, dest_path).await {
+			Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
+				// The volume manager takes a disk that it does not know for the volume above it.
+				// The job deletes the source of a move that copied.
+				ctx.log(format!(
+					"{} is on another filesystem, copying",
+					dest_path.display()
+				));
+				return LocalStreamCopyStrategy
+					.execute(ctx, source, destination, request)
+					.await;
+			}
+			renamed => renamed?,
+		}
 
 		if let Some(callback) = request.progress {
 			callback(size, u64::MAX);
@@ -526,10 +540,10 @@ impl RemoteTransferStrategy {
 		));
 
 		// Connect to remote device
-		let connection = networking_guard
-			.dial(node_id, FILE_TRANSFER_ALPN)
-			.await
-			.map_err(|e| anyhow::anyhow!("Failed to connect to device: {}", e))?;
+		let connection =
+			unless_interrupted(ctx, networking_guard.dial(node_id, FILE_TRANSFER_ALPN))
+				.await?
+				.map_err(|e| anyhow::anyhow!("Failed to connect to device: {}", e))?;
 
 		let (mut send_stream, mut recv_stream) = connection
 			.open_bi()
@@ -567,15 +581,15 @@ impl RemoteTransferStrategy {
 		send_stream.write_all(&request_data).await?;
 		send_stream.flush().await?;
 
-		// Receive PullResponse
-		let mut msg_type = [0u8; 1];
-		recv_stream.read_exact(&mut msg_type).await?;
-
-		// The answer for a folder is the list of what it holds.
-		let msg_buf = next_frame(&mut recv_stream, frame::MAX_FOLDER_LIST).await?;
-
+		// The other device may read the whole file for its checksum before it answers.
+		let answer = async {
+			recv_stream.read_exact(&mut [0u8; 1]).await?;
+			// The answer for a folder is the list of what it holds.
+			next_frame(&mut recv_stream, frame::MAX_FOLDER_LIST).await
+		};
+		let answer = unless_interrupted(ctx, answer).await??;
 		let response: crate::service::network::protocol::file_transfer::FileTransferMessage =
-			rmp_serde::from_slice(&msg_buf)?;
+			rmp_serde::from_slice(&answer)?;
 
 		let file_metadata = match response {
 			crate::service::network::protocol::file_transfer::FileTransferMessage::PullResponse {
@@ -689,21 +703,22 @@ impl RemoteTransferStrategy {
 
 		// Receive file chunks
 		loop {
-			let mut msg_type = [0u8; 1];
-			match recv_stream.read_exact(&mut msg_type).await {
-				Ok(_) => {}
-				Err(e) => {
+			let arrives = async {
+				if let Err(e) = recv_stream.read_exact(&mut [0u8; 1]).await {
 					// Check if this is an expected EOF (connection closed cleanly)
 					let err_str = e.to_string();
 					if err_str.contains("finish") || err_str.contains("closed") {
 						// Connection closed - will check transfer_completed below
-						break;
+						return Ok(None);
 					}
 					return Err(anyhow::anyhow!("Failed to read message type: {}", e));
 				}
-			}
-
-			let msg_buf = next_frame(&mut recv_stream, frame::MAX_MESSAGE).await?;
+				let message = next_frame(&mut recv_stream, frame::MAX_MESSAGE).await?;
+				Ok(Some(message))
+			};
+			let Some(msg_buf) = unless_interrupted(ctx, arrives).await?? else {
+				break;
+			};
 
 			let msg: crate::service::network::protocol::file_transfer::FileTransferMessage =
 				rmp_serde::from_slice(&msg_buf)?;
@@ -1117,6 +1132,12 @@ pub(crate) async fn push_file_to_device<'a>(
 		Err(e) => {
 			error!("PUSH transfer failed: {}", e);
 			ctx.log(format!("PUSH transfer FAILED: {}", e));
+			let state = if is_interruption(&e) {
+				TransferState::Cancelled
+			} else {
+				TransferState::Failed(e.to_string())
+			};
+			let _ = file_transfer_protocol.update_session_state(&transfer_id, state);
 			Err(e)
 		}
 	}
@@ -1195,6 +1216,19 @@ fn interrupted() -> std::io::Error {
 	std::io::Error::new(std::io::ErrorKind::Interrupted, CopyInterrupted)
 }
 
+/// Waits for something from another device, and stops when the job is cancelled or paused.
+async fn unless_interrupted<T>(
+	ctx: &JobContext<'_>,
+	wait: impl std::future::Future<Output = T>,
+) -> std::io::Result<T> {
+	tokio::select! {
+		// First, as the next chunk of a fast transfer is always there.
+		biased;
+		() = ctx.interrupted() => Err(interrupted()),
+		done = wait => Ok(done),
+	}
+}
+
 /// Whether a strategy stopped because the job was cancelled or paused.
 pub(crate) fn is_interruption(error: &anyhow::Error) -> bool {
 	error.chain().any(|cause| {
@@ -1214,6 +1248,45 @@ pub(crate) fn is_interruption(error: &anyhow::Error) -> bool {
 /// name nor a hole where the file it was replacing used to be.
 pub(crate) fn partial_path(destination: &Path) -> PathBuf {
 	destination.with_file_name(format!(".wing-part-{}", uuid::Uuid::new_v4().simple()))
+}
+
+/// Renames an item, also when only the spelling of its name changes.
+///
+/// Linux takes `photo.JPG` and `photo.jpg` for one item on a disk that ignores case, and a rename
+/// from one to the other then succeeds without doing anything. Such an item goes through a third
+/// name. Two hard links to one file stay as they are, as with any rename.
+pub(crate) async fn rename_item(from: &Path, to: &Path) -> std::io::Result<()> {
+	fs::rename(from, to).await?;
+	if from == to
+		|| from.parent() != to.parent()
+		|| fs::symlink_metadata(from).await.is_err()
+		|| !is_listed(from).await?
+		|| is_listed(to).await?
+	{
+		return Ok(());
+	}
+	// Not the name of a partial copy: those are deleted after a crash.
+	let between = to.with_file_name(format!("wing-rename-{}", uuid::Uuid::new_v4().simple()));
+	fs::rename(from, &between).await?;
+	if let Err(error) = fs::rename(&between, to).await {
+		fs::rename(&between, from).await?;
+		return Err(error);
+	}
+	Ok(())
+}
+
+/// Whether the folder of `path` lists its name in this spelling.
+pub(super) async fn is_listed(path: &Path) -> std::io::Result<bool> {
+	let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+		return Ok(false);
+	};
+	let mut entries = fs::read_dir(folder).await?;
+	while let Some(entry) = entries.next_entry().await? {
+		if entry.file_name() == name {
+			return Ok(true);
+		}
+	}
+	Ok(false)
 }
 
 /// Metadata of a selected path. On Unix a symbolic link is the item itself.
@@ -1306,6 +1379,33 @@ async fn publish_file<'a>(
 		let _ = fs::remove_file(&partial).await;
 	}
 	published
+}
+
+/// What tells a folder from every other one, whatever path leads to it. `None` where the
+/// system does not say.
+async fn identity(folder: &Path) -> Option<(u64, u64)> {
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::MetadataExt;
+		let metadata = fs::symlink_metadata(folder).await.ok()?;
+		Some((metadata.dev(), metadata.ino()))
+	}
+	#[cfg(not(unix))]
+	{
+		let _ = folder;
+		None
+	}
+}
+
+fn goes_into_itself(source: &Path, destination: &Path) -> std::io::Error {
+	std::io::Error::new(
+		std::io::ErrorKind::InvalidInput,
+		format!(
+			"{} and {} are one folder on the disk, or one is inside the other",
+			source.display(),
+			destination.display()
+		),
+	)
 }
 
 /// Streams `source` into `destination`, which must be a name nobody else uses.
@@ -1481,6 +1581,7 @@ async fn copy_file_streaming<'a>(
 			.await
 			.map_err(std::io::Error::other)?;
 		landing.lock().await.open(destination).await?;
+		let (from, to) = (identity(source).await, identity(destination).await);
 		let mut total_size = 0u64;
 
 		// Collect all files first to avoid holding directory handles during copy.
@@ -1524,8 +1625,16 @@ async fn copy_file_streaming<'a>(
 			if src_path.is_file() {
 				files_to_copy.push((src_path, dest_path));
 			} else if src_path.is_dir() {
+				// A bind mount hides from the check of the paths that one folder is in the
+				// other. The copy would find what it writes, and a move delete it.
+				if to.is_some() && identity(&src_path).await == to {
+					return Err(goes_into_itself(source, destination));
+				}
 				if src_path != source {
 					landing.lock().await.folder(&dest_path).await?;
+					if from.is_some() && identity(&dest_path).await == from {
+						return Err(goes_into_itself(source, destination));
+					}
 				}
 				let mut dir = fs::read_dir(&src_path).await?;
 				let mut names = Vec::new();
