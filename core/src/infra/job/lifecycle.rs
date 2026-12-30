@@ -9,7 +9,13 @@
 //! cannot both start from the same state, and their rows, log lines and events come in the same
 //! order. The lock covers one job and is never held while someone waits for the job.
 
-use std::{future::Future, sync::Arc};
+use std::{
+	future::Future,
+	sync::{
+		atomic::{AtomicBool, Ordering},
+		Arc,
+	},
+};
 
 use tokio::sync::{mpsc, watch, Mutex};
 use tokio_util::sync::CancellationToken;
@@ -18,14 +24,14 @@ use uuid::Uuid;
 use wing_task_system::{ExecStatus, TaskRemoteController};
 
 use super::{
-	database::JobDb,
+	database::{jobs::Model as Row, JobDb},
 	error::{JobError, JobResult},
 	handle::JobHandle,
 	logger::FileJobLogger,
 	output::JobOutput,
 	progress::Progress,
 	reporter::{Destination, ProgressReporter},
-	types::{JobId, JobStatus},
+	types::{Interruption, JobId, JobStatus},
 };
 use crate::infra::event::{Event, EventBus};
 
@@ -38,16 +44,34 @@ enum Phase {
 	/// its turn comes.
 	Held,
 	Running,
-	/// Asked to pause, and not at its next check yet.
-	Pausing,
+	/// Asked to pause, and not stopped yet.
+	Pausing {
+		/// Whether the job knows that this is a pause. It keeps what it needs to go on then, so
+		/// a cancel waits until it has stopped.
+		told: bool,
+	},
 	/// The task system keeps the task until a resume.
 	Paused,
-	Cancelling {
-		/// See `Lifecycle::cancel`.
-		heard: bool,
-	},
+	Cancelling,
 	/// Nothing of the job runs in this process any more.
 	Ended(JobStatus),
+}
+
+impl Phase {
+	fn is_pausing(self) -> bool {
+		matches!(self, Self::Pausing { .. })
+	}
+}
+
+/// What became of a request to cancel.
+#[derive(Debug)]
+enum Asked {
+	/// The job ends now. With its row, which that deletes.
+	First(Option<Row>),
+	/// Someone else asked before.
+	Again,
+	/// Ask again when the job has stopped for its pause.
+	Later,
 }
 
 /// How the task of a job ended.
@@ -82,6 +106,8 @@ pub struct Lifecycle {
 	status: watch::Sender<JobStatus>,
 	phase: watch::Sender<Phase>,
 	cancelled: CancellationToken,
+	/// Whether the job knows that it was cancelled.
+	told_cancel: AtomicBool,
 	/// Held for one transition.
 	transition: Mutex<()>,
 	/// Held for a whole pause or resume, which puts these requests in the order of their arrival.
@@ -141,6 +167,7 @@ impl Lifecycle {
 			status,
 			phase: watch::channel(Phase::Queued).0,
 			cancelled: CancellationToken::new(),
+			told_cancel: AtomicBool::new(false),
 			transition: Mutex::new(()),
 			requests: Mutex::new(()),
 		});
@@ -171,6 +198,32 @@ impl Lifecycle {
 	/// Whether the job has a row.
 	pub(super) fn persists(&self) -> bool {
 		self.db.is_some()
+	}
+
+	/// Why the job was interrupted. `None` when nobody asked it to stop.
+	///
+	/// A job asks when it has to know whether to clean up, and the answer holds. A cancel that
+	/// comes after `Pause` ends the job like one that is paused already: what the job kept is
+	/// cleaned up by `JobManager::clean_up`, once nothing of the job runs any more.
+	pub(crate) fn interruption(&self) -> Option<Interruption> {
+		let mut why = None;
+		// Under the lock of the channel, so that the answer and a cancel cannot cross. Nobody
+		// waits for this change.
+		self.phase.send_if_modified(|phase| {
+			why = match phase {
+				Phase::Pausing { told } => {
+					*told = true;
+					Some(Interruption::Pause)
+				}
+				Phase::Cancelling => {
+					self.told_cancel.store(true, Ordering::Release);
+					Some(Interruption::Cancel)
+				}
+				_ => None,
+			};
+			false
+		});
+		why
 	}
 
 	/// Returns once someone cancels the job.
@@ -250,7 +303,7 @@ impl Lifecycle {
 	) -> JobResult<ExecStatus> {
 		self.progress.flush().await;
 		let _one = self.transition.lock().await;
-		if self.phase() != Phase::Pausing {
+		if !self.phase().is_pausing() {
 			return Ok(ExecStatus::Canceled);
 		}
 		let state = if self.persists() {
@@ -294,15 +347,14 @@ impl Lifecycle {
 					return Ok(());
 				}
 				Phase::Running => {
-					// The job reads this to tell a pause from a cancel once it is interrupted.
 					self.status.send_replace(JobStatus::Paused);
-					self.phase.send_replace(Phase::Pausing);
+					self.phase.send_replace(Phase::Pausing { told: false });
 				}
 				_ => return Err(self.refuse("pause")),
 			}
 		}
 		let (asked, stopped) =
-			tokio::join!(task.pause(), self.wait_for(|phase| phase != Phase::Pausing));
+			tokio::join!(task.pause(), self.wait_for(|phase| !phase.is_pausing()));
 		if let Err(e) = asked {
 			warn!(job = %self.id, "The task system did not pause a job: {e}");
 		}
@@ -358,20 +410,18 @@ impl Lifecycle {
 	/// Cancels the job and returns when it has ended. Returns an error when it ended in another
 	/// way first.
 	///
-	/// Says whether the job itself heard of the cancel and could act on it, for example tell
-	/// another device. Only a running job does. Of a job that waits for a worker or is paused
-	/// nothing runs, and one that was asked to pause takes any interruption for that pause.
-	pub(super) async fn cancel(&self, task: &TaskRemoteController) -> JobResult<bool> {
-		let heard = {
-			let _one = self.transition.lock().await;
-			let heard = match self.phase() {
-				Phase::Ended(_) => return Err(self.refuse("cancel")),
-				Phase::Cancelling { heard } => heard,
-				Phase::Running => true,
-				Phase::Queued | Phase::Held | Phase::Pausing | Phase::Paused => false,
-			};
-			self.phase.send_replace(Phase::Cancelling { heard });
-			heard
+	/// Returns the row of the job when the job itself did not hear of the cancel, because it
+	/// waited for a worker, was paused, or never asked. The caller cleans up then. Only the
+	/// first request gets it, so that nothing is cleaned up twice.
+	pub(super) async fn cancel(&self, task: &TaskRemoteController) -> JobResult<Option<Row>> {
+		let row = loop {
+			match self.ask_to_cancel().await? {
+				Asked::First(row) => break row,
+				Asked::Again => break None,
+				Asked::Later => {
+					self.wait_for(|phase| !phase.is_pausing()).await;
+				}
+			}
 		};
 		// Stops a job that may be dropped. Any other one gets the interruption below.
 		self.cancelled.cancel();
@@ -380,10 +430,40 @@ impl Lifecycle {
 			debug!(job = %self.id, "The task system did not cancel a job: {e}");
 		}
 		if self.phase() == Phase::Ended(JobStatus::Cancelled) {
-			Ok(heard)
+			Ok(row.filter(|_| !self.told_cancel.load(Ordering::Acquire)))
 		} else {
 			Err(self.refuse("cancel"))
 		}
+	}
+
+	/// Anything but over to cancelled, except while the job stops for a pause that it knows of.
+	async fn ask_to_cancel(&self) -> JobResult<Asked> {
+		let _one = self.transition.lock().await;
+		match self.phase() {
+			Phase::Ended(_) => return Err(self.refuse("cancel")),
+			Phase::Cancelling => return Ok(Asked::Again),
+			_ => {}
+		}
+		// The job can ask why it was interrupted at any moment, also right now.
+		let cancels = self.phase.send_if_modified(|phase| {
+			let later = matches!(phase, Phase::Pausing { told: true });
+			if !later {
+				*phase = Phase::Cancelling;
+			}
+			!later
+		});
+		if !cancels {
+			return Ok(Asked::Later);
+		}
+		// The end of the job deletes the row, and waits for this transition.
+		let row = match &self.db {
+			Some(db) => db.get_job(self.id).await.unwrap_or_else(|e| {
+				error!(job = %self.id, "Failed to read the row of a cancelled job: {e}");
+				None
+			}),
+			None => None,
+		};
+		Ok(Asked::First(row))
 	}
 
 	/// Returns when nothing of the job runs any more.
@@ -400,7 +480,7 @@ impl Lifecycle {
 		let _one = self.transition.lock().await;
 		let id = self.id;
 		let progress = self.progress.latest();
-		let cancelled_by_request = matches!(self.phase(), Phase::Cancelling { .. });
+		let cancelled_by_request = self.phase() == Phase::Cancelling;
 		let outcome = match outcome {
 			// What stops a job for a cancel can look like an error to the job.
 			Outcome::Failed(e) if cancelled_by_request => {
@@ -489,9 +569,108 @@ impl Lifecycle {
 
 	fn refuse(&self, request: &str) -> JobError {
 		let state = match self.phase() {
-			Phase::Cancelling { .. } => "cancelled".to_string(),
+			Phase::Cancelling => "cancelled".to_string(),
 			_ => self.status.borrow().to_string(),
 		};
 		JobError::invalid_state(format!("Cannot {request} a job that is {state}"))
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+
+	use super::*;
+	use crate::infra::job::database::{init_database, jobs};
+
+	/// A job with a row that was asked to pause and has not stopped yet.
+	struct Pausing {
+		life: Arc<Lifecycle>,
+		_channels: (JobHandle, mpsc::UnboundedSender<Progress>),
+		_dir: tempfile::TempDir,
+	}
+
+	impl Pausing {
+		async fn new() -> Self {
+			let dir = tempfile::tempdir().unwrap();
+			let db = init_database(&dir.path().join("jobs.db")).await.unwrap();
+			let id = JobId::new();
+			jobs::ActiveModel {
+				id: Set(id.to_string()),
+				name: Set("test".to_string()),
+				state: Set(b"as dispatched".to_vec()),
+				status: Set(JobStatus::Running.to_string()),
+				priority: Set(0),
+				created_at: Set(crate::timestamp::Timestamp::now()),
+				..Default::default()
+			}
+			.insert(&db)
+			.await
+			.unwrap();
+			let identity = Identity {
+				id,
+				name: "test".to_string(),
+				device_id: Uuid::nil(),
+				persists: true,
+				emits: false,
+			};
+			let (life, handle, progress) =
+				Lifecycle::new(identity, Arc::new(JobDb::new(db)), Arc::default(), None);
+			life.status.send_replace(JobStatus::Paused);
+			life.phase.send_replace(Phase::Pausing { told: false });
+			Self {
+				life,
+				_channels: (handle, progress),
+				_dir: dir,
+			}
+		}
+
+		async fn stops(&self) -> ExecStatus {
+			let state = || Ok(b"as it stopped".to_vec());
+			self.life.stopped(state).await.unwrap()
+		}
+	}
+
+	#[tokio::test]
+	async fn a_job_learns_that_its_pause_became_a_cancel() {
+		let job = Pausing::new().await;
+		let Asked::First(Some(row)) = job.life.ask_to_cancel().await.unwrap() else {
+			panic!("the job did not know of its pause yet");
+		};
+		assert_eq!(row.state, b"as dispatched");
+		assert!(!job.life.told_cancel.load(Ordering::Acquire));
+
+		assert_eq!(job.life.interruption(), Some(Interruption::Cancel));
+		// What the job cleaned up now, nobody else cleans up.
+		assert!(job.life.told_cancel.load(Ordering::Acquire));
+		assert!(matches!(job.stops().await, ExecStatus::Canceled));
+	}
+
+	#[tokio::test]
+	async fn a_cancel_after_the_answer_waits_until_the_job_is_paused() {
+		let job = Pausing::new().await;
+		assert_eq!(job.life.interruption(), Some(Interruption::Pause));
+		let asked = job.life.ask_to_cancel().await.unwrap();
+		assert!(matches!(asked, Asked::Later), "{asked:?}");
+		// The answer holds while the job stops.
+		assert_eq!(job.life.interruption(), Some(Interruption::Pause));
+		assert!(matches!(job.stops().await, ExecStatus::Paused));
+
+		// Whoever cancels now cleans up, with the state that the job stopped in.
+		let Asked::First(Some(row)) = job.life.ask_to_cancel().await.unwrap() else {
+			panic!("the job is paused");
+		};
+		assert_eq!(row.state, b"as it stopped");
+		assert!(!job.life.told_cancel.load(Ordering::Acquire));
+		// And nobody else does it once more.
+		let asked = job.life.ask_to_cancel().await.unwrap();
+		assert!(matches!(asked, Asked::Again), "{asked:?}");
+	}
+
+	#[tokio::test]
+	async fn nobody_interrupted_a_job_that_runs() {
+		let job = Pausing::new().await;
+		job.life.phase.send_replace(Phase::Running);
+		assert_eq!(job.life.interruption(), None);
 	}
 }

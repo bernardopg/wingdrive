@@ -421,6 +421,44 @@ async fn a_failed_generation_leaves_nothing_and_can_be_asked_for_again() -> Resu
 	f.finish().await
 }
 
+/// Whoever reads that a sidecar failed finds nothing left of it. The many files make the time
+/// between the two long enough to look.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_files_of_a_failed_sidecar_go_before_its_status_changes() -> Result<()> {
+	let f = Fixture::new("sidecar_failure_order").await?;
+	f.tools.fail(true);
+	f.ask(f.photo, &SPLAT).await;
+	let failed = async || f.status(f.photo, &SPLAT).await.as_deref() == Some("failed");
+	eventually("the failure is recorded", failed).await;
+
+	let mut row: sidecar::ActiveModel = f.row(f.photo, &SPLAT).await.unwrap().into();
+	row.status = Set("pending".to_string());
+	row.update(f.harness.library.db().conn()).await?;
+	let (kind, variant, format) = SPLAT;
+	let library = f.harness.library.clone();
+	let draft = f
+		.manager
+		.begin(
+			&library,
+			&f.photo,
+			&kind,
+			&SidecarVariant::new(variant),
+			&format,
+			false,
+		)
+		.await?
+		.expect("nothing made it yet");
+	for file in 0..10_000 {
+		std::fs::write(draft.folder().join(format!("{file}")), "")?;
+	}
+	let manager = f.manager.clone();
+	let abandoned = tokio::spawn(async move { manager.abandon(&library, draft).await });
+	eventually("the failure is recorded", failed).await;
+	assert_eq!(f.scratch().len(), 0);
+	abandoned.await?;
+	f.finish().await
+}
+
 #[tokio::test]
 async fn a_new_recipe_replaces_the_old_file_and_nothing_else() -> Result<()> {
 	let f = Fixture::new("sidecar_recipe").await?;

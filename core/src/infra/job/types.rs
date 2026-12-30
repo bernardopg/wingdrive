@@ -33,6 +33,15 @@ impl From<JobId> for Uuid {
 	}
 }
 
+/// Why a job was interrupted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Interruption {
+	/// It goes on later, so it keeps what it has so far.
+	Pause,
+	/// It does not go on, so it cleans up.
+	Cancel,
+}
+
 /// Current status of a job
 #[derive(
 	Debug,

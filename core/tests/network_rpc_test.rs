@@ -34,6 +34,7 @@ use wing_core::{
 			error::JobResult,
 			output::JobOutput,
 			traits::{DynJob, Job, JobHandler},
+			types::JobStatus,
 		},
 		sync::NetworkTransport,
 	},
@@ -2168,6 +2169,50 @@ async fn the_receiver_hears_of_the_cancel_of_a_resumed_drop_that_waits() -> Resu
 	assert_eq!(known(rpc(&drops.alice.core, query, Value::Null).await?), 1);
 	let query = "query:network.wingdrop.incoming";
 	assert_eq!(known(rpc(&drops.bob.core, query, Value::Null).await?), 1);
+	Ok(())
+}
+
+/// The cancel comes while the job stops for its pause. Either the job ends its drop, or the job
+/// manager does it afterwards.
+#[tokio::test]
+async fn a_drop_that_is_cancelled_with_its_pause_ends_once() -> Result<()> {
+	let drops = drops().await?;
+	let library = drops
+		.alice
+		.core
+		.libraries
+		.get_library(drops.library)
+		.await
+		.unwrap();
+	let file = drops.outbox.path().join("halfway.bin");
+	std::fs::File::create(&file)?.set_len(2 << 30)?;
+	let id = drops.send_until(&file, 1 << 20).await?;
+	let sent = outgoing_in_state(&drops.alice.core, "sending").await?;
+	let job = serde_json::from_value(sent["job_id"].clone())?;
+
+	let jobs = library.jobs();
+	let handle = jobs.get_job(job).await.unwrap();
+	let cancel = async {
+		while handle.status() != JobStatus::Paused {
+			tokio::task::yield_now().await;
+		}
+		jobs.cancel_job(job).await
+	};
+	let (_, cancelled) = tokio::join!(jobs.pause_job(job), cancel);
+	cancelled?;
+
+	let sent = outgoing_in_state(&drops.alice.core, "cancelled").await?;
+	assert_eq!(
+		(&sent["drop_id"], &sent["cause"]),
+		(&id, &json!("sender_cancelled"))
+	);
+	let received = incoming_in_state(&drops.bob.core, "cancelled", "halfway.bin").await?;
+	assert_eq!(received["offer"]["id"], id);
+	assert_eq!(received["cause"], "sender_cancelled");
+	for core in [&drops.alice.core, &drops.bob.core] {
+		let ended = history(core).await?;
+		assert_eq!(ended.len(), 1, "{ended:?}");
+	}
 	Ok(())
 }
 

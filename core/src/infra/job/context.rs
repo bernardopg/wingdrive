@@ -3,14 +3,15 @@
 use super::{
 	error::{JobError, JobResult},
 	handle::JobHandle,
+	lifecycle::Lifecycle,
 	progress::Progress,
-	types::{JobId, JobMetrics, JobStatus},
+	types::{Interruption, JobId, JobMetrics},
 };
 use crate::{library::Library, service::network::NetworkingService};
 use sea_orm::DatabaseConnection;
 use serde::{de::DeserializeOwned, Serialize};
 use std::sync::Arc;
-use tokio::sync::{mpsc, watch, Mutex, RwLock};
+use tokio::sync::{mpsc, Mutex, RwLock};
 use tracing::{debug, info, warn};
 use wing_task_system::Interrupter;
 
@@ -26,7 +27,7 @@ pub struct JobContext<'a> {
 	pub(crate) networking: Option<Arc<NetworkingService>>,
 	pub(crate) volume_manager: Option<Arc<crate::volume::VolumeManager>>,
 	pub(crate) file_logger: Option<Arc<super::logger::FileJobLogger>>,
-	pub(crate) status: watch::Receiver<JobStatus>,
+	pub(crate) life: Arc<Lifecycle>,
 }
 
 impl<'a> JobContext<'a> {
@@ -144,10 +145,14 @@ impl<'a> JobContext<'a> {
 		Ok(())
 	}
 
-	/// Follows the job's status. Once an interruption arrived it tells a pause,
-	/// which the job may continue from, from a cancel.
-	pub fn status(&self) -> watch::Receiver<JobStatus> {
-		self.status.clone()
+	/// Why the job was interrupted, for a job that cleans up after a cancel and not before a
+	/// pause. `None` when nobody asked it to stop.
+	///
+	/// Ask this, and not the status of the job: the answer holds. A cancel that comes after
+	/// [`Interruption::Pause`] waits until the job has stopped, and then ends it like a job that
+	/// is paused already. Ask only when the job stops, because it delays that cancel.
+	pub fn interruption(&self) -> Option<Interruption> {
+		self.life.interruption()
 	}
 
 	/// Create a checkpoint (job can be resumed from here)

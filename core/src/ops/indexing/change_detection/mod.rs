@@ -13,6 +13,7 @@
 
 pub mod detector;
 pub mod handler;
+pub(crate) mod identity;
 pub mod persistent;
 pub mod types;
 

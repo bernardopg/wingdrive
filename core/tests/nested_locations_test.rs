@@ -1121,15 +1121,26 @@ async fn a_recovery_scan_stops_at_the_inner_location() -> Result<()> {
 		library.settle().await
 	};
 
-	// Deleting last keeps the inode of the deleted file from being reused, which the
-	// totals would take for a hard link until the next scan.
-	tokio::fs::write(library.work().join("deep/new.md"), "inner").await?;
-	tokio::fs::write(library.docs.join("notes/late.txt"), "outer").await?;
+	// The inode of the deleted file goes to the next new one. The scan of the outer location
+	// still sees the entry of the deleted file, and the two are not links to one file.
 	tokio::fs::remove_file(library.work().join("deep/c.txt")).await?;
+	let late = library.docs.join("notes/late.txt");
+	tokio::fs::write(&late, "outer").await?;
+	tokio::fs::write(library.work().join("deep/new.md"), "inner").await?;
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::MetadataExt;
+		let mut deleted: entry::ActiveModel =
+			before[&library.work().join("deep/c.txt")].clone().into();
+		deleted.inode = Set(Some(late.metadata()?.ino() as i64));
+		deleted.update(library.db()).await?;
+	}
 	recover(outer).await?;
 	let mut expected = names(&ALL);
 	expected.insert("notes/late.txt".into());
 	assert_eq!(library.files().await?, expected);
+	let root = &library.tree().await?[&library.docs];
+	assert_eq!(root.file_count, 6, "a deleted file counted as a hard link");
 
 	recover(inner).await?;
 	expected.remove("work/deep/c.txt");
@@ -1166,5 +1177,254 @@ async fn a_folder_scan_runs_for_the_innermost_location() -> Result<()> {
 
 	let tree = library.tree().await?;
 	assert!(tree[&folder.join("trace.log")].content_id.is_none());
+	library.harness.shutdown().await
+}
+
+/// Both devices hold the same path. A scan of a folder this device has not indexed yet found the
+/// folder of the peer by its path and stored the files there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_scan_never_adds_files_to_the_folder_of_another_device() -> Result<()> {
+	let library = Library::new("nested_peer_folder", false).await?;
+	let outer = library.add(&library.docs, IndexMode::Shallow, &[]).await?;
+	let mut peer = wing_core::infra::db::entities::device::Entity::find()
+		.one(library.db())
+		.await?
+		.context("no device")?;
+	peer.id += 1000;
+	peer.uuid = Uuid::new_v4();
+	peer.slug = "peer".into();
+	let peer_id = peer.id;
+	wing_core::infra::db::entities::device::ActiveModel::from(peer)
+		.reset_all()
+		.insert(library.db())
+		.await?;
+	let mut row: location::ActiveModel = library.location(outer).await?.unwrap().into();
+	row.device_id = Set(peer_id);
+	row.update(library.db()).await?;
+	let theirs = library.tree().await?;
+
+	let deep = library.work().join("deep");
+	tokio::fs::remove_dir_all(&deep).await?;
+	let mine = library
+		.add(&library.work(), IndexMode::Shallow, &[])
+		.await?;
+	tokio::fs::create_dir(&deep).await?;
+	tokio::fs::write(deep.join("late.txt"), "late").await?;
+	let job = IndexerJob::from_location(mine, WingPath::local(&deep), IndexMode::Shallow);
+	let handle = library.harness.library.jobs().dispatch(job).await?;
+	let error = tokio::time::timeout(LIMIT, handle.wait()).await?;
+
+	let parents = async |name: &str| -> Result<Vec<Option<i32>>> {
+		Ok(entry::Entity::find()
+			.filter(entry::Column::Name.eq(name))
+			.all(library.db())
+			.await?
+			.iter()
+			.map(|entry| entry.parent_id)
+			.collect())
+	};
+	assert!(
+		parents("late").await?.is_empty(),
+		"stored in the folder of the peer, or in none"
+	);
+	let error = error.unwrap_err().to_string();
+	assert!(error.contains("is not indexed yet"), "{error}");
+
+	// The scan of the whole location gives the folder an entry of its own.
+	let job = IndexerJob::from_location(mine, WingPath::local(library.work()), IndexMode::Shallow);
+	let handle = library.harness.library.jobs().dispatch(job).await?;
+	tokio::time::timeout(LIMIT, handle.wait()).await??;
+	let parent = parents("late").await?;
+	assert_eq!(parent.len(), 1);
+	assert_ne!(parent[0], Some(theirs[&deep].id));
+	let folder = entry::Entity::find_by_id(parent[0].context("no folder")?)
+		.one(library.db())
+		.await?
+		.context("no folder")?;
+	assert_eq!(
+		folder.parent_id,
+		library.location(mine).await?.unwrap().entry_id
+	);
+	library.harness.shutdown().await
+}
+
+/// The deletion sweep of a large location takes a while. A location added meanwhile keeps its
+/// files from the next batch on: a trigger adds one while the first batch is deleted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_location_added_during_the_sweep_keeps_its_entries() -> Result<()> {
+	let library = Library::new("nested_sweep", false).await?;
+	// Paths are swept in order, 256 at a time, so "work" comes in the second batch.
+	let bulk = library.docs.join("bulk");
+	tokio::fs::create_dir(&bulk).await?;
+	for number in 0..300 {
+		tokio::fs::write(bulk.join(format!("f{number:03}.txt")), "x").await?;
+	}
+	let outer = library.add(&library.docs, IndexMode::Shallow, &[]).await?;
+	let before = library.tree().await?;
+	let (folder, first) = (&before[&library.work()], &before[&bulk.join("f000.txt")]);
+	let late = Uuid::new_v4();
+	library
+		.db()
+		.execute_unprepared(&format!(
+			"CREATE TRIGGER late_location AFTER DELETE ON entries WHEN old.id = {}
+			 BEGIN
+				INSERT INTO locations (uuid, device_id, volume_id, entry_id, name, index_mode,
+					scan_state, total_file_count, total_byte_size, created_at, updated_at)
+				SELECT X'{}', device_id, volume_id, {}, 'late', 'shallow', 'completed', 0, 0,
+					created_at, updated_at
+				FROM locations;
+			 END",
+			first.id,
+			late.simple(),
+			folder.id
+		))
+		.await?;
+
+	tokio::fs::remove_dir_all(&bulk).await?;
+	tokio::fs::remove_dir_all(library.work()).await?;
+	library.rescan(outer).await?;
+
+	assert!(library.location(late).await?.is_some(), "nothing was swept");
+	assert_eq!(
+		library.files().await?,
+		names(&ALL),
+		"the files of the new location were deleted"
+	);
+	let after = library.tree().await?;
+	let kept = library.work().join("deep").join("c.txt");
+	assert_eq!(after[&kept].uuid, before[&kept].uuid);
+	library.harness.shutdown().await
+}
+
+/// Whether a check for missed changes is requested for a location.
+async fn pending(library: &Library, location: Uuid) -> Result<bool> {
+	Ok(library
+		.db()
+		.query_one_raw(Statement::from_sql_and_values(
+			DbBackend::Sqlite,
+			"SELECT s.pending FROM location_watcher_state s
+			 JOIN locations l ON l.id = s.location_id WHERE l.uuid = ?",
+			[location.into()],
+		))
+		.await?
+		.context("no watcher state")?
+		.try_get_by_index(0)?)
+}
+
+/// The watch of the outer location also reports changes in the folder of the inner one. When the
+/// disk of the inner one is away, that is the location to check, and the outer one goes on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_disk_that_is_away_is_reported_for_the_location_that_owns_the_paths() -> Result<()> {
+	let library = Library::new("nested_away", true).await?;
+	let work = library.work();
+	let outer = library.add(&library.docs, IndexMode::Shallow, &[]).await?;
+	let inner = library.add(&work, IndexMode::Shallow, &[]).await?;
+	wait_watched(&library, &[library.docs.clone(), work.clone()]).await?;
+	let watcher = library.harness.core.context.get_fs_watcher().await.unwrap();
+	watcher.unwatch_location(inner).await?;
+	// The index of the inner location came from a disk that is not mounted.
+	library
+		.db()
+		.execute_raw(Statement::from_sql_and_values(
+			DbBackend::Sqlite,
+			"UPDATE location_watcher_state SET mounts = ?
+			 WHERE location_id = (SELECT id FROM locations WHERE uuid = ?)",
+			[
+				serde_json::json!({
+					"root": {"point": work, "id": null},
+					"nested": [],
+				})
+				.to_string()
+				.into(),
+				inner.into(),
+			],
+		))
+		.await?;
+	library
+		.db()
+		.execute_unprepared("UPDATE location_watcher_state SET pending = 0")
+		.await?;
+
+	let mut number = 0;
+	let deadline = tokio::time::Instant::now() + LIMIT;
+	while !pending(&library, inner).await? {
+		ensure!(
+			tokio::time::Instant::now() < deadline,
+			"the inner location was not reported"
+		);
+		tokio::fs::write(work.join(format!("unseen{number}.txt")), "x").await?;
+		number += 1;
+		tokio::time::sleep(Duration::from_millis(200)).await;
+	}
+	// The same worker handles this one, after the ones above.
+	tokio::fs::write(library.docs.join("seen.txt"), "x").await?;
+	library
+		.eventually("the outer location goes on", async || {
+			Ok(library.files().await?.contains("seen.txt"))
+		})
+		.await?;
+	assert!(
+		!pending(&library, outer).await?,
+		"reported for the outer one"
+	);
+	let files = library.files().await?;
+	assert!(
+		!files.iter().any(|file| file.contains("unseen")),
+		"{files:?}"
+	);
+	library.harness.shutdown().await
+}
+
+/// The folder of a location can change without an event for the watcher, as when a scan finds it
+/// at a new path. The service that keeps the watches compares the paths and starts the watch
+/// again. Both folders exist here, so that nothing else tells that the location moved.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_watch_follows_the_stored_folder_of_a_location() -> Result<()> {
+	use wing_core::service::stale;
+
+	let harness = IndexingHarnessBuilder::new("nested_rewatch")
+		.enable_recovery()
+		.build()
+		.await?;
+	let library = Library::on(harness).await?;
+	let work = library.work();
+	let location = library.add(&work, IndexMode::Shallow, &[]).await?;
+	wait_watched(&library, std::slice::from_ref(&work)).await?;
+
+	let moved = library.docs.join("job");
+	tokio::fs::create_dir_all(moved.join("deep")).await?;
+	for file in ["b.txt", "debug.log", "deep/c.txt"] {
+		tokio::fs::copy(work.join(file), moved.join(file)).await?;
+	}
+	library
+		.db()
+		.execute_raw(Statement::from_sql_and_values(
+			DbBackend::Sqlite,
+			"UPDATE directory_paths SET path = ?2 || substr(path, length(?1) + 1)
+			 WHERE substr(path, 1, length(?1)) = ?1",
+			[
+				work.to_string_lossy().into_owned().into(),
+				moved.to_string_lossy().into_owned().into(),
+			],
+		))
+		.await?;
+	assert_eq!(library.folder_of(location).await?, moved);
+
+	// Saving the settings of a location makes the service look at it now.
+	let status = stale::status(&library.harness.library, location).await?;
+	stale::update(&library.harness.library, location, status.settings).await?;
+	let watcher = library.harness.core.context.get_fs_watcher().await.unwrap();
+	library
+		.eventually("the watch at the new path", async || {
+			let paths = watcher.watched_paths().await;
+			Ok(paths.contains(&moved) && !paths.contains(&work))
+		})
+		.await?;
+	tokio::fs::write(moved.join("new.txt"), "new").await?;
+	library
+		.eventually("a new file at the new path", async || {
+			Ok(library.files().await?.contains("job/new.txt"))
+		})
+		.await?;
 	library.harness.shutdown().await
 }

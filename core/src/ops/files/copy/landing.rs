@@ -30,6 +30,7 @@ use std::{
 	time::SystemTime,
 };
 
+use serde::{Deserialize, Serialize};
 use tokio::fs;
 
 use super::strategy::partial_path;
@@ -93,11 +94,38 @@ fn whose(old: &HashSet<OsString>, name: &OsStr, spelled: Option<&OsStr>) -> Spot
 		.map_or(Spot::Own, |name| Spot::Old(name.to_os_string()))
 }
 
-/// Something the copy wrote, as it left it.
-struct Written {
+/// A file that the copy wrote, as it left it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct WrittenFile {
 	path: PathBuf,
 	size: u64,
 	modified: Option<SystemTime>,
+}
+
+/// What a copy wrote, to take it back when the copy does not arrive whole.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct Written {
+	folders: Vec<PathBuf>,
+	files: Vec<WrittenFile>,
+}
+
+impl Written {
+	/// Removes all of it. A file that somebody changed since, or put there, stays, and so does
+	/// the folder around it.
+	pub(crate) async fn remove(self) {
+		for file in self.files {
+			let same = fs::symlink_metadata(&file.path)
+				.await
+				.is_ok_and(|meta| meta.len() == file.size && meta.modified().ok() == file.modified);
+			if same {
+				let _ = fs::remove_file(&file.path).await;
+			}
+		}
+		// The inner folders were made last.
+		for folder in self.folders.iter().rev() {
+			let _ = fs::remove_dir(folder).await;
+		}
+	}
 }
 
 /// The places that one copy gave to its items.
@@ -112,7 +140,7 @@ pub(crate) struct Landing {
 	/// Folders that are one with another folder of the copy: the wanted path and the real one
 	merged: Vec<(PathBuf, PathBuf)>,
 	/// What to remove when the copy has to be taken back, if it may have to
-	written: Option<(Vec<PathBuf>, Vec<Written>)>,
+	written: Option<Written>,
 	/// Whether a link to a folder is as good as a folder
 	through_links: bool,
 }
@@ -122,6 +150,31 @@ impl Landing {
 	pub(crate) fn that_can_be_taken_back(mut self) -> Self {
 		self.written.get_or_insert_default();
 		self
+	}
+
+	/// For a copy that goes on after an earlier run left `written`, and that can still take that
+	/// back.
+	pub(crate) fn that_goes_on(written: Written) -> Self {
+		Self {
+			written: Some(written),
+			..Default::default()
+		}
+	}
+
+	/// What the copy wrote, for a job that stops now and goes on later. `None` when there is
+	/// nothing yet, or a name that the state of a job cannot hold.
+	pub(crate) fn written(&self) -> Option<Written> {
+		let written = self.written.as_ref()?;
+		let mut paths = written
+			.files
+			.iter()
+			.map(|file| &file.path)
+			.chain(&written.folders)
+			.peekable();
+		paths.peek()?;
+		paths
+			.all(|path| path.to_str().is_some())
+			.then(|| written.clone())
 	}
 
 	/// For another run of the same copy, which can still take back what this one wrote.
@@ -196,8 +249,8 @@ impl Landing {
 	}
 
 	fn made(&mut self, folder: PathBuf) {
-		if let Some((folders, _)) = &mut self.written {
-			folders.push(folder.clone());
+		if let Some(written) = &mut self.written {
+			written.folders.push(folder.clone());
 		}
 		self.old.insert(folder, OldNames::default());
 	}
@@ -438,11 +491,11 @@ impl Landing {
 	}
 
 	async fn note(&mut self, path: &Path) {
-		let Some((_, files)) = &mut self.written else {
+		let Some(written) = &mut self.written else {
 			return;
 		};
 		if let Ok(meta) = fs::symlink_metadata(path).await {
-			files.push(Written {
+			written.files.push(WrittenFile {
 				path: path.to_path_buf(),
 				size: meta.len(),
 				modified: meta.modified().ok(),
@@ -450,23 +503,10 @@ impl Landing {
 		}
 	}
 
-	/// Removes what this copy wrote, for one that failed. A file that somebody changed since,
-	/// or put there, stays, and so does the folder around it.
+	/// Removes what this copy wrote, for one that failed, see [`Written::remove`].
 	pub(crate) async fn take_back(self) {
-		let Some((folders, files)) = self.written else {
-			return;
-		};
-		for file in files {
-			let same = fs::symlink_metadata(&file.path)
-				.await
-				.is_ok_and(|meta| meta.len() == file.size && meta.modified().ok() == file.modified);
-			if same {
-				let _ = fs::remove_file(&file.path).await;
-			}
-		}
-		// The inner folders were made last.
-		for folder in folders.iter().rev() {
-			let _ = fs::remove_dir(folder).await;
+		if let Some(written) = self.written {
+			written.remove().await;
 		}
 	}
 

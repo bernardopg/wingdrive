@@ -1,4 +1,4 @@
-import type { DirectoryListingInput, File, SearchStartInput } from '@wingdrive/ts-client';
+import type { DirectoryListingInput, File, FileSearchInput, SearchStartInput } from '@wingdrive/ts-client';
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { laptopPath, mountExplorer } from '../../__tests__/explorerHarness';
 import { deviceFixture, locationFixture } from '../../__tests__/fixtures';
@@ -194,6 +194,24 @@ describe('search toolbar', () => {
 		await click(button('Clear Search'));
 		expect(view.handles().explorer.mode.type).toBe('browse');
 	}, 15_000);
+});
+
+describe('filtered view', () => {
+	test('asks the daemon for the order of the chosen column, in both directions', async () => {
+		const daemon = library({'query:search.files': {files: [beach, notes], total_found: 2}});
+		const {view} = await explore({daemon});
+		const orders = () => (daemon.callsTo('query:search.files') as FileSearchInput[]).map(input => input.sort);
+		await view.run(({explorer}) => explorer.enterFilteredMode({favorite: true} as FileSearchInput['filters'], 'Favorites'));
+		await waitFor(() => orders().at(-1)?.field === 'Name', 'the order by name');
+		await view.run(({explorer}) => explorer.setSortBy('type'));
+		await waitFor(() => orders().at(-1)?.field === 'Type', 'the order by type');
+		expect(orders().at(-1)).toEqual({field: 'Type', direction: 'Asc'});
+		await view.run(({explorer}) => explorer.setSortBy('type'));
+		await waitFor(() => orders().at(-1)?.direction === 'Desc', 'the reversed order');
+		expect(orders().at(-1)).toEqual({field: 'Type', direction: 'Desc'});
+		// The order is remembered for the folder, which later tests open too.
+		await view.run(({explorer}) => explorer.setSortBy('name'));
+	});
 });
 
 describe('grid view', () => {

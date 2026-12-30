@@ -220,7 +220,7 @@ pub async fn check_seal(seal: &Seal, path: &Path) -> Result<(), String> {
 }
 
 /// A file moved aside so the job can write its replacement.
-#[derive(Debug)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Stash {
 	original: PathBuf,
 	stash: PathBuf,
@@ -350,29 +350,44 @@ impl Journal {
 	/// Puts a stashed item back after the job failed to replace it, and says whether it is
 	/// back. The undo history keeps it otherwise.
 	pub async fn unstash(&self, stash: Stash) -> bool {
-		if tokio::fs::symlink_metadata(&stash.original).await.is_ok() {
-			// Something is there after all; the stash stays for undo to sort out.
-			return false;
+		put_back(&self.db, stash).await
+	}
+}
+
+impl Stash {
+	/// Where the item was.
+	pub(crate) fn original(&self) -> &Path {
+		&self.original
+	}
+
+	/// Whether the item is still aside. The undo history forgets it after some days.
+	pub(crate) async fn is_there(&self) -> bool {
+		tokio::fs::symlink_metadata(&self.stash).await.is_ok()
+	}
+}
+
+/// See [`Journal::unstash`]. `db` is the job database, which holds the undo history.
+pub(crate) async fn put_back(db: &DatabaseConnection, stash: Stash) -> bool {
+	if tokio::fs::symlink_metadata(&stash.original).await.is_ok() {
+		// Something is there after all; the stash stays for undo to sort out.
+		return false;
+	}
+	match tokio::fs::rename(&stash.stash, &stash.original).await {
+		Ok(()) => {
+			let _ = journal::Entity::delete_by_id(stash.row).exec(db).await;
+			if let Some(folder) = stash.stash.parent() {
+				let _ = tokio::fs::remove_dir(folder).await;
+			}
+			true
 		}
-		match tokio::fs::rename(&stash.stash, &stash.original).await {
-			Ok(()) => {
-				let _ = journal::Entity::delete_by_id(stash.row)
-					.exec(&self.db)
-					.await;
-				if let Some(folder) = stash.stash.parent() {
-					let _ = tokio::fs::remove_dir(folder).await;
-				}
-				true
-			}
-			Err(error) => {
-				tracing::error!(
-					original = %stash.original.display(),
-					stash = %stash.stash.display(),
-					%error,
-					"Could not put a replaced file back; it is still in the stash"
-				);
-				false
-			}
+		Err(error) => {
+			tracing::error!(
+				original = %stash.original.display(),
+				stash = %stash.stash.display(),
+				%error,
+				"Could not put a replaced file back; it is still in the stash"
+			);
+			false
 		}
 	}
 }
