@@ -70,7 +70,20 @@ async fn a_folder_is_a_library_only_with_its_config() {
 		// A disk that is there. Every Linux has one that is empty for this process.
 		assert!(!is_mounted(&path));
 		#[cfg(target_os = "linux")]
-		assert!(is_mounted(Path::new("/proc")));
+		{
+			assert!(is_mounted(Path::new("/proc")));
+			// What counts is where a link leads to, not the disk that the link is on.
+			let other_disk = tempfile::tempdir_in("/dev/shm").unwrap();
+			let link = |name: &str, target: &Path| {
+				let link = other_disk.path().join(name);
+				std::os::unix::fs::symlink(target, &link).unwrap();
+				link
+			};
+			let (_dir, unmounted) = folder_with(&[]);
+			let away = link("Away.winglibrary", &unmounted);
+			assert_eq!(state(&away).await.unwrap(), State::Empty);
+			assert!(is_mounted(&link("There.winglibrary", Path::new("/proc"))));
+		}
 	}
 }
 

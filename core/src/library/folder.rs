@@ -97,10 +97,14 @@ pub(super) async fn state(path: &Path) -> io::Result<State> {
 #[cfg(unix)]
 fn is_mounted(path: &Path) -> bool {
 	use std::os::unix::fs::MetadataExt;
+	// The disk is mounted where a link leads to, and the link can be on another disk.
+	let Ok(path) = fs::canonicalize(path) else {
+		return false;
+	};
 	let device = |path: &Path| fs::metadata(path).map(|metadata| metadata.dev()).ok();
 	path.parent()
 		.and_then(device)
-		.zip(device(path))
+		.zip(device(&path))
 		.is_some_and(|(parent, own)| parent != own)
 }
 
