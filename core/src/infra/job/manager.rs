@@ -17,7 +17,11 @@ use super::{
 use crate::infra::action::context::ActionContext;
 #[cfg(feature = "wasm")]
 use crate::infra::extension::WasmJob;
-use crate::{context::CoreContext, infra::event::Event, library::Library};
+use crate::{
+	context::CoreContext,
+	infra::event::Event,
+	library::{DeviceNames, Library},
+};
 use async_trait::async_trait;
 
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
@@ -195,13 +199,17 @@ fn row_resumable(job_name: &str, state: &[u8]) -> Option<bool> {
 	REGISTRY.resumable(job_name)
 }
 
-/// Restores the job of a stored row.
-fn job_from_row(job_name: &str, state: &[u8]) -> JobResult<Box<dyn ErasedJob>> {
+/// Restores the job of a stored row. `names` are those of its library.
+fn job_from_row(
+	job_name: &str,
+	state: &[u8],
+	names: &DeviceNames,
+) -> JobResult<Box<dyn ErasedJob>> {
 	#[cfg(feature = "wasm")]
 	if let Some(job) = WasmJob::from_row(job_name, state) {
 		return Ok(Box::new(job));
 	}
-	REGISTRY.deserialize_job(job_name, state)
+	names.read_saved(|| REGISTRY.deserialize_job(job_name, state))?
 }
 
 /// Job logs untouched for this long are deleted when the library opens. Every
@@ -316,6 +324,7 @@ impl JobManager {
 			]))
 			.all(self.db.conn())
 			.await?;
+		let mut names = None;
 		for record in stale {
 			let Ok(job_id) = record.id.parse::<Uuid>().map(JobId) else {
 				continue;
@@ -337,7 +346,22 @@ impl JobManager {
 					continue;
 				}
 			}
-			match row_resumable(&record.name, &record.state) {
+			let resumable = row_resumable(&record.name, &record.state);
+			if resumable == Some(true) {
+				// Now and not when somebody resumes it: after another change of the names, the
+				// address can have one meaning again, and it can be the wrong one.
+				let known = match names.take() {
+					Some(known) => known,
+					None => DeviceNames::of_library(&self.context, Some(self.library_id)).await?,
+				};
+				let read = job_from_row(&record.name, &record.state, &known);
+				names = Some(known);
+				if let Err(ambiguous @ JobError::AmbiguousDevice(_)) = read {
+					self.mark_unresumed(job_id, &ambiguous.to_string()).await;
+					continue;
+				}
+			}
+			match resumable {
 				Some(true) if record.status == JobStatus::Paused.to_string() => {}
 				Some(true) => {
 					if AUTO_RESUME_AFTER_RESTART.contains(&record.name.as_str()) {
@@ -1082,7 +1106,8 @@ impl JobManager {
 		id: JobId,
 		row: database::jobs::Model,
 	) -> JobResult<()> {
-		let job = job_from_row(&row.name, &row.state)?;
+		let names = DeviceNames::of_library(&self.context, Some(self.library_id)).await?;
+		let job = job_from_row(&row.name, &row.state, &names)?;
 		debug!(job = %id, bytes = row.state.len(), "Loaded the state of a stored job");
 		self.db.record_resume(id).await?;
 		let launch = Launch {
@@ -1277,7 +1302,19 @@ impl JobManager {
 		}
 		#[cfg(feature = "wasm")]
 		self.require_extension(&row.name).await?;
-		self.launch_row(&launching, job_id, row).await
+		let job_type = row.name.clone();
+		let result = self.launch_row(&launching, job_id, row).await;
+		if let Err(error @ JobError::AmbiguousDevice(_)) = &result {
+			let error = error.to_string();
+			self.mark_unresumed(job_id, &error).await;
+			self.context.events.emit(Event::JobFailed {
+				job_id: job_id.to_string(),
+				job_type,
+				device_id: crate::device::get_current_device_id(),
+				error,
+			});
+		}
+		result
 	}
 
 	async fn resume_live(&self, job: Arc<LiveJob>) -> JobResult<()> {

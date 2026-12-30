@@ -139,27 +139,56 @@ Examples:
 - "Home Server 2024" → `home-server-2024`
 - "DESKTOP-ABC123" → `desktop-abc123`
 
-### Slug Uniqueness
+### Two Devices with the Same Slug
 
-Each device's slug must be unique within your WingDrive network. The database enforces this with a unique constraint on the `slug` column. If you try to add a device with a duplicate name, you'll need to rename one device.
+Slugs come from the names of the computers, so two devices can have the same one in their
+`device.json`. A library needs a slug for each member and gives the device that comes second another
+one, such as `studio-2`. On that device `studio` is then ambiguous: it is the slug in its `device.json`
+and the slug of the first device in the library.
 
-<Warning>
-	If two devices have the same name (e.g., both "MacBook Pro"), you must give
-	them distinct names before they can sync. WingDrive will warn you during
-	pairing.
-</Warning>
+An ambiguous slug is in no path that the daemon writes. Both devices go by their IDs there:
+
+```
+local://3f2a9c1e-5b0d-4f7a-9a53-0c1f6f0f7a11/home/ana/report.pdf
+```
+
+The rules, for every operation that takes an address:
+
+| Device in the address | Meaning on this device |
+| --- | --- |
+| `local` | This device |
+| The ID of a device | That device |
+| The slug that the library gave to a device | That device |
+| The slug in the `device.json` of this device, and no other member has it | This device |
+| The slug in the `device.json` of this device, and another member has it | Refused. The error names both devices and how to address each |
+
+The last rule holds for reading as well as for changes. A client of version 3.20 or earlier sends the
+slug of `device.json` for its own files, and nothing in the request tells which file it means.
+
+`WingPath::device_name` gives the name for a path. `library::device_names` reads an address that comes
+in, in one place for all operations, and in a job that an earlier version saved. Such a job with an
+ambiguous address ends as failed when the library opens. What it copied so far stays, as after any
+other failure. The rules follow three decisions:
+
+- **IDs instead of a second slug.** Each device has its own copy of the library's device table, and the
+  copies can give the same two devices different slugs. An ID means the same everywhere, also in an
+  event that belongs to no library.
+- **Both devices go by ID, not only the other one.** If this device kept the slug, its own files would
+  have an address that the daemon has to refuse.
+- **No flag in the protocol.** An app only sends back names that it got, and those have one meaning. It
+  needs no update for that.
+
+Every list, file and event gives a device the same name, so an app can compare the device of an event
+with the one of the folder that it shows. A pinned path in a wing gets the name from the indexed entry,
+because the item can come from a computer that calls the device otherwise.
+
+An app that builds an address for a file on its own device uses `local`, or the slug of the current
+device in `devices.list`. Do not take the slug from `core.status`: that is the one in `device.json`.
 
 ### Resolution
 
-When parsing a `local://` URI, WingDrive looks up the device by slug:
-
-```rust
-// Parse: local://jamies-macbook/Users/james/file.txt
-let device_id = device_manager.resolve_by_slug("jamies-macbook")?;
-let path = PathBuf::from("/Users/james/file.txt");
-```
-
-Currently, slug resolution only works for the current device. Remote device paths use UUIDs internally but display with slugs for user-facing operations.
+`Library::resolve_device_slug` finds the device for a name in a path: this device, an ID, a member of the
+library, or a paired device outside it. It gives nothing for an ambiguous slug.
 
 ## How It Works
 
@@ -446,7 +475,9 @@ Cloud volumes use an O(1) mount point cache for fast lookups. The cache maps mou
 
 ### Slug Collisions
 
-If two devices would generate the same slug, the second device must be renamed. There's no automatic disambiguation.
+On a device that shares its slug with another member, both go by their IDs, which are hard to read. See
+[Two Devices with the Same Slug](#two-devices-with-the-same-slug). Give that device another name and
+start its daemon again to get readable addresses back.
 
 ## Best Practices
 

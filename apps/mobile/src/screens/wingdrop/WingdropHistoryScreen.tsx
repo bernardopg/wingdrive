@@ -8,6 +8,7 @@ import type { WingdropHistoryEntry } from "@wingdrive/ts-client";
 import { useCoreAction, useCoreQuery, useLibraryAction } from "../../client";
 import { QueryError } from "../../components/QueryError";
 import { StatusIndicator } from "../../components/StatusIndicator";
+import { useOwnSlug } from "../../components/wingdrop/useOwnSlug";
 import { useWingdropHistory } from "../../components/wingdrop/useWingdropHistory";
 import { filesMessage, historyEnd } from "../../components/wingdrop/wingdropLogic";
 import { useWingdropStore } from "../../stores/wingdrop";
@@ -30,8 +31,7 @@ export function WingdropHistoryScreen() {
 	const insets = useSafeAreaInsets();
 	const [limit, setLimit] = useState(PAGE);
 	const { data, error, refetch } = useWingdropHistory(limit);
-	const { data: status } = useCoreQuery("core.status", {});
-	const slug = status?.device_info.slug;
+	const slug = useOwnSlug();
 	const { mutateAsync: clear } = useCoreAction("network.wingdrop.clear_history");
 
 	const goBack = () => (router.canGoBack() ? router.back() : router.replace("/network"));

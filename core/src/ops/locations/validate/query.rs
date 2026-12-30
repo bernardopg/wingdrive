@@ -38,7 +38,13 @@ impl LibraryQuery for ValidateLocationPathQuery {
 	) -> QueryResult<Self::Output> {
 		// Cloud paths are always safe - no system directory concerns
 		let path = match &self.input.path {
-			WingPath::Physical { path, .. } => path,
+			WingPath::Physical { path, .. } if self.input.path.is_local() => path,
+			WingPath::Physical { .. } => {
+				return Err(QueryError::InvalidInput(format!(
+					"{} is not on this device",
+					self.input.path.display()
+				)))
+			}
 			WingPath::Cloud { .. } => {
 				return Ok(ValidateLocationPathOutput {
 					is_recommended: true,

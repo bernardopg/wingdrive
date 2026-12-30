@@ -174,7 +174,7 @@ impl LibraryQuery for VolumeListQuery {
 		// Fetch all devices to get slugs
 		let devices = entities::device::Entity::find().all(db).await?;
 		let device_slug_map: HashMap<Uuid, String> =
-			devices.into_iter().map(|d| (d.uuid, d.slug)).collect();
+			devices.iter().map(|d| (d.uuid, d.path_name())).collect();
 
 		// Two computers that mount one share at the same path give it the same fingerprint, so a
 		// volume is found by its device too.

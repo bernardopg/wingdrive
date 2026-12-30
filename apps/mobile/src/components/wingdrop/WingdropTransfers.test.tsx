@@ -46,7 +46,11 @@ describe("Wingdrop transfers", () => {
 	});
 
 	test("opens the folder of received files on this phone", async () => {
-		queries.set("core.status", { data: { device_info: { slug: "my-phone" } } });
+		queries.set("core.status", { data: { device_info: { slug: "phone" } } });
+		queries.set("devices.list", { data: [
+			{ id: "other", slug: "phone", is_current: false },
+			{ id: "mine", slug: "my-phone", is_current: true },
+		] });
 		queries.set("network.wingdrop.incoming", { data: [drop("a", "completed", { destinations: ["/data/Wingdrop/report.pdf"] })] });
 		await screen.render(<WingdropTransfers />);
 		await screen.press("Show: From Desk");
@@ -54,5 +58,13 @@ describe("Wingdrop transfers", () => {
 			pathname: "/explorer",
 			params: { type: "path", path: JSON.stringify({ Physical: { device_slug: "my-phone", path: "/data/Wingdrop" } }) },
 		});
+	});
+
+	test("a finished drop has no button to its folder while no library is open", async () => {
+		queries.set("core.status", { data: { device_info: { slug: "phone" } } });
+		queries.set("network.wingdrop.incoming", { data: [drop("a", "completed", { destinations: ["/data/Wingdrop/report.pdf"] })] });
+		await screen.render(<WingdropTransfers />);
+		expect(screen.text()).toContain("From Desk");
+		expect(() => screen.button("Show: From Desk")).toThrow();
 	});
 });

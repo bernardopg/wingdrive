@@ -7,6 +7,8 @@ The job system powers long-running operations in WingDrive. It provides automati
 
 Jobs execute asynchronously with minimal boilerplate. They persist their state to survive crashes and resume where they left off. The system integrates with WingDrive's task executor for efficient resource usage.
 
+If a job saved by 3.20 or earlier names two devices with the same slug, WingDrive marks it as failed. Choose the device and start a new job. See [device names](/core/addressing#two-devices-with-the-same-slug).
+
 ## Core Concepts
 
 A job represents a resumable unit of work. Jobs report progress, handle interruptions, and maintain state across executions. The system manages job lifecycles automatically.

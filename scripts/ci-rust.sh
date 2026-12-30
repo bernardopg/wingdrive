@@ -148,6 +148,7 @@ if [ "$(uname -s)" = Linux ]; then
 		file_structure_test
 		resource_events_test
 		live_update_routing_test
+		shared_device_slug_test
 		phase_snapshot_test
 		job_lifecycle_test
 		job_resumption_integration_test
@@ -231,6 +232,7 @@ core_serial_tests=(
 	redundancy_protect_test
 	redundancy_test
 	reused_inode_test
+	shared_device_slug_test
 	sidecar_address_contract_test
 	sidecar_generation_test
 	source_related_test

@@ -18,7 +18,7 @@ import {
 	FolderOpen,
 	ArrowsClockwise,
 } from "@phosphor-icons/react";
-import { ScanHistory, LocationAccess, Exclusions } from "./ScanHistory";
+import { DeviceName, ScanHistory, LocationAccess, Exclusions } from "./ScanHistory";
 import { LocationServices } from "./LocationServices";
 import { ReplacedDisk } from "./ReplacedDisk";
 import { useState } from "react";
@@ -564,7 +564,7 @@ function DevicesTab({location}: {location: Location}) {
 			{'Physical' in path && (
 				<InfoRow
 					label={t('inspector.location.host')}
-					value={path.Physical.device_slug}
+					value={<DeviceName slug={path.Physical.device_slug} />}
 				/>
 			)}
 			<LocationAccess id={location.id}/>

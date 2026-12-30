@@ -11,8 +11,6 @@ use serde::de::DeserializeOwned;
 use std::{collections::HashMap, sync::Arc};
 use uuid::Uuid;
 
-use crate::ops::indexing::PathResolver;
-
 /// Decodes an operation input from its JSON payload.
 ///
 /// The generated TypeScript type for a `()` input is `Empty`
@@ -44,63 +42,6 @@ fn invalid_payload(error: serde_path_to_error::Error<serde_json::Error>) -> Stri
 	}
 }
 
-/// Decodes the input of an operation in the library of `session`, where this device can have a
-/// slug of its own.
-///
-/// The lists of such a library have that slug, so clients send it back, but the operations ask
-/// `WingPath::is_local`, which knows only the slug of `device.json`. They took the address for one
-/// of another device: a delete ended without having deleted anything. So the address gets the
-/// usual slug here, before any of them sees it.
-async fn decode_input_in_library<T: DeserializeOwned>(
-	context: &crate::context::CoreContext,
-	session: &crate::infra::api::SessionContext,
-	mut payload: serde_json::Value,
-) -> Result<T, String> {
-	let mut slugs = Vec::new();
-	device_slugs(&mut payload, &mut slugs);
-	if let Some(id) = session.current_library_id.filter(|_| !slugs.is_empty()) {
-		if let Some(library) = context.get_library(id).await {
-			let this_device = crate::device::get_current_device_slug();
-			let mut names = HashMap::new();
-			for slug in slugs {
-				let is_this_device = match names.get(slug) {
-					Some(known) => *known,
-					None => {
-						let db = library.db().conn();
-						let is_this_device = PathResolver::is_slug_of_this_device(db, slug)
-							.await
-							.map_err(|e| e.to_string())?;
-						names.insert(slug.clone(), is_this_device);
-						is_this_device
-					}
-				};
-				if is_this_device {
-					slug.clone_from(&this_device);
-				}
-			}
-		}
-	}
-	decode_input(payload)
-}
-
-/// The device of every `WingPath` in `value`.
-fn device_slugs<'a>(value: &'a mut serde_json::Value, found: &mut Vec<&'a mut String>) {
-	use serde_json::Value;
-	match value {
-		Value::Array(values) => values.iter_mut().for_each(|v| device_slugs(v, found)),
-		Value::Object(fields) => {
-			for (name, value) in fields {
-				if name != "Physical" {
-					device_slugs(value, found);
-				} else if let Some(Value::String(slug)) = value.get_mut("device_slug") {
-					found.push(slug);
-				}
-			}
-		}
-		_ => {}
-	}
-}
-
 /// Registry handler for library queries - thin wrapper calling business logic
 pub fn handle_library_query<Q>(
 	context: Arc<crate::context::CoreContext>,
@@ -119,7 +60,7 @@ where
 		let dispatcher = crate::infra::api::dispatcher::ApiDispatcher::new(context.clone());
 
 		// Deserialize input
-		let input: Q::Input = decode_input_in_library(&context, &session, payload).await?;
+		let input: Q::Input = decode_input(payload)?;
 
 		// Call business logic method
 		let output = dispatcher
@@ -150,7 +91,7 @@ where
 		let dispatcher = crate::infra::api::dispatcher::ApiDispatcher::new(context.clone());
 
 		// Deserialize input
-		let input: Q::Input = decode_input_in_library(&context, &session, payload).await?;
+		let input: Q::Input = decode_input(payload)?;
 
 		// Call business logic method
 		let output = dispatcher
@@ -181,7 +122,7 @@ where
 		let dispatcher = crate::infra::api::dispatcher::ApiDispatcher::new(context.clone());
 
 		// Deserialize input
-		let input: A::Input = decode_input_in_library(&context, &session, payload).await?;
+		let input: A::Input = decode_input(payload)?;
 
 		// Call business logic method
 		let output = dispatcher

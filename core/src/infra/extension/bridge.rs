@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::{
 	context::CoreContext, domain::addressing::WingPath, infra::api::ApiDispatcher,
-	infra::wire::registry::LIBRARY_QUERIES,
+	infra::wire::registry::LIBRARY_QUERIES, library::DeviceNames,
 	ops::files::query::directory_listing::DirectoryListingInput,
 };
 
@@ -69,8 +69,13 @@ pub(super) async fn call(
 	method: &str,
 	payload: &str,
 ) -> Result<(Vec<u8>, u64), VdfsError> {
-	let payload =
+	let mut payload =
 		serde_json::from_str(payload).map_err(|error| VdfsError::Invalid(error.to_string()))?;
+	DeviceNames::of_library(&core_context, Some(library_id))
+		.await
+		.map_err(|error| VdfsError::Failed(error.to_string()))?
+		.receive(&mut payload)
+		.map_err(|ambiguous| VdfsError::Invalid(ambiguous.to_string()))?;
 	let (payload, grant_id) = scoped_payload(method, payload, vdfs)?;
 	let handler = LIBRARY_QUERIES
 		.get(method)

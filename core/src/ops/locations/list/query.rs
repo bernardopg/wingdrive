@@ -6,6 +6,7 @@ use sea_orm::{ConnectionTrait, DbBackend, FromQueryResult, Statement};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::sync::Arc;
+use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct LocationsListQueryInput;
@@ -45,7 +46,7 @@ impl LibraryQuery for LocationsListQuery {
 		let rows = db
 			.query_all_raw(Statement::from_string(
 				DbBackend::Sqlite,
-				"SELECT l.*, e.id AS root_key, p.path AS root_path, d.slug AS device_slug,
+				"SELECT l.*, e.id AS root_key, p.path AS root_path, d.slug AS device_slug, d.uuid AS device_uuid,
              w.available AS disk_available
              FROM locations l
              LEFT JOIN location_watcher_state w ON w.location_id = l.id
@@ -72,6 +73,8 @@ impl LibraryQuery for LocationsListQuery {
 				})?;
 			let slug = row
 				.try_get::<Option<String>>("", "device_slug")?
+				.zip(row.try_get::<Option<Uuid>>("", "device_uuid")?)
+				.map(|(slug, id)| WingPath::device_name(id, &slug))
 				.ok_or_else(|| {
 					QueryError::Internal(format!(
 						"Device not found for location {}",

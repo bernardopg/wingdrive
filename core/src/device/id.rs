@@ -42,7 +42,10 @@
 //! ```
 
 use std::collections::HashMap;
-use std::sync::RwLock;
+use std::sync::{
+	atomic::{AtomicBool, Ordering},
+	RwLock,
+};
 
 use once_cell::sync::Lazy;
 use uuid::Uuid;
@@ -51,9 +54,12 @@ use uuid::Uuid;
 /// This is set during Core initialization
 pub static CURRENT_DEVICE_ID: Lazy<RwLock<Uuid>> = Lazy::new(|| RwLock::new(Uuid::nil()));
 
-/// Global reference to current device slug
+/// The slug in `device.json`
 /// This is set during Core initialization
 pub static CURRENT_DEVICE_SLUG: Lazy<RwLock<String>> = Lazy::new(|| RwLock::new(String::new()));
+
+/// Whether a library has another device with the slug of `device.json`.
+static ADDRESSED_BY_ID: AtomicBool = AtomicBool::new(false);
 
 /// Initialize the current device ID
 pub fn set_current_device_id(id: Uuid) {
@@ -100,8 +106,36 @@ pub fn get_current_device_id() -> Uuid {
 	}
 }
 
-/// Get the current device slug
+/// What paths call this device.
+///
+/// This is the slug of `device.json`, or the device ID when a library has another device with that
+/// slug. `library::device_names` says why.
 pub fn get_current_device_slug() -> String {
+	if is_addressed_by_id() {
+		return get_current_device_id().to_string();
+	}
+	own_slug()
+}
+
+/// Whether paths name this device by its ID.
+pub fn is_addressed_by_id() -> bool {
+	ADDRESSED_BY_ID.load(Ordering::Relaxed)
+}
+
+/// From now on, paths name this device by its ID. Lasts until the core starts again, because the
+/// slug can be in an open tab or a running job by then, and has to mean one device all the time.
+pub fn address_this_device_by_id() {
+	ADDRESSED_BY_ID.store(true, Ordering::Relaxed);
+}
+
+/// Sets what a core that starts knows from `device.json`.
+pub(crate) fn start_addressing(slug: String, is_ambiguous: bool) {
+	set_current_device_slug(slug);
+	ADDRESSED_BY_ID.store(is_ambiguous, Ordering::Relaxed);
+}
+
+/// The slug in `device.json`, by which this device introduces itself to others.
+pub fn own_slug() -> String {
 	match CURRENT_DEVICE_SLUG.read() {
 		Ok(guard) => guard.clone(),
 		Err(_) => String::new(),

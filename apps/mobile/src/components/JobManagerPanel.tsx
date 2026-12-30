@@ -34,7 +34,7 @@ function JobCard({job, onPause, onResume, onCancel}: JobCardProps) {
 							{target}
 						</Text>
 					)}
-					<Text className="text-ink-dull text-xs mt-0.5" numberOfLines={1}>
+					<Text className="text-ink-dull text-xs mt-0.5" numberOfLines={job.status === "failed" ? 4 : 1}>
 						{getJobSubtext(job, "items")}
 					</Text>
 				</View>

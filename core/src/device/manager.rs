@@ -410,7 +410,7 @@ impl DeviceManager {
 
 		config.name = name.clone();
 		// Regenerate slug based on new name
-		config.slug = crate::domain::device::Device::generate_slug(&name);
+		config.set_slug(crate::domain::device::Device::generate_slug(&name));
 
 		// Save to the appropriate location based on whether we have a custom data dir
 		if let Some(data_dir) = &self.data_dir {
@@ -442,7 +442,7 @@ impl DeviceManager {
 			config.name = name;
 		}
 		if let Some(slug) = slug {
-			config.slug = slug;
+			config.set_slug(slug);
 		}
 
 		if let Some(data_dir) = &self.data_dir {
@@ -477,6 +477,9 @@ impl DeviceManager {
 		let mut config = self.config.write().map_err(|_| DeviceError::LockPoisoned)?;
 
 		config.library_slug_overrides.insert(library_id, slug);
+		if config.is_renamed_by_a_library() {
+			crate::device::address_this_device_by_id();
+		}
 
 		// Save to the appropriate location based on whether we have a custom data dir
 		if let Some(data_dir) = &self.data_dir {

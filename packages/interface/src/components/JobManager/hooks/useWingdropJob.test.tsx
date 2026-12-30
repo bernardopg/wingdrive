@@ -6,7 +6,6 @@ import type {JobListItem} from '../types';
 const {useWingdropJob} = await import('./useWingdropJob');
 
 const OUTGOING = 'query:network.wingdrop.outgoing';
-const INFO = 'query:jobs.info';
 
 afterEach(cleanup);
 
@@ -56,18 +55,15 @@ describe('useWingdropJob', () => {
 	});
 
 	test('says why it failed from the cause, without the text of the job', async () => {
-		const daemon = await show(job({status: 'failed'}), {
+		await show(job({status: 'failed', error_message: 'x'}), {
 			[OUTGOING]: [drop({state: 'failed', cause: 'turned_off', reason: 'x'})]
 		});
 		await waitForText('Phone is not receiving files. Turn on "Receive files" in its settings.');
-		expect(daemon.callsTo(INFO)).toEqual([]);
 	});
 
-	test('reads the error of a job from before the daemon started', async () => {
-		await show(job({status: 'failed'}), {
-			[OUTGOING]: [],
-			[INFO]: {error_message: 'Job execution failed: Phone refused the offer: disk full'}
-		});
+	test('says the error of a job from before the daemon started', async () => {
+		const error_message = 'Job execution failed: Phone refused the offer: disk full';
+		await show(job({status: 'failed', error_message}), {[OUTGOING]: []});
 		await waitForText('Phone refused the offer: disk full');
 	});
 

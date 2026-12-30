@@ -91,6 +91,23 @@ pub struct DeviceConfig {
 }
 
 impl DeviceConfig {
+	/// Gives this device another slug. The libraries that had to give it one of their own because of
+	/// the old slug are asked again.
+	pub fn set_slug(&mut self, slug: String) {
+		if self.slug != slug {
+			self.slug = slug;
+			self.library_slug_overrides.clear();
+		}
+	}
+
+	/// Whether a library knows this device by another slug than `slug`, because another member had
+	/// that one.
+	pub fn is_renamed_by_a_library(&self) -> bool {
+		self.library_slug_overrides
+			.values()
+			.any(|slug| *slug != self.slug)
+	}
+
 	/// Create a new device configuration
 	pub fn new(name: String, os: String) -> Self {
 		// Generate slug from name

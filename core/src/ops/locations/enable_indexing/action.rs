@@ -121,7 +121,7 @@ impl LibraryAction for EnableIndexingAction {
 
 		// Construct WingPath
 		let wing_path = crate::domain::addressing::WingPath::Physical {
-			device_slug: device.slug.clone(),
+			device_slug: device.path_name(),
 			path: directory_path.path.clone().into(),
 		};
 

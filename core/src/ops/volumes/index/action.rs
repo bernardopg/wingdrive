@@ -83,7 +83,7 @@ impl LibraryAction for IndexVolumeAction {
 		} else {
 			// Local volume - use mount point
 			WingPath::Physical {
-				device_slug: device_record.slug,
+				device_slug: device_record.path_name(),
 				path: volume.mount_point.clone(),
 			}
 		};

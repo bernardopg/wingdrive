@@ -2794,6 +2794,8 @@ export type JobListItem = {
 	created_at: string,
 	started_at?: string | null,
 	completed_at?: string | null,
+	/**  Why a failed job failed */
+	error_message?: string | null,
 };
 
 export type JobListOutput = {

@@ -2,13 +2,14 @@ import { Alert, Pressable, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
-import { useCoreAction, useCoreQuery } from "../../client";
+import { useCoreAction } from "../../client";
 import { useJobs } from "../../hooks/useJobs";
 import { explorerPathHref } from "../../screens/explorer/explorerRoute";
 import { useWingdropStore } from "../../stores/wingdrop";
 import { formatBytes } from "../../utils/formatBytes";
 import { ProgressBar } from "../primitive";
 import { StatusIndicator } from "../StatusIndicator";
+import { useOwnSlug } from "./useOwnSlug";
 import { INCOMING_QUERY_KEY, useWingdropIncoming } from "./useWingdropIncoming";
 import { useWingdropOutgoing } from "./useWingdropOutgoing";
 import { TimeLeft } from "./WingdropOfferSheet";
@@ -28,8 +29,7 @@ export function WingdropTransfers({ deviceId }: { deviceId?: string }) {
 	const { jobs, cancel: cancelJob } = useJobs();
 	const sent = useWingdropStore((state) => state.sent);
 	const results = useWingdropStore((state) => state.results);
-	const { data: status } = useCoreQuery("core.status", {});
-	const slug = status?.device_info.slug;
+	const slug = useOwnSlug();
 	const { mutateAsync: cancelDrop } = useCoreAction("network.wingdrop.cancel");
 
 	const rows = transfers({ drops, outgoing, jobs, sent, results, deviceId });

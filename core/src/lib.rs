@@ -122,7 +122,9 @@ impl Core {
 
 		// Set a global device ID and slug for convenience
 		crate::device::set_current_device_id(device.device_id()?);
-		crate::device::set_current_device_slug(device.config()?.slug);
+		let known_as = device.config()?;
+		let is_renamed = known_as.is_renamed_by_a_library();
+		crate::device::start_addressing(known_as.slug, is_renamed);
 
 		// Create event bus
 		let events = Arc::new(EventBus::default());

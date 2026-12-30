@@ -11,6 +11,7 @@ use crate::infra::daemon::event_buffer::EventBuffer;
 use crate::infra::daemon::types::{DaemonError, DaemonRequest, DaemonResponse, EventSubscription};
 use crate::infra::event::log_emitter::{set_global_log_bus, LogMessage};
 use crate::infra::event::{Event, EventSubscriber};
+use crate::library::{device_names::has_addresses, DeviceNames};
 use crate::Core;
 
 /// Who owns the process on the other end of an RPC connection.
@@ -328,9 +329,17 @@ impl RpcServer {
 	pub async fn execute_json_operation(
 		method: &str,
 		library_id: Option<uuid::Uuid>,
-		json_payload: serde_json::Value,
+		mut json_payload: serde_json::Value,
 		core: &Arc<crate::Core>,
 	) -> Result<serde_json::Value, String> {
+		// Here and not in each operation, so that none can miss it.
+		if has_addresses(&json_payload) {
+			DeviceNames::of_library(&core.context, library_id)
+				.await
+				.map_err(|e| e.to_string())?
+				.receive(&mut json_payload)
+				.map_err(|ambiguous| format!("Invalid input: {ambiguous}"))?;
+		}
 		tracing::debug!(
 			"[RPC Operation]: method={}, library_id={:?}",
 			method,
