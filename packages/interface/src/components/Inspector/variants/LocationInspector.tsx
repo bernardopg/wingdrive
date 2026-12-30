@@ -20,6 +20,7 @@ import {
 } from "@phosphor-icons/react";
 import { ScanHistory, LocationAccess, Exclusions } from "./ScanHistory";
 import { LocationServices } from "./LocationServices";
+import { ReplacedDisk } from "./ReplacedDisk";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useQueryClient } from "@tanstack/react-query";
@@ -174,6 +175,8 @@ return t("inspector.location.unknown");
 {t("inspector.location.localStorage")}
 				</p>
 			</div>
+
+			<ReplacedDisk location={location} />
 
 			<Divider />
 

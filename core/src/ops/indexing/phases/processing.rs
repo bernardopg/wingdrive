@@ -25,8 +25,8 @@ use crate::{
 	},
 };
 use sea_orm::{
-	ColumnTrait, DatabaseConnection, DatabaseTransaction, DbErr, EntityTrait, QueryFilter,
-	TransactionTrait,
+	ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr,
+	EntityTrait, QueryFilter, Statement, TransactionTrait,
 };
 use std::{
 	collections::HashSet,
@@ -686,6 +686,7 @@ pub async fn run_processing_phase(
 		let mut created_entries: Vec<entities::entry::Model> = Vec::new();
 		// Entries whose size or dates changed; peers still hold their old state.
 		let mut updated_entry_ids: Vec<i32> = Vec::new();
+		let mut found_inodes: Vec<(i32, i64)> = Vec::new();
 
 		for entry in batch {
 			if let Err(e) = ctx.check_interrupt().await {
@@ -880,10 +881,28 @@ pub async fn run_processing_phase(
 				}
 
 				None => {
-					// No change - skip
+					if let (Some(inode), Some(entry_id)) =
+						(entry.inode, change_detector.without_inode(&entry.path))
+					{
+						found_inodes.push((entry_id, inode as i64));
+					}
 					ctx.log(format!(" No change for: {}", entry.path.display()));
 				}
 			}
+		}
+
+		// Without its inode a file that is renamed later would lose its tags.
+		if !found_inodes.is_empty() {
+			let found = serde_json::to_string(&found_inodes)
+				.map_err(|e| JobError::execution(format!("Failed to list inodes: {e}")))?;
+			txn.execute_raw(Statement::from_sql_and_values(
+				DbBackend::Sqlite,
+				"UPDATE entries SET inode = found.value ->> 1 FROM json_each(?) AS found
+				 WHERE entries.id = found.value ->> 0 AND entries.inode IS NULL",
+				[found.into()],
+			))
+			.await
+			.map_err(|e| JobError::execution(format!("Failed to store inodes: {e}")))?;
 		}
 
 		// Bulk insert self-closures if any

@@ -379,8 +379,45 @@ disks apart by the identity file on external ones, and on Linux by the UUID of t
 internal disks have as well. The index and the tags of the first disk wait until it returns, at this
 mount point or at another one. The root folder `/` is an exception: a system that starts from a
 snapshot keeps its locations, see [Volume Identification](/docs/core/volumes#volume-identification).
-If you moved the files to a new disk, remove the location and add it
-again.
+If you copied the files to a new disk, tell WingDrive so, see
+[When You Replace a Disk](#when-you-replace-a-disk).
+
+#### When You Replace a Disk
+
+You copy `/home` to a larger disk and mount that one at the same place. WingDrive sees another disk
+and keeps the locations closed, because it cannot know that the files are the same. You can say so:
+
+- **In the app**, select the location. The inspector says that another disk is mounted. Choose
+  **Compare the disks**, read what differs and choose **Use the new disk**.
+- **In a terminal**, `wing location accept-disk <location-id>` compares and changes nothing. Add
+  `--apply` to accept the disk.
+
+The comparison (`locations.replaced_disk`, then `locations.compare_disk`) goes through the index of
+every location that was on the old disk and is on the new one now. It looks for the same path with
+the same size, reads no file and names each file and folder that is missing or has another size. It
+runs in parts of at most 4096 entries or about two seconds, so you can stop it at any time.
+
+`locations.accept_disk` then gives the locations to the new disk in one transaction. It takes only the
+locations and the disk that were compared, and refuses if another disk is mounted by then. Every entry
+keeps its UUID, so tags, collections and the settings of the location stay, and the location gets a
+full scan. A file that the new disk does not have leaves the index like any deleted file, with its
+tags. Your other devices learn about it through the usual sync. The old disk stays in your library
+without these locations. A location whose folder is not on the new disk stays with the old one.
+
+This also works when a folder of the system disk moves to a disk of its own. Three things do not work
+this way:
+
+- A disk that is mounted **inside** a location and was replaced. Its entries stay in the index until
+  the old disk returns.
+- An old disk that you connect at another place before you accept the new one. The locations follow
+  the old disk to that place, so accept the new disk first. To bring them back, mount the old disk
+  at its first place once.
+- Windows, which has no mount table to compare with. On macOS only disks with an identity file are
+  told apart.
+
+`core/src/location/replace.rs` holds the rules.
+
+#### Other Systems
 
 On macOS the mount table shows that a disk left, and only the identity file tells two disks apart.
 Windows has no mount table to compare with. There WingDrive relies on the folder being missing when

@@ -60,6 +60,12 @@
 			"unknown": "Unknown status"
 		}
 	},
+	"replacedDisk": {
+		"away": "This location is not available. Its disk is not connected. The index was kept.",
+		"another": "Another disk is mounted at {{path}}, not the one of this location. The index was kept.",
+		"hint": "Did you copy your files to a larger disk? Compare them, then keep the location with its tags on the new disk.",
+		"compare": "Compare the disks"
+	},
 	"inspector": {
 		"popOut": "Pop out Inspector",
 		"emptyState": "Select an item to view details",

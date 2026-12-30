@@ -693,6 +693,33 @@
 		"select_one": "Selecionar {{count}} item",
 		"select_other": "Selecionar {{count}} itens"
 	},
+	"acceptDisk": {
+		"title": "Usar o disco novo",
+		"intro": "Outro disco está montado em {{path}}. O WingDrive compara os nomes e tamanhos do índice com os arquivos dele, sem abrir nenhum.",
+		"before": "Antes",
+		"now": "Agora",
+		"unknownDisk": "Disco desconhecido",
+		"locations_one": "Este local passa para o disco novo:",
+		"locations_other": "Estes {{count}} locais passam para o disco novo:",
+		"comparing": "{{done}} de {{total}} comparados…",
+		"compareFailed": "Não foi possível comparar os discos: {{error}}",
+		"same_one": "{{formatted}} arquivo é igual.",
+		"same_other": "{{formatted}} arquivos são iguais.",
+		"nothing": "O disco novo não tem nenhum dos arquivos do índice. Confira se é o disco certo.",
+		"differences_one": "{{formatted}} item é diferente:",
+		"differences_other": "{{formatted}} itens são diferentes:",
+		"more_one": "e mais {{formatted}}",
+		"more_other": "e mais {{formatted}}",
+		"kind": {
+			"missing": "Ausente",
+			"other_size": "Outro tamanho",
+			"unreadable": "Ilegível"
+		},
+		"effect": "Tags, coleções e configurações continuam em todos os arquivos que o disco novo tem. Em seguida há uma varredura completa, e os arquivos ausentes saem do índice com as tags. O WingDrive não altera nada nos discos.",
+		"confirm": "Usar o disco novo",
+		"done": "O disco novo foi aceito. A varredura começou.",
+		"failed": "Nada foi alterado: {{error}}"
+	},
 	"ui": {
 		"time": "Hora",
 		"status": "Status",

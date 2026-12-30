@@ -35,6 +35,9 @@ const ANSWER_LIMIT: Duration = Duration::from_secs(30);
 #[error("{} is not available: {reason}. Its index was kept", .root.display())]
 pub struct Unavailable {
 	pub root: PathBuf,
+	/// Where another disk is mounted than the one the index came from. Its owner can say that it
+	/// holds the same files, see [`replace`](crate::location::replace).
+	pub another_at: Option<PathBuf>,
 	reason: String,
 }
 
@@ -171,6 +174,23 @@ impl Presence {
 	/// Looks at the disks of a location now, and fails with [`Unavailable`] when the one that
 	/// holds its root is not there.
 	pub async fn check(library: &Library, location: Uuid, root: &Path) -> Result<Self> {
+		Self::look(library, location, root, false).await
+	}
+
+	/// The same for a disk that took the place of the indexed one, whichever it is.
+	///
+	/// [`Presence::remember`] makes it the disk of the index, so only its owner may ask for this.
+	/// The disks inside the location stay on record, and their entries with them.
+	pub async fn of_another_disk(library: &Library, location: Uuid, root: &Path) -> Result<Self> {
+		Self::look(library, location, root, true).await
+	}
+
+	async fn look(
+		library: &Library,
+		location: Uuid,
+		root: &Path,
+		accepts_another: bool,
+	) -> Result<Self> {
 		let expected = expected(library.db().conn(), location).await?;
 		let seen = look(root).await?;
 		let mut missing = Vec::new();
@@ -189,12 +209,16 @@ impl Presence {
 				&& is_unnamed_disk
 				&& expected.is_replaced(library, &seen.root.1).await
 			{
-				reason = Some(another_disk(&seen.root.1));
+				reason = Some(Mismatch::Another(seen.root.1.point.clone()));
 			}
-			if let Some(reason) = reason {
+			if let Some(reason) = reason.filter(|_| !accepts_another) {
 				return Err(Unavailable {
 					root: root.to_path_buf(),
-					reason,
+					reason: reason.to_string(),
+					another_at: match reason {
+						Mismatch::Another(point) => Some(point),
+						Mismatch::NotMounted(_) => None,
+					},
 				}
 				.into());
 			}
@@ -221,6 +245,11 @@ impl Presence {
 	/// The location this is about.
 	pub fn location(&self) -> Uuid {
 		self.location
+	}
+
+	/// Where the disk under the root is mounted. `None` on platforms without a mount table.
+	pub fn mount_point(&self) -> Option<&Path> {
+		self.seen.as_ref().map(|seen| seen.root.1.point.as_path())
 	}
 
 	/// Whether the disk under the root is on record. Without it, the root may be the folder that
@@ -322,6 +351,7 @@ impl Presence {
 		if !same(&before.root, &now.root) {
 			return Err(Unavailable {
 				root: self.root.clone(),
+				another_at: None,
 				reason: "its disk was disconnected meanwhile".into(),
 			});
 		}
@@ -351,7 +381,7 @@ impl Presence {
 
 	/// Saves the disks the index was read from, for [`Presence::check`] to compare with after the
 	/// next restart. A disk that is away stays on the list while its folder is indexed.
-	pub async fn remember(&self, db: &DatabaseConnection) -> Result<()> {
+	pub async fn remember<C: ConnectionTrait>(&self, db: &C) -> Result<()> {
 		let Some(seen) = &self.seen else {
 			return Ok(());
 		};
@@ -459,6 +489,22 @@ async fn inner_disks(db: &DatabaseConnection, location: Uuid, root: &Path) -> Re
 	Ok(disks)
 }
 
+/// How the disks differ from the ones an index was read from, with the mount point it is about.
+#[derive(Debug, PartialEq, Eq)]
+enum Mismatch {
+	NotMounted(PathBuf),
+	Another(PathBuf),
+}
+
+impl std::fmt::Display for Mismatch {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		match self {
+			Self::NotMounted(point) => write!(f, "its disk is not mounted at {}", point.display()),
+			Self::Another(point) => write!(f, "another disk is mounted at {}", point.display()),
+		}
+	}
+}
+
 /// Why the disk that holds `root` now is not the one its index came from.
 ///
 /// Locations indexed before their disk was saved only have the mount point of their volume. It
@@ -468,7 +514,7 @@ fn mismatch(
 	seen: &Disk,
 	indexed: Option<&Disk>,
 	volume: Option<&Path>,
-) -> Option<String> {
+) -> Option<Mismatch> {
 	let expected = match indexed {
 		Some(indexed) => (!indexed.is(seen)).then_some(indexed.point.as_path()),
 		None => volume.filter(|volume| {
@@ -476,14 +522,10 @@ fn mismatch(
 		}),
 	}?;
 	Some(if seen.point.starts_with(expected) {
-		another_disk(seen)
+		Mismatch::Another(seen.point.clone())
 	} else {
-		format!("its disk is not mounted at {}", expected.display())
+		Mismatch::NotMounted(expected.to_path_buf())
 	})
-}
-
-fn another_disk(seen: &Disk) -> String {
-	format!("another disk is mounted at {}", seen.point.display())
 }
 
 /// Reads one name of the folder, then the mount table: the folder answered while it was mounted.
@@ -532,6 +574,7 @@ async fn look(root: &Path) -> Result<Option<Seen>, Unavailable> {
 
 	let unavailable = |reason: String| Unavailable {
 		root: root.to_path_buf(),
+		another_at: None,
 		reason,
 	};
 	let silent = || unavailable("it does not answer".into());
@@ -643,6 +686,7 @@ mod tests {
 				Some(&disk(root, before)),
 				None,
 			)
+			.map(|mismatch| mismatch.to_string())
 		};
 		let photos = "/wing-test/home/ana/photos";
 		let first = ["/@/.snapshots/1/snapshot", "a1", "/@/home"];
@@ -688,6 +732,7 @@ mod tests {
 		let check = |seen: Disk, indexed: Option<Disk>, volume: Option<&str>| {
 			let root = Path::new("/mnt/usb/photos");
 			mismatch(root, &seen, indexed.as_ref(), volume.map(Path::new))
+				.map(|mismatch| mismatch.to_string())
 		};
 		let system = || disk("/", None);
 		let usb = |id| disk("/mnt/usb", id);

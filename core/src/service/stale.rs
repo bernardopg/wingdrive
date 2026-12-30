@@ -260,7 +260,7 @@ async fn require_check(db: &DatabaseConnection, id: Uuid) {
 }
 
 /// Saves whether the disk of a location is there, and tells clients when that changed.
-async fn set_available(library: &Library, id: Uuid, available: bool) {
+pub(crate) async fn set_available(library: &Library, id: Uuid, available: bool) {
 	match library
 		.db()
 		.conn()
