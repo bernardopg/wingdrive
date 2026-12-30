@@ -177,6 +177,10 @@ impl SharingGate {
 		Self::new(protected, Arc::new(RwLock::new(config)))
 	}
 
+	pub async fn library_id(&self) -> Uuid {
+		self.config.read().await.id
+	}
+
 	/// The policy in force and whether the owner chose it.
 	pub async fn policy(&self) -> (SharingPolicy, bool) {
 		effective(self.protected, self.config.read().await.settings.sharing)
@@ -329,10 +333,14 @@ async fn canonical(path: &Path) -> PathBuf {
 }
 
 /// The folders of the locations this device holds for a library.
-async fn local_location_roots(library: &Library) -> Result<Vec<PathBuf>, sea_orm::DbErr> {
+pub(crate) async fn local_location_roots(
+	library: &Library,
+) -> Result<Vec<PathBuf>, sea_orm::DbErr> {
 	let db = library.db().conn();
+	let own = library.core_context().device_manager.device_id();
+	let own = own.map_err(|error| sea_orm::DbErr::Custom(error.to_string()))?;
 	let Some(device) = entities::device::Entity::find()
-		.filter(entities::device::Column::Uuid.eq(crate::device::get_current_device_id()))
+		.filter(entities::device::Column::Uuid.eq(own))
 		.one(db)
 		.await?
 	else {

@@ -13,7 +13,8 @@ use tracing::info;
 use crate::{
 	context::CoreContext,
 	infra::action::{error::ActionError, LibraryAction},
-	library::{Library, LibraryProtection, SharingPolicy},
+	library::{sharing::ShareTarget, Library, LibraryProtection, SharingPolicy},
+	service::network::protocol::access::changed,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -36,15 +37,22 @@ impl LibraryAction for LibrarySetSharingAction {
 	async fn execute(
 		self,
 		library: Arc<Library>,
-		_context: Arc<CoreContext>,
+		context: Arc<CoreContext>,
 	) -> Result<Self::Output, ActionError> {
 		let policy = self.input.policy;
+		let synced_before = library
+			.sharing_gate()
+			.check(ShareTarget::PairedDevice)
+			.await;
 		library
 			.update_config(|config| config.settings.sharing = Some(policy))
 			.await?;
 		info!(library_id = %library.id(), %policy, "Library sharing policy chosen");
-		// A library that shares nothing looks to its sync loop as if every device were away.
-		// The loop catches up with them as soon as they are back.
+		if synced_before.is_err() && policy.allows(ShareTarget::PairedDevice) {
+			// The connected devices were refused when they connected. This also asks
+			// them for what they changed since.
+			changed(&context, &library);
+		}
 		Ok(library.protection().await)
 	}
 

@@ -9,7 +9,7 @@ use tokio::time::timeout;
 use wing_core::{
 	domain::addressing::{WingPath, WingPathBatch},
 	ops::files::copy::{action::FileCopyAction, CopyOptions},
-	testing::CargoTestRunner,
+	testing::{integration_utils::share_folder, CargoTestRunner},
 	Core,
 };
 
@@ -50,7 +50,7 @@ async fn alice_pull_source_scenario() {
 
 	// Create a library
 	println!("Alice: Creating library...");
-	let _library = core
+	let library = core
 		.libraries
 		.create_library("Alice PULL Source Library", None, core.context.clone())
 		.await
@@ -102,21 +102,8 @@ async fn alice_pull_source_scenario() {
 	)
 	.unwrap();
 
-	// Add allowed path for file transfers (security requirement from PR #2944)
-	if let Some(networking) = core.networking() {
-		let protocol_registry = networking.protocol_registry();
-		let registry = protocol_registry.read().await;
-		if let Some(handler) = registry.get_handler("file_transfer") {
-			if let Some(ft_handler) =
-				handler
-					.as_any()
-					.downcast_ref::<wing_core::service::network::protocol::FileTransferProtocolHandler>(
-					) {
-				ft_handler.add_allowed_path(test_files_dir.clone());
-				println!("Alice: Added {} as allowed path", test_files_dir.display());
-			}
-		}
-	}
+	// Bob may read this folder and nothing else.
+	share_folder(&library, &test_files_dir).await;
 
 	// Start pairing as initiator
 	println!("Alice: Starting pairing as initiator...");
@@ -364,22 +351,6 @@ async fn bob_pull_receiver_scenario() {
 		"Bob: Created destination directory: {}",
 		pull_dest_dir.display()
 	);
-
-	// Add allowed path for file transfers (security requirement from PR #2944)
-	if let Some(networking) = core.networking() {
-		let protocol_registry = networking.protocol_registry();
-		let registry = protocol_registry.read().await;
-		if let Some(handler) = registry.get_handler("file_transfer") {
-			if let Some(ft_handler) =
-				handler
-					.as_any()
-					.downcast_ref::<wing_core::service::network::protocol::FileTransferProtocolHandler>(
-					) {
-				ft_handler.add_allowed_path(pull_dest_dir.clone());
-				println!("Bob: Added {} as allowed path", pull_dest_dir.display());
-			}
-		}
-	}
 
 	// Get action manager
 	let action_manager = core

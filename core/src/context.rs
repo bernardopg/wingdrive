@@ -29,6 +29,8 @@ pub struct CoreContext {
 	pub library_manager: Arc<RwLock<Option<Arc<LibraryManager>>>>,
 	pub volume_manager: Arc<VolumeManager>,
 	pub key_manager: Arc<KeyManager>,
+	/// Which paired device may use which library
+	pub access: Arc<crate::library::access::AccessControl>,
 	// This is wrapped in an RwLock to allow it to be set after initialization
 	pub sidecar_manager: Arc<RwLock<Option<Arc<SidecarManager>>>>,
 	pub action_manager: Arc<RwLock<Option<Arc<ActionManager>>>>,
@@ -71,6 +73,10 @@ impl CoreContext {
 		crate::config::mark_own_data_dir(&data_dir);
 
 		Self {
+			access: Arc::new(crate::library::access::AccessControl::new(
+				key_manager.clone(),
+				events.clone(),
+			)),
 			events,
 			device_manager,
 			library_manager: Arc::new(RwLock::new(library_manager)),

@@ -641,6 +641,11 @@ impl LibraryManager {
 			}
 		}
 
+		// Before another device can ask for the library.
+		if let Err(error) = context.access.open(&library).await {
+			error!(library_id = %config.id, %error, "Could not read who has access to a library; no other device gets an answer from it");
+		}
+
 		// Register library
 		{
 			let mut libraries = self.libraries.write().await;
@@ -777,6 +782,9 @@ impl LibraryManager {
 			name: config.name,
 			path: path.to_path_buf(),
 		});
+
+		// Devices that connected before the library was open asked for it in vain.
+		crate::service::network::protocol::access::changed(&context, &library);
 
 		crate::ops::sync::mirror::start(&library).await;
 		let _ = library.recovery.library.set(Arc::downgrade(&library));

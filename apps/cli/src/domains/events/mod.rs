@@ -532,6 +532,18 @@ fn summarize_event(event: &Event) -> String {
 			Some(drop_id) => format!("Wingdrop {drop_id} removed from the history"),
 			None => "Wingdrop history cleared".to_string(),
 		},
+		Event::AccessChanged {
+			library_id,
+			device_id,
+		} => match (library_id, device_id) {
+			(Some(library_id), _) => format!("Access to library {library_id} changed"),
+			(None, Some(device_id)) => format!("What device {device_id} may see changed"),
+			(None, None) => "Access changed".to_string(),
+		},
+		Event::AccessRequested { request } => format!(
+			"{} waits for an answer about access; see `wing access list`",
+			request.device_name
+		),
 		Event::WingdropTrustChanged {
 			device_id,
 			auto_accept,

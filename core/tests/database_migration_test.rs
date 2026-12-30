@@ -437,6 +437,60 @@ async fn public_shares_are_added_to_an_existing_library_and_can_be_taken_back() 
 	}
 }
 
+#[tokio::test]
+async fn access_records_start_empty_also_with_devices_in_the_library() {
+	const NAME: &str = "m20261229_000005_create_library_access_records";
+	let dir = TempDir::new().unwrap();
+	let db = Database::create(&dir.path().join("library.db"))
+		.await
+		.unwrap();
+	migrate_until(&db, NAME).await;
+	// A paired device could register itself, so the update makes no grant of it.
+	db.conn()
+		.execute_unprepared(
+			"INSERT INTO devices (id, uuid, name, slug, os, network_addresses, capabilities,
+			  is_online, last_seen_at, sync_enabled, created_at, updated_at)
+			 VALUES (1, x'000000000000000000000000000000d1', 'Studio', 'studio', 'Linux', '[]', '{}',
+			  1, '2026-12-01T00:00:00Z', 1, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z'),
+			 (2, x'000000000000000000000000000000d2', 'Visitor', 'visitor', 'Linux', '[]', '{}',
+			  1, '2026-12-01T00:00:00Z', 1, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z');",
+		)
+		.await
+		.unwrap();
+	for _ in 0..2 {
+		db.migrate().await.unwrap();
+		let count = |table: &str| {
+			let sql = format!("SELECT COUNT(*) AS count FROM {table}");
+			let conn = db.conn();
+			async move {
+				let row = conn
+					.query_one_raw(Statement::from_string(DbBackend::Sqlite, sql))
+					.await
+					.unwrap()
+					.unwrap();
+				row.try_get::<i64>("", "count").unwrap()
+			}
+		};
+		assert_eq!(count("devices").await, 2);
+		assert_eq!(count("library_access_records").await, 0);
+		let conn = db.conn();
+		conn.execute_unprepared(
+			"INSERT INTO library_access_records (id, record, is_root) VALUES ('a', '{}', 1)",
+		)
+		.await
+		.unwrap();
+		let twice = conn
+			.execute_unprepared(
+				"INSERT INTO library_access_records (id, record, is_root) VALUES ('a', '{}', 0)",
+			)
+			.await;
+		assert!(twice.unwrap_err().to_string().contains("UNIQUE"));
+		revert(&db, NAME).await;
+		let schema = SchemaManager::new(db.conn());
+		assert!(!schema.has_table("library_access_records").await.unwrap());
+	}
+}
+
 /// The columns that volumes and locations had before the storage classes.
 async fn rows_as_text(db: &Database) -> Vec<String> {
 	db.conn()

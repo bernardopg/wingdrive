@@ -4,6 +4,7 @@ use super::folder_tree::{self, portable, FolderTree};
 use super::frame::{self, FrameError, MAX_FOLDER_ITEMS, MAX_FOLDER_LIST, MAX_MESSAGE};
 use super::incoming_copy::{CopyKey, IncomingCopies, IncomingCopy, SharedCopy};
 use super::staged_receive::{self, StagedReceive};
+use crate::library::access::{authorize, Action, Refused, Resource};
 use crate::ops::files::{copy::landing::Landing, journal::Journal};
 use crate::service::network::utils::logging::NetworkLogger;
 use crate::service::network::{NetworkingError, Result};
@@ -667,6 +668,12 @@ impl FileTransferProtocolHandler {
 				"Receive is no longer active".into(),
 			));
 		}
+		// The sender may have lost its access while the file was on its way.
+		if let (None, Some(sender)) = (&wingdrop, session.source_device) {
+			self.check_access(sender, Action::Change, &destination)
+				.await
+				.map_err(NetworkingError::Protocol)?;
+		}
 		let verified = self
 			.verify_push(
 				staged.path(),
@@ -784,39 +791,31 @@ impl FileTransferProtocolHandler {
 		self.core_context.as_ref().map(|ctx| ctx.wingdrop.clone())
 	}
 
-	/// Get all allowed paths by combining static allowed_paths with dynamic locations.
-	/// This queries all libraries for their registered locations asynchronously.
-	async fn get_all_allowed_paths(&self) -> Vec<PathBuf> {
-		let mut paths = Vec::new();
-
-		// Add statically configured allowed paths (clone to avoid holding lock across await)
-		let static_paths = {
-			let allowed = self.allowed_paths.read().unwrap();
-			allowed.clone()
+	/// Asks whether a device may do something at a path of an open library.
+	///
+	/// Without a core, as in the tests of the protocol alone, only the configured
+	/// paths count.
+	async fn check_access(
+		&self,
+		device_id: Uuid,
+		action: Action,
+		path: &Path,
+	) -> std::result::Result<(), String> {
+		let no_access = || Refused::no_access().for_peer().to_string();
+		let Some(context) = &self.core_context else {
+			return match self.is_path_allowed(path).await {
+				true => Ok(()),
+				false => Err(no_access()),
+			};
 		};
-
-		paths.extend(static_paths);
-
-		// Add dynamic location paths from all libraries via CoreContext
-		if let Some(ctx) = &self.core_context {
-			let library_manager_guard = ctx.library_manager.read().await;
-			if let Some(library_manager) = library_manager_guard.as_ref() {
-				// Get all active libraries
-				let library_list = library_manager.list().await;
-				for library in library_list {
-					// Get locations for this library using LocationManager
-					let location_manager =
-						crate::location::LocationManager::new((*ctx.events).clone());
-					if let Ok(locations) = location_manager.list_locations(&library).await {
-						for loc in locations {
-							paths.push(loc.path.clone());
-						}
-					}
-				}
-			}
-		}
-
-		paths
+		let who = match &self.device_registry {
+			Some(registry) => registry.read().await.paired_peer(device_id),
+			None => None,
+		};
+		let who = who.ok_or_else(no_access)?;
+		authorize(context, &who, action, Resource::Path(path))
+			.await
+			.map_err(|refused| refused.for_peer().to_string())
 	}
 
 	/// Decides whether `device_id` may write a file of `size` bytes at `path`:
@@ -847,10 +846,10 @@ impl FileTransferProtocolHandler {
 				return Ok((grant.path.clone(), Some(grant)));
 			}
 		}
-		if self.is_path_allowed(path).await {
-			return Ok((path.to_path_buf(), None));
+		match self.check_access(device_id, Action::Change, path).await {
+			Ok(()) => Ok((path.to_path_buf(), None)),
+			Err(reason) => Err(refused(format!("{}: {reason}", path.display()))),
 		}
-		Err(refused(path.display().to_string()))
 	}
 
 	/// The paired device behind a node, if any.
@@ -1095,9 +1094,13 @@ impl FileTransferProtocolHandler {
 		access: CopyAccess,
 		path: &Path,
 	) -> std::result::Result<(), String> {
-		if !self.is_path_allowed(path).await {
-			tracing::warn!(%device, path = %path.display(), "Refused a copy to a place that is not shared");
-			return Err(not_allowed(path));
+		if let Err(reason) = self.check_access(device, Action::Change, path).await {
+			tracing::warn!(%device, path = %path.display(), %reason, "Refused a copy");
+			// Only a device with access hears more.
+			return Err(match reason.as_str() {
+				Refused::NO_ACCESS => not_allowed(path),
+				reason => format!("{}: {reason}", not_allowed(path)),
+			});
 		}
 		if access == CopyAccess::SetAside && self.is_shared_root(path).await {
 			return Err(format!(
@@ -1168,10 +1171,24 @@ impl FileTransferProtocolHandler {
 		let Ok(path) = path.canonicalize() else {
 			return false;
 		};
-		self.get_all_allowed_paths()
-			.await
+		let configured = self.allowed_paths.read().unwrap().clone();
+		if configured
 			.iter()
 			.any(|root| root.canonicalize().is_ok_and(|root| root == path))
+		{
+			return true;
+		}
+		for library in self.open_libraries().await {
+			match crate::library::sharing::local_location_roots(&library).await {
+				Ok(roots) if !roots.contains(&path) => {}
+				Ok(_) => return true,
+				Err(error) => {
+					tracing::warn!(library_id = %library.id(), %error, "Could not read the locations of a library");
+					return true;
+				}
+			}
+		}
+		false
 	}
 
 	/// Check if a path is within one of the allowed paths.
@@ -1204,8 +1221,7 @@ impl FileTransferProtocolHandler {
 			}
 		};
 
-		// Get all allowed paths (static + dynamic from locations)
-		let allowed_paths = self.get_all_allowed_paths().await;
+		let allowed_paths = self.allowed_paths.read().unwrap().clone();
 
 		// If no allowed paths are configured and no context, deny all (fail-safe)
 		if allowed_paths.is_empty() {
@@ -1311,13 +1327,6 @@ impl FileTransferProtocolHandler {
 		let session_keys = registry_guard.get_session_keys(device_id).ok_or_else(|| {
 			NetworkingError::Protocol(format!("No session keys found for device {}", device_id))
 		})?;
-
-		tracing::debug!(
-			"Retrieved session keys for device {}: send_key={}, receive_key={}",
-			device_id,
-			hex::encode(&session_keys.send_key[..8]),
-			hex::encode(&session_keys.receive_key[..8])
-		);
 
 		Ok(SessionKeys {
 			send_key: session_keys.send_key,
@@ -1995,7 +2004,7 @@ impl FileTransferProtocolHandler {
 	async fn validate_path_access(
 		&self,
 		path: &std::path::Path,
-		_requested_by: Uuid,
+		who: Uuid,
 	) -> std::result::Result<(), String> {
 		let refused = || Err("Access denied".to_string());
 		// Normalize path to prevent directory traversal.
@@ -2010,40 +2019,7 @@ impl FileTransferProtocolHandler {
 			return refused();
 		}
 
-		self.may_leave(&normalized).await
-	}
-
-	/// Whether a paired device may read a file of an open library.
-	///
-	/// Also asked while a file is on its way, so a file that is gone by then
-	/// does not count as refused.
-	async fn may_leave(&self, path: &std::path::Path) -> std::result::Result<(), String> {
-		// Validate path is within allowed locations
-		// This prevents arbitrary file read attacks from malicious peers.
-		if !self.is_path_allowed(path).await {
-			tracing::warn!(
-				"Path access denied: {:?} is not within allowed locations",
-				path
-			);
-			return Err("Access denied".to_string());
-		}
-
-		// Inside a location, but the library of that location may not share.
-		if let Some(context) = &self.core_context {
-			if let Err(denied) = crate::library::sharing::check_paths(
-				context,
-				None,
-				&[path.to_path_buf()],
-				crate::library::sharing::ShareTarget::PairedDevice,
-			)
-			.await
-			{
-				tracing::warn!("Refused a file to a paired device: {denied}");
-				return Err(denied.for_peer());
-			}
-		}
-
-		Ok(())
+		self.check_access(who, Action::Read, &normalized).await
 	}
 
 	async fn digest_for_peer(&self, peer: Uuid, source_path: &Path) -> Option<String> {
@@ -2093,7 +2069,8 @@ impl FileTransferProtocolHandler {
 			.await;
 
 		if let Ok(folder) = source_path.canonicalize() {
-			if folder.is_dir() && self.may_leave(&folder).await.is_ok() {
+			let allowed = self.check_access(requested_by, Action::Read, &folder);
+			if folder.is_dir() && allowed.await.is_ok() {
 				let tree = FolderTree::read(&folder).await.map_err(|e| {
 					NetworkingError::file_system_error(format!("Could not read the folder {e}"))
 				})?;
@@ -2200,7 +2177,7 @@ impl FileTransferProtocolHandler {
 			.await;
 
 		// Stream file chunks to requester
-		self.stream_file_for_pull(transfer_id, &source_path, send)
+		self.stream_file_for_pull(transfer_id, &source_path, requested_by, send)
 			.await?;
 
 		Ok(())
@@ -2215,6 +2192,7 @@ impl FileTransferProtocolHandler {
 		&self,
 		transfer_id: Uuid,
 		source_path: &PathBuf,
+		who: Uuid,
 		send: &mut (dyn tokio::io::AsyncWrite + Send + Unpin),
 	) -> Result<()> {
 		use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -2251,9 +2229,10 @@ impl FileTransferProtocolHandler {
 				break;
 			}
 
-			// Locking the library or turning sharing off stops a long read as well.
+			// Locking the library, turning sharing off or taking the access back stops
+			// a long read as well.
 			if chunk_index > 0 && chunk_index % ACCESS_CHECK_CHUNKS == 0 {
-				if let Err(message) = self.may_leave(source_path).await {
+				if let Err(message) = self.check_access(who, Action::Read, source_path).await {
 					write_message(
 						send,
 						&FileTransferMessage::TransferError {
@@ -2621,7 +2600,7 @@ impl super::ProtocolHandler for FileTransferProtocolHandler {
 							FileTransferMessage::PullRequest {
 								transfer_id,
 								source_path,
-								requested_by,
+								..
 							} => {
 								// Handle PULL request - stream file back to requester
 								self.logger
@@ -2629,7 +2608,7 @@ impl super::ProtocolHandler for FileTransferProtocolHandler {
 										"Received PullRequest {} for path: {} from device {}",
 										transfer_id,
 										source_path.display(),
-										requested_by
+										device_id
 									))
 									.await;
 
@@ -2637,7 +2616,7 @@ impl super::ProtocolHandler for FileTransferProtocolHandler {
 									.handle_pull_request(
 										transfer_id,
 										source_path,
-										requested_by,
+										device_id,
 										&mut *send,
 									)
 									.await
@@ -2706,8 +2685,10 @@ impl super::ProtocolHandler for FileTransferProtocolHandler {
 									let path = Path::new(path);
 									// Only about places where this device may write.
 									taken.push(
-										tokio::fs::symlink_metadata(path).await.is_ok()
-											&& self.is_path_allowed(path).await,
+										self.check_access(device_id, Action::Change, path)
+											.await
+											.is_ok()
+											&& tokio::fs::symlink_metadata(path).await.is_ok(),
 									);
 								}
 								let response = FileTransferMessage::TargetsResponse { taken };

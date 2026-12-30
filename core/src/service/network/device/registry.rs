@@ -46,6 +46,9 @@ pub struct DeviceRegistry {
 	/// Whether each paired peer still has the pairing, as it last said itself
 	known_there: HashMap<Uuid, bool>,
 
+	/// Paired devices that this user paired, without another one that vouched
+	paired_directly: HashSet<Uuid>,
+
 	/// Devices that act as paired with this one, which has no record of them
 	unpaired_callers: Vec<UnpairedCaller>,
 
@@ -109,6 +112,7 @@ impl DeviceRegistry {
 			library_manager: None,
 			notifier: None,
 			known_there: HashMap::new(),
+			paired_directly: HashSet::new(),
 			unpaired_callers: Vec::new(),
 			receiving: None,
 			peers_receiving: HashMap::new(),
@@ -378,6 +382,7 @@ impl DeviceRegistry {
 	pub async fn forget_paired_device(&mut self, device_id: Uuid) -> Result<bool> {
 		self.remove_device(device_id)?;
 		self.known_there.remove(&device_id);
+		self.paired_directly.remove(&device_id);
 		self.peers_receiving.remove(&device_id);
 		let removed = self.persistence.remove_paired_device(device_id).await?;
 		if let Err(e) = self
@@ -575,6 +580,7 @@ impl DeviceRegistry {
 			if let Some(known) = persisted_device.known_there {
 				self.known_there.insert(device_id, known);
 			}
+			self.note_how_paired(device_id, &persisted_device.pairing_type);
 
 			// Restore node-to-device mapping so incoming connections can find this device
 			if let Ok(node_id) = persisted_device
@@ -703,7 +709,7 @@ impl DeviceRegistry {
 				info.clone(),
 				session_keys.clone(),
 				relay_url,
-				pairing_type,
+				pairing_type.clone(),
 				vouched_by,
 				vouched_at,
 			)
@@ -721,6 +727,7 @@ impl DeviceRegistry {
 				.await;
 		}
 		self.known_there.remove(&device_id);
+		self.note_how_paired(device_id, &pairing_type);
 		self.peers_receiving.remove(&device_id);
 		self.unpaired_callers
 			.retain(|caller| caller.node_id != node_id);
@@ -925,15 +932,26 @@ impl DeviceRegistry {
 
 	/// The device `device_id`, if it is paired.
 	pub fn paired_peer(&self, device_id: Uuid) -> Option<PairedPeer> {
-		PairedPeer::from_state(device_id, self.devices.get(&device_id)?)
+		let peer = PairedPeer::from_state(device_id, self.devices.get(&device_id)?)?;
+		Some(PairedPeer {
+			introduced: !self.paired_directly.contains(&device_id),
+			..peer
+		})
+	}
+
+	fn note_how_paired(&mut self, device_id: Uuid, how: &super::PairingType) {
+		match how {
+			super::PairingType::Direct => self.paired_directly.insert(device_id),
+			super::PairingType::Proxied => self.paired_directly.remove(&device_id),
+		};
 	}
 
 	/// Every paired device, by name.
 	pub fn paired_peers(&self) -> Vec<PairedPeer> {
 		let mut peers: Vec<_> = self
 			.devices
-			.iter()
-			.filter_map(|(id, state)| PairedPeer::from_state(*id, state))
+			.keys()
+			.filter_map(|id| self.paired_peer(*id))
 			.collect();
 		peers.sort_by_cached_key(|peer| (peer.device_name.to_lowercase(), peer.device_id));
 		peers

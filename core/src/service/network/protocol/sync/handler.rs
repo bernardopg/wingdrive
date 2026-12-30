@@ -5,7 +5,7 @@
 
 use super::{frames, messages::SyncMessage};
 use crate::{
-	library::{sharing::ShareTarget, SharingDenied},
+	library::SharingGate,
 	service::{
 		network::{
 			protocol::frame::{self, FrameError},
@@ -14,7 +14,6 @@ use crate::{
 		sync::{full_state::Direction, state::StateChangeMessage},
 	},
 };
-use async_trait::async_trait;
 use std::sync::Arc;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
@@ -27,15 +26,11 @@ pub struct SyncProtocolHandler {
 	peer_sync: Option<Arc<crate::service::sync::peer::PeerSync>>,
 	backfill_manager: Option<Arc<crate::service::sync::BackfillManager>>,
 	metrics: Option<Arc<crate::service::sync::SyncMetricsCollector>>,
-	device_registry: Arc<tokio::sync::RwLock<crate::service::network::device::DeviceRegistry>>,
 }
 
 impl SyncProtocolHandler {
 	/// Create a new sync protocol handler
-	pub fn new(
-		library_id: Uuid,
-		device_registry: Arc<tokio::sync::RwLock<crate::service::network::device::DeviceRegistry>>,
-	) -> Self {
+	pub fn new(library_id: Uuid) -> Self {
 		info!(
 			library_id = %library_id,
 			"Creating SyncProtocolHandler for leaderless hybrid sync"
@@ -45,7 +40,6 @@ impl SyncProtocolHandler {
 			peer_sync: None,
 			backfill_manager: None,
 			metrics: None,
-			device_registry,
 		}
 	}
 
@@ -72,12 +66,9 @@ impl SyncProtocolHandler {
 		self.library_id
 	}
 
-	/// Whether the library may sync with paired devices at all
-	pub async fn check_sharing(&self) -> std::result::Result<(), SharingDenied> {
-		match &self.peer_sync {
-			Some(peer_sync) => peer_sync.sharing().check(ShareTarget::PairedDevice).await,
-			None => Ok(()),
-		}
+	/// The sharing policy of the library
+	pub fn sharing(&self) -> Option<&SharingGate> {
+		self.peer_sync.as_ref().map(|peer_sync| peer_sync.sharing())
 	}
 
 	/// Handle an incoming sync message
@@ -524,191 +515,5 @@ impl SyncProtocolHandler {
 				Ok(None)
 			}
 		}
-	}
-}
-
-#[async_trait]
-impl crate::service::network::protocol::ProtocolHandler for SyncProtocolHandler {
-	fn protocol_name(&self) -> &'static str {
-		"sync"
-	}
-
-	fn as_any(&self) -> &dyn std::any::Any {
-		self
-	}
-
-	async fn handle_stream(
-		&self,
-		mut send: Box<dyn tokio::io::AsyncWrite + Send + Unpin>,
-		mut recv: Box<dyn tokio::io::AsyncRead + Send + Unpin>,
-		remote_node_id: iroh::EndpointId,
-	) {
-		tracing::info!(
-			"SyncProtocolHandler: Stream accepted from node {}",
-			remote_node_id
-		);
-
-		// Map node_id to device_id using device registry
-		let from_device = {
-			let registry = self.device_registry.read().await;
-			registry.get_device_by_node(remote_node_id)
-		};
-
-		let from_device = match from_device {
-			Some(id) => {
-				tracing::info!("SyncProtocolHandler: Mapped to device_id {}", id);
-				id
-			}
-			None => {
-				tracing::warn!(
-					"SyncProtocolHandler: Received sync stream from unknown node {}, closing gracefully",
-					remote_node_id
-				);
-				return;
-			}
-		};
-
-		// Read request with length prefix
-		tracing::info!(
-			"SyncProtocolHandler: Reading request from device {}...",
-			from_device
-		);
-		let req_buf = match frame::read_frame(&mut recv, frame::MAX_MESSAGE).await {
-			Ok(Some(request)) => request,
-			// A peer opens a stream without a message to test the connection.
-			Ok(None) | Err(FrameError::Io(_)) => return,
-			Err(e) => {
-				warn!(%from_device, error = %e, "SyncProtocolHandler: Refused a sync stream");
-				return;
-			}
-		};
-
-		// Deserialize request
-		let request: SyncMessage = match frame::parse_json(&req_buf) {
-			Ok(msg) => msg,
-			Err(e) => {
-				tracing::error!("Failed to deserialize sync request: {}", e);
-				return;
-			}
-		};
-
-		tracing::debug!(
-			from_device = %from_device,
-			message_type = ?std::mem::discriminant(&request),
-			"Processing sync request via bidirectional stream"
-		);
-
-		drop(req_buf);
-		let limit = frames::answer_limit(&request);
-
-		// Handle the request and get response
-		let response_opt = match self.handle_sync_message(from_device, request).await {
-			Ok(resp) => resp,
-			Err(e) => {
-				tracing::error!("Failed to handle sync message: {}", e);
-				return;
-			}
-		};
-
-		// Send response if handler returned one
-		if let Some(response) = response_opt {
-			let resp_bytes = match frames::encode_answer(response, limit) {
-				Ok(bytes) => bytes,
-				Err(e) => {
-					tracing::error!("Failed to serialize sync response: {}", e);
-					return;
-				}
-			};
-			if let Err(e) = frame::write_frame(&mut send, &resp_bytes, limit).await {
-				tracing::error!("Failed to send response: {}", e);
-				return;
-			}
-
-			tracing::debug!(
-				from_device = %from_device,
-				response_bytes = resp_bytes.len(),
-				"Sent sync response"
-			);
-		}
-	}
-
-	async fn handle_request(&self, from_device: Uuid, request: Vec<u8>) -> Result<Vec<u8>> {
-		let message: SyncMessage =
-			serde_json::from_slice(&request).map_err(|e| NetworkingError::Serialization(e))?;
-
-		debug!(
-			from_device = %from_device,
-			"Received sync request"
-		);
-
-		match self.handle_sync_message(from_device, message).await? {
-			Some(response) => {
-				serde_json::to_vec(&response).map_err(|e| NetworkingError::Serialization(e))
-			}
-			None => Ok(Vec::new()), // No response needed
-		}
-	}
-
-	async fn handle_response(
-		&self,
-		from_device: Uuid,
-		_from_node: iroh::EndpointId,
-		response: Vec<u8>,
-	) -> Result<()> {
-		if response.is_empty() {
-			return Ok(());
-		}
-
-		let message: SyncMessage =
-			serde_json::from_slice(&response).map_err(|e| NetworkingError::Serialization(e))?;
-
-		debug!(
-			from_device = %from_device,
-			"Received sync response"
-		);
-
-		// Process response message
-		self.handle_sync_message(from_device, message).await?;
-
-		Ok(())
-	}
-
-	async fn handle_event(
-		&self,
-		_event: crate::service::network::protocol::ProtocolEvent,
-	) -> std::result::Result<(), crate::service::network::NetworkingError> {
-		// No special event handling needed
-		Ok(())
-	}
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-	use crate::service::network::protocol::ProtocolHandler;
-
-	#[test]
-	fn test_handler_creation() {
-		// Test uses mock registry
-		use crate::crypto::key_manager::KeyManager;
-		use crate::device::DeviceManager;
-		use crate::service::network::device::DeviceRegistry;
-		use tempfile::TempDir;
-
-		let temp_dir = TempDir::new().unwrap();
-		let device_key_fallback = temp_dir.path().join("device_key");
-		let key_manager = Arc::new(
-			KeyManager::new_with_fallback(temp_dir.path().to_path_buf(), Some(device_key_fallback))
-				.unwrap(),
-		);
-		let device_manager = Arc::new(
-			DeviceManager::init(&temp_dir.path().to_path_buf(), key_manager.clone(), None).unwrap(),
-		);
-		let logger = Arc::new(crate::service::network::utils::SilentLogger);
-		let registry = DeviceRegistry::new(device_manager, key_manager, logger);
-		let device_registry = Arc::new(tokio::sync::RwLock::new(registry));
-
-		let handler = SyncProtocolHandler::new(Uuid::new_v4(), device_registry);
-		assert_eq!(handler.protocol_name(), "sync");
 	}
 }

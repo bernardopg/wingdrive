@@ -91,6 +91,49 @@ Grants must reach all devices of the owner, and a stolen phone must be removable
 
 A device that is offline does not know of a revocation until it connects again. Until then it still serves the removed device. The interface shows which devices have not confirmed yet. Every system without a central server has this limit.
 
+### How records are read
+
+The code is `core/src/library/access/`. `decide` is a function of the records and of the root that the device trusts, and of nothing else: no clock, no order of arrival. Two rules cover every case that the text above leaves open. **What gives access counts only when it is certain. What takes access away counts as soon as it is possible.** Where the records allow two readings, somebody loses access and nobody gains any.
+
+| Case | Rule |
+|---|---|
+| What is signed | The text of the record, byte by byte, after a line that names this format. A signature is therefore worth nothing elsewhere, and a pairing challenge is never a record. |
+| A version, kind or field that is not known | The record is stored and passed on as it came, and gives nothing. A field may be a limit, so a grant with an unknown one does not count. A revocation or a removal of a manager with an unknown field counts. |
+| Kinds of key | Ed25519 and P-256 are checked. Another kind can be named and proves nothing. |
+| Who can revoke or remove | Every key that was ever a manager in this epoch, also a removed one. Records cannot show whether a revocation is older than the removal of its signer. |
+| Several removals of one manager | A grant stays when all of them list it. |
+| Grants *to* a removed manager | They end with the removal. A later grant names the removals that it knows, and then counts, as viewer or editor. The key is not a manager again before a recovery. |
+| "Every paired device" | Reaches devices that were paired directly. Not one that was introduced and that nobody here answered for, and not a removed manager. |
+| A manager together with a recovery way | Counts also after that manager was removed, whatever the list says. Nobody can add such a record later without the way. Otherwise a thief could remove the device that they hold with an empty list, and undo the phrase of the owner. |
+| Two managers without a way | Only as long as neither is removed, or the removal lists the record. |
+| The first recovery way | "There never was one" cannot be read from a set: a second first way with an old date looks the same. So the root names a key that is used once. The device signs the first way with it and destroys it in the same step. Two records with that signature mean that the key was copied, and none of them counts. |
+| The end of a way | Lists what stays of the records that needed it, like the removal of a manager. Ways that end each other are both over. |
+| An ended phrase and a manager | Whoever has both can end that phrase once more without the new one on the list. Then no way is left, and they gain none. |
+| Two recoveries with the same phrase | The records cannot show who used it first. All devices take the same one. SEC-016 decides whether a device also remembers the one it saw first. |
+| An old phrase after a recovery | A recovery with a way that was ended after another recovery does not count. |
+| Limits | Every key that has or had a say fills a share of its own: 4,000 records and 4 MiB that end something (revocations, removals, ends of ways, recoveries), and as much of the rest. A thief with a removed manager can therefore fill only that manager's share, and what gives access takes no place from what ends it. A record with several signatures needs room in one of the shares. A record that another key with a say lists to stay needs none: the good grants of a stolen device find their place also after its thief filled the share. Of the records without a known signer, 256 are kept per library, with 4 MiB. Known records are never pushed out. |
+| A large set | Travels in parts. What ends something goes first. Records that find no place are not sent again in the same exchange. |
+
+A device keeps the records in two places: in its key store, and in the library, so that a backup has them. It reads both. A library that was restored from an older backup therefore knows every revocation that the device knew. On another computer the restored library has the records and no rights: a device answers others only when it has access to the library itself.
+
+### What each device decides for itself
+
+The records say what a library allows. Some answers belong to one device and stay on it. Where the text above leaves a case open, the rule gives less access.
+
+| Case | Rule |
+|---|---|
+| Who becomes the first manager | The device on which somebody first shares the library or gives access to it, also a phone. This happens by itself only when no other device is registered in the library. Otherwise the owner names it, as described under "Existing installations". |
+| A second manager | No operation of SEC-014 names one, because no recovery way can be set up before SEC-016. A role "manager" in a request is refused. |
+| Root of a library | A device trusts one, which it learned when it joined or when its user answered. Another root is a question that says it replaces the present one. It is never taken by itself. |
+| "Everything" | Kept on the device that gave it, for one pairing. It applies to libraries that this device manages, also later ones. It never brings back a role that somebody took away in one library. |
+| "Nothing" | A veto of this device. It holds whatever the records of a library say. |
+| The switch for every paired device and a smaller answer | The larger role counts. A library that is not on the list of a device, or that is on it with a smaller role, stays as the switch says, and the operation names it with the reason. The other rule, that the answer about one device wins, would give more access in the end: to take back a viewer's role would make an editor of it wherever the switch is on. To except one device, end the switch or choose "nothing". |
+| Nobody answered yet | A device that was paired directly may put a copy of its own library here, because that shows nothing of this device. One that was only introduced waits for an answer. |
+| Questions | Kept in memory. They end with a restart, and the other device asks again. |
+| Who synchronizes | Two devices that let each other in. One that is let in and has not allowed the other side sends nothing. They find out when they connect, when the records change, when a library opens, when its sharing policy lets devices in again, and when a veto ends. |
+| Changes of the time before | After both have answered, each one asks the other for everything once. The ordinary catch-up goes on from marks, and a version before 3.21 may have set them past changes that never arrived. Later comparisons use the ordinary catch-up. A viewer is not asked, because its changes do not count. |
+| Removing a device | Ends its grants in the libraries that this device manages. Ending only the pairing does not, because the key then has no connection. |
+
 ### Recovery
 
 Losing every manager must not end a library, and finding one device must not be enough to take it. So there are several independent ways, and the owner chooses which ones to have:

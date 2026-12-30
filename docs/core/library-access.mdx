@@ -1,0 +1,134 @@
+---
+title: Library Access
+sidebarTitle: Library Access
+---
+
+Pairing proves which device is speaking. It gives no access. What a paired device may see is a choice of the owner, and this page describes how that choice is made, stored and enforced. The reasons are in the design document `docs/design/library-access-and-shared-editing.md`.
+
+A device without access gets no name, count, file or change of any library, and cannot write. It can still offer a [Wingdrop](/docs/core/networking), which asks as before.
+
+## Roles
+
+| Role | What it may do |
+| --- | --- |
+| `viewer` | Read files and the index, follow jobs, keep a synchronized copy of the library |
+| `editor` | Also add, change and delete files and metadata |
+| `manager` | Also decide who has access |
+
+A library has one manager: the computer that shared it first, or the one that you name. A second manager needs a recovery way, which comes with SEC-016. The records and the code that reads them know several managers and recovery ways already. No operation creates them.
+
+<Warning>
+  Until recovery exists, a library whose only manager breaks keeps the access that it has. Nobody can change it.
+</Warning>
+
+## Give and Take Access
+
+The apps get a question at the end of a pairing and a page for each device. The command line has the same operations:
+
+```sh
+wing access list                               # what each paired device may see, and open questions
+wing access grant "Phone" --everything         # every library, also one that you create later
+wing access grant "Tablet" --library Photos --role viewer
+wing access revoke "Tablet" --library Photos
+wing access revoke "Tablet"                    # nothing, only Wingdrop
+wing access everyone viewer --library Photos   # every paired device; "off" ends it
+wing access library Photos                     # the manager, the code, and the devices
+```
+
+- Sharing a library with a device (`wing network sync setup`, or the sync dialog) gives it the role `editor`.
+- "Everything" is remembered on this device and applies to libraries that are created here later. It belongs to one pairing: a device that is paired again is asked about again. Access to single libraries belongs to the key of the device and stays.
+- "Nothing" holds on this device whatever a library says.
+- "Every paired device" covers devices that somebody paired with the device that is asked. A device that was only [introduced](/docs/core/proxy-pairing) gets nothing before you answer for it.
+- The larger role counts. While every paired device is an editor in a library, you cannot make one of them a viewer or leave the library out for it. `wing access grant` and `revoke` say so. Turn the switch off first, or give the device nothing at all.
+- Removing a device from your libraries (`wing devices remove`) ends its access to those that this computer manages. Unpairing alone does not: the grants stay, and the device cannot connect.
+- A library whose [sharing policy](/docs/core/library#sharing-policy) is `off` answers nobody, whatever its grants say. A protected library starts that way.
+- What a device copied before stays there after you take its access back.
+
+### Questions of Other Devices
+
+A question waits until you answer it or until WingDrive restarts. `wing access list` shows it, and the event `AccessRequested` announces it.
+
+| Question | When | Answer |
+| --- | --- | --- |
+| What may it see? | A device asked for your libraries and nobody chose yet | `wing access grant` or `revoke` |
+| May it manage this library? | Another computer says that it manages a library that both have | `wing access accept` or `refuse`. Compare the code first |
+| May it put a library here? | A device that was only introduced shares a library with this one | `wing access accept` or `refuse` |
+
+A device that you paired yourself may put a copy of its library here without a question, unless you chose "nothing" for it. Such a copy shows nothing of your own libraries.
+
+## After an Update
+
+Being registered in a library was never a choice of its owner: a paired device could register itself. So the update gives access to nobody. A library that is on several devices waits for two answers:
+
+1. On one computer, name it the manager and confirm the devices that stay:
+
+   ```sh
+   wing access library Photos            # who is registered, since when
+   wing access manage Photos --device "Phone" --device "Server"
+   wing access manage Photos --all       # these are all mine
+   ```
+
+2. On each of the other devices, accept that computer once. Both show the same code:
+
+   ```sh
+   wing access accept
+   ```
+
+Until then the devices do not synchronize and do not open files of each other. Each one goes on with its own copy. When both have answered, each device asks the other one for everything once, so that changes of the time between arrive.
+
+A computer can only confirm devices that are paired with it, because it writes down their key. Pair a device that is listed as not paired first.
+
+Paired devices with an older version of WingDrive need no update. They ask, and this device answers or refuses in a way that they know. They have no question about a manager. An older version still lets every paired device in on its own side.
+
+## How It Is Stored
+
+Each choice is a small record, signed with the network key of the manager. A record is never changed: a revocation is another record that names a grant and ends it for good. The first record of a library, its root, names the first manager. Each device trusts one root per library, which it learned by joining the library or by the answer of its user.
+
+Each key that has or had a say can sign 4,000 records that end something and 4,000 others, with 4 MiB each. So nobody can fill the place of another manager or of a recovery with junk.
+
+A device keeps the records in its [key store](/docs/core/key-manager) and a copy in the library (`library_access_records`), and reads both when the library opens. A backup that is older than a revocation therefore brings no access back. On another computer a restored library shows who had access, and gives none, because that computer has none itself.
+
+Devices with access compare their records when they connect and after a change, and pass on what is missing. They do so again when a library opens, when its sharing policy lets devices in again, and when you let a device in that had "nothing". Large sets go in parts of about 2 MiB, revocations first. A record proves itself, so it can come from any device, also from the one that it lets in. A device that is offline learns of a revocation when it connects, and lets the removed device in until then.
+
+`core/src/library/access/` has four parts: `record.rs` is the format, `decide.rs` says what a set of records means, `ledger.rs` is the set, and `control.rs` holds the sets, choices and questions of this device.
+
+## Where It Is Enforced
+
+At the device that has the data, for each request. Every handler of a message from another device calls one function:
+
+```rust
+authorize(context, who, Action::Read, Resource::Path(&path)).await?;
+```
+
+- `who` is the paired device behind the key of the connection. A device ID in a message is never used.
+- A path is resolved before the check, so a link does not lead out of a location.
+- A refusal is the same whether the thing exists or not. Only a device with access hears why it cannot use a library now.
+- The [sharing policy](/docs/core/library#sharing-policy) of the library is part of the answer. `off` stops reads and writes.
+
+| Entry | Needs |
+| --- | --- |
+| Read a file, its digest, or the list of a folder | `viewer`, checked again every 16 MiB |
+| Write a file, make folders, ask which targets exist | `editor`, checked again before the file takes its place |
+| Delete | `editor`. The network does not deliver deletes yet |
+| Find libraries, state of a library, registration | `viewer`. A device registers only itself |
+| Put a library here | See the questions above |
+| Sync requests and acknowledgements | `viewer` |
+| Sync records, also in an answer | `editor` |
+| Send records to a device, or ask it for some | The same roles, before anything leaves |
+| Progress of jobs | `viewer` of the library of the job |
+| Access records | `viewer`. Anybody may bring records that a manager signed |
+
+`library_access_entries_test` has the list of all messages. It reads their names from the code, and fails when a new one has no rule or does not ask. `library_access_test` runs two paired devices in two processes over a real connection.
+
+## Operations
+
+| Operation | What it does |
+| --- | --- |
+| `access.devices` | What one or every paired device may see, with the answer so far. Each library has the role that counts, the role that was given to this device, and the one that it has as every paired device |
+| `access.set_device` | Everything, a list of libraries with roles, or nothing. `unchanged` lists the libraries in which another role counts, each with a `cause` |
+| `access.library` | Manager, code, the switch for every paired device, and the registered devices |
+| `access.manage_library` | Names this computer the first manager and confirms devices |
+| `access.set_every_paired_device` | The switch of a library |
+| `access.requests`, `access.answer_request` | The questions of other devices |
+
+`AccessChanged` says that one of the answers is out of date.

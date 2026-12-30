@@ -429,6 +429,16 @@ wing network sync setup "iPhone"                        # Share the current libr
 wing network sync setup "iPhone" --library Photos --name "Family Photos"
 wing network sync setup "iPhone" --action join --remote-library "Phone Photos"
 
+# What each paired device may see. Pairing alone gives nothing.
+wing access list                                        # Devices, libraries and open questions
+wing access grant "iPhone" --everything                 # Every library, also later ones
+wing access grant "Tablet" --library Photos --role viewer
+wing access revoke "Tablet"                             # Nothing, only Wingdrop
+wing access everyone viewer --library Photos            # Every paired device; "off" ends it
+wing access library Photos                              # Who manages it, and who is in it
+wing access manage Photos --all                         # Make this computer its first manager
+wing access accept                                      # Say yes to a question of another device
+
 # Rename this device, or change its slug in local://<slug>/ paths
 wing devices rename "Office desktop"
 wing devices rename --slug office

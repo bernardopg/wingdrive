@@ -17,6 +17,29 @@ export type AcceptDiskOutput = {
 	/**  The scans that compare the index with the new disk. */
 	jobs: string[],
 };
+export type AccessQuestion = 
+/**
+ *  The device asked for libraries and has none. Answered by choosing what it
+ *  may see.
+ */
+{ type: "look" } | 
+/**  The device says that it manages this library. Both screens show the code. */
+{ type: "manager"; library_id: string; library_name: string; code: string; 
+/**  Another computer manages the library so far. */
+replaces: boolean } | 
+/**  The device wants this one to have a copy of its library. */
+{ type: "library"; library_id: string; library_name: string };
+
+/**  A question that only the user of this device can answer. */
+export type AccessRequest = {
+	id: string,
+	device_id: string,
+	device_name: string,
+	at: string,
+	question: AccessQuestion,
+};
+
+export type AccessRequestsInput = null;
 
 export type ActionContextInfo = {
 	action_type: string,
@@ -150,6 +173,11 @@ export type AlternateInstancesOutput = {
 	instances: File[],
 	/**  Total number of instances found */
 	total_count: number,
+};
+
+export type AnswerAccessRequestInput = {
+	request_id: string,
+	accept: boolean,
 };
 
 /**  Represents an APFS container (physical storage with multiple volumes) */
@@ -1084,6 +1112,29 @@ export type Device = {
 	connection_method?: ConnectionMethod | null,
 };
 
+/**  What one paired device may see on this one. */
+export type DeviceAccess = {
+	device_id: string,
+	device_name: string,
+	/**
+	 *  The answer of the user, or null when nobody answered yet. Then the device
+	 *  sees only what its libraries already give it.
+	 */
+	choice?: StandingChoice | null,
+	/**  Another device introduced it. It gets nothing before an answer. */
+	introduced: boolean,
+	libraries: DeviceLibrary[],
+};
+
+/**  The answer to "What may this device see?". */
+export type DeviceChoice = 
+/**  Every library of this device, also one that is created later. */
+{ type: "everything"; role: Role } | 
+/**  These libraries and no other one. */
+{ type: "libraries"; libraries: LibraryRole[] } | 
+/**  Nothing. A Wingdrop still asks. */
+{ type: "nothing" };
+
 export type DeviceDebugInfo = {
 	uuid: string,
 	name: string,
@@ -1133,6 +1184,31 @@ export type DeviceInfo = {
 	created_at: string,
 };
 
+/**  The access of a device to one open library. */
+export type DeviceLibrary = {
+	library_id: string,
+	library_name: string,
+	/**
+	 *  What it may do now, or null. The larger one of the next two roles, and null
+	 *  when the user of this device chose nothing for it.
+	 */
+	role?: Role | null,
+	/**  The role that was given to this device, or null. */
+	given?: Role | null,
+	/**
+	 *  The role that this device has because every paired device has it, or null.
+	 *  It ends with the switch of the library or with the choice "nothing".
+	 */
+	every_paired_device?: Role | null,
+	/**
+	 *  This computer can change it. Otherwise another one manages the library, or
+	 *  its first manager has to be named.
+	 */
+	can_change: boolean,
+	/**  The computer that manages the library, if there is one. */
+	manager_name?: string | null,
+};
+
 /**  Device metrics snapshot */
 export type DeviceMetricsSnapshot = {
 	device_id: string,
@@ -1160,6 +1236,11 @@ export type DeviceRevokeOutput = {
 	 *  on its side. `false` when it was offline or runs an older version.
 	 */
 	peer_notified?: boolean,
+};
+
+export type DeviceRole = {
+	device_id: string,
+	role: Role,
 };
 
 /**  How much a device needs attention. The names are the states clients show. */
@@ -1196,6 +1277,11 @@ export type DeviceSyncState =
 "Ready" | 
 /**  Sync paused (offline or user disabled) */
 "Paused";
+
+export type DevicesAccessInput = {
+	/**  One paired device, or all of them. */
+	device_id?: string | null,
+};
 
 export type DiffEntry = {
 	relative_path: string,
@@ -1743,6 +1829,20 @@ export type Event = "CoreStarted" | "CoreShutdown" | ({ LibraryCreated: {
 ({ PairedDevicesChanged: {
 	/**  The device it is about; null when it is not paired with this one */
 	device_id?: string | null,
+} }) | 
+/**
+ *  What a device may see changed, or who has access to a library.
+ *  `access.devices` and `access.library` have the present state.
+ */
+({ AccessChanged: {
+	/**  The library it is about; null when it is about a device */
+	library_id?: string | null,
+	/**  The device it is about; null when it is about a library */
+	device_id?: string | null,
+} }) | 
+/**  Another device waits for an answer about access; see `access.requests` */
+({ AccessRequested: {
+	request: AccessRequest,
 } }) | 
 /**  A connected account changed: reconnected, disconnected, or needs reconnection. */
 ({ IntegrationAccountChanged: {
@@ -3017,6 +3117,25 @@ export type Library = {
 	statistics: LibraryStatistics,
 };
 
+/**  Who may use one library. */
+export type LibraryAccess = {
+	library_id: string,
+	library_name: string,
+	/**  The computer that manages it, or null when nobody was named. */
+	manager_name?: string | null,
+	managed_here: boolean,
+	/**  The same digits are on the screen of every device that follows this manager. */
+	code?: string | null,
+	/**  What a device may do because it is paired, or null. */
+	every_paired_device?: Role | null,
+	/**  The devices that are registered in the library or have access to it. */
+	devices: LibraryDevice[],
+};
+
+export type LibraryAccessInput = {
+	library_id: string,
+};
+
 /**  Input for creating a new library */
 export type LibraryCreateInput = {
 	/**  Optional passphrase for this session only. */
@@ -3055,6 +3174,25 @@ export type LibraryDeleteInput = {
 export type LibraryDeleteOutput = {
 	library_id: string,
 	name: string,
+};
+
+export type LibraryDevice = {
+	/**  Null for a device that has access and never joined. */
+	device_id?: string | null,
+	name: string,
+	/**  Its form factor, or its system when that is not known. */
+	kind?: string | null,
+	joined_at?: string | null,
+	this_device: boolean,
+	/**
+	 *  Paired with this device. Access can be given only to a device that proved
+	 *  its key here.
+	 */
+	paired: boolean,
+	/**  Null before the owner confirmed it. */
+	role?: Role | null,
+	/**  When it got the role, by the clock of the manager. */
+	since?: number | null,
 };
 
 /**  Input for exporting a library */
@@ -3203,6 +3341,11 @@ export type LibraryRestoreOutput = {
 	name: string,
 	/**  New folder of the library */
 	path: string,
+};
+
+export type LibraryRole = {
+	library_id: string,
+	role: Role,
 };
 
 export type LibrarySetSharingInput = {
@@ -3608,6 +3751,20 @@ export type LogicalClass =
 "Warm" | 
 /**  Kept, rarely opened: fits slow or detached storage */
 "Cold";
+
+export type ManageLibraryInput = {
+	library_id: string,
+	/**
+	 *  The registered devices that stay, each with its role. The others get
+	 *  nothing until somebody gives it to them.
+	 */
+	devices?: DeviceRole[],
+	/**
+	 *  "These are all mine": every registered device that is paired here stays as
+	 *  an editor.
+	 */
+	all?: boolean,
+};
 
 export type ManualCollection = {
 	name: string,
@@ -4892,6 +5049,15 @@ export type RiskLevel =
 /**  Warning - system directory or root-level path (e.g., /, /System) */
 "high";
 
+/**  What somebody may do. Each role includes the ones before it. */
+export type Role = 
+/**  Reads files and the index. */
+"viewer" | 
+/**  Also adds, changes and deletes files and metadata. */
+"editor" | 
+/**  Also decides who has access. */
+"manager";
+
 export type RuleToggles = {
 	no_system_files: boolean,
 	no_hidden: boolean,
@@ -5180,6 +5346,23 @@ export type ServiceStatus = {
 	file_sharing: ServiceState,
 };
 
+export type SetDeviceAccessInput = {
+	device_id: string,
+	choice: DeviceChoice,
+};
+
+export type SetDeviceAccessOutput = {
+	access: DeviceAccess,
+	/**  Libraries in which the device has another role than the one that was chosen. */
+	unchanged: UnchangedLibrary[],
+};
+
+export type SetEveryPairedDeviceInput = {
+	library_id: string,
+	/**  Null turns the switch off. */
+	role?: Role | null,
+};
+
 export type SetFavoriteInput = {
 	/**  Entry UUID of the file to favorite (File.id from the frontend) */
 	entry_uuid: string,
@@ -5391,6 +5574,15 @@ export type SpeechPolicy = {
 	/**  Whether to reprocess files that already have transcriptions */
 	reprocess?: boolean,
 };
+
+/**  The answer to "What may this device see?". */
+export type StandingChoice = 
+/**  Every library of this device with this role, also a later one. */
+{ everything: Role } | 
+/**  The libraries that were picked. */
+"chosen" | 
+/**  Nothing, whatever a library says. Wingdrops still ask. */
+"nothing";
 
 /**
  *  Total time spent in one sync state.
@@ -5885,6 +6077,28 @@ export type UnapplyTagsOutput = {
 	entries_affected: number,
 	tags_removed: number,
 	warnings: string[],
+};
+
+/**  Why a choice does not count in a library. */
+export type UnchangedCause = 
+/**  Another computer manages the library. */
+{ type: "not_manager"; manager_name: string } | 
+/**  The library is on several devices, and its first manager has to be named. */
+{ type: "no_manager_yet" } | 
+/**  The device manages the library itself. */
+{ type: "manager" } | 
+/**
+ *  The library gives this role to every paired device, and the larger one
+ *  counts.
+ */
+{ type: "every_paired_device"; role: Role };
+
+export type UnchangedLibrary = {
+	library_id: string,
+	library_name: string,
+	cause: UnchangedCause,
+	/**  The cause as a sentence, for the command line. */
+	reason: string,
 };
 
 /**  Input for listing what can be undone. */
@@ -7195,7 +7409,11 @@ export type WingsListQueryInput = null;
 // ===== API Type Unions =====
 
 export type CoreAction =
-     { type: 'adapters.store.install'; input: InstallAdapterInput; output: InstallAdapterOutput }
+     { type: 'access.answer_request'; input: AnswerAccessRequestInput; output: AccessRequest }
+  |  { type: 'access.manage_library'; input: ManageLibraryInput; output: LibraryAccess }
+  |  { type: 'access.set_device'; input: SetDeviceAccessInput; output: SetDeviceAccessOutput }
+  |  { type: 'access.set_every_paired_device'; input: SetEveryPairedDeviceInput; output: LibraryAccess }
+  |  { type: 'adapters.store.install'; input: InstallAdapterInput; output: InstallAdapterOutput }
   |  { type: 'adapters.store.refresh'; input: RefreshStoreInput; output: StoreListing }
   |  { type: 'adapters.store.registries.add'; input: AddRegistryInput; output: RegistryChangeOutput }
   |  { type: 'adapters.store.registries.remove'; input: RemoveRegistryInput; output: RegistryChangeOutput }
@@ -7336,7 +7554,10 @@ export type LibraryAction =
 ;
 
 export type CoreQuery =
-     { type: 'adapters.store.list'; input: ListStoreInput; output: StoreListing }
+     { type: 'access.devices'; input: DevicesAccessInput; output: DeviceAccess[] }
+  |  { type: 'access.library'; input: LibraryAccessInput; output: LibraryAccess }
+  |  { type: 'access.requests'; input: AccessRequestsInput; output: AccessRequest[] }
+  |  { type: 'adapters.store.list'; input: ListStoreInput; output: StoreListing }
   |  { type: 'adapters.store.lock'; input: AdapterLockInput; output: AdapterLockOutput }
   |  { type: 'adapters.store.registries.list'; input: ListRegistriesInput; output: RegistryInfo[] }
   |  { type: 'config.app.get'; input: GetAppConfigQueryInput; output: AppConfigOutput }
@@ -7441,6 +7662,10 @@ export type LibraryQuery =
 
 export const WIRE_METHODS = {
   coreActions: {
+    'access.answer_request': 'action:access.answer_request.input',
+    'access.manage_library': 'action:access.manage_library.input',
+    'access.set_device': 'action:access.set_device.input',
+    'access.set_every_paired_device': 'action:access.set_every_paired_device.input',
     'adapters.store.install': 'action:adapters.store.install.input',
     'adapters.store.refresh': 'action:adapters.store.refresh.input',
     'adapters.store.registries.add': 'action:adapters.store.registries.add.input',
@@ -7582,6 +7807,9 @@ export const WIRE_METHODS = {
   },
 
   coreQueries: {
+    'access.devices': 'query:access.devices',
+    'access.library': 'query:access.library',
+    'access.requests': 'query:access.requests',
     'adapters.store.list': 'query:adapters.store.list',
     'adapters.store.lock': 'query:adapters.store.lock',
     'adapters.store.registries.list': 'query:adapters.store.registries.list',

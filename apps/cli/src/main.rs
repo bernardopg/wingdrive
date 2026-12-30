@@ -41,6 +41,7 @@ mod tests;
 
 use crate::context::{Context, OutputFormat};
 use crate::domains::{
+	access::{self, AccessCmd},
 	adapter::{self, AdapterCmd},
 	adapters::{self, AdaptersCmd},
 	archive::{self, ArchiveCmd},
@@ -134,6 +135,9 @@ enum Commands {
 	/// Daemon management (auto-start, etc)
 	#[command(subcommand)]
 	Daemon(DaemonCmd),
+	/// Who may see what: paired devices and libraries
+	#[command(subcommand)]
+	Access(AccessCmd),
 	/// Device operations (library database)
 	#[command(subcommand)]
 	Devices(DevicesCmd),
@@ -733,6 +737,7 @@ async fn run_client_command(
 				OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&status)?),
 			}
 		}
+		Commands::Access(cmd) => access::run(&ctx, cmd).await?,
 		Commands::Devices(cmd) => devices::run(&ctx, cmd).await?,
 		Commands::Events(cmd) => events::run(&ctx, cmd).await?,
 		Commands::Library(cmd) => library::run(&ctx, cmd).await?,

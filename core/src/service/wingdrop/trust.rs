@@ -162,6 +162,7 @@ mod tests {
 			device_name: "laptop".into(),
 			node_id: iroh::SecretKey::from_bytes(&[3; 32]).public(),
 			pairing_id: pairing_id.into(),
+			introduced: false,
 		}
 	}
 

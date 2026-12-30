@@ -336,6 +336,48 @@ impl SyncService {
 			});
 	}
 
+	/// Asks a device for its whole state, not only for what is newer.
+	///
+	/// A device that just got access may have changed something long before the
+	/// latest change that is known here. The normal catch-up starts after that
+	/// one and would miss it.
+	pub async fn fetch_everything_from(&self, peer: Uuid) -> anyhow::Result<()> {
+		let first_sync = !self.peer_sync.state().await.is_ready();
+		let limit = std::time::Duration::from_secs(600);
+		tokio::time::timeout(limit, async {
+			while !self.peer_sync.state().await.is_ready() {
+				tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+			}
+		})
+		.await?;
+		// The first sync of a library asks one device for everything. With a single
+		// partner, that was this one.
+		if first_sync && reachable_sync_partners(&self.peer_sync).await? == [peer] {
+			return Ok(());
+		}
+		{
+			let mut state = self.peer_sync.state.write().await;
+			*state = DeviceSyncState::CatchingUp { buffered_count: 0 };
+		}
+		let result = self.backfill_manager.catch_up_from_peer(peer, None).await;
+		self.peer_sync.finish_catch_up(peer, "access_started").await;
+		result
+	}
+
+	/// Asks a device for what it changed since the last answer that came from it.
+	///
+	/// For a library that could not sync for a while, although the connection never
+	/// broke. The sync loop would do the same, up to a minute later. While the first
+	/// sync still runs there is nothing to add to it.
+	pub async fn catch_up_with(&self, peer: Uuid) -> anyhow::Result<()> {
+		if !self.peer_sync.state().await.is_ready() {
+			return Ok(());
+		}
+		let watermarks = self.peer_sync.get_all_watermarks_for_peer(peer).await?;
+		let oldest = watermarks.into_iter().map(|(_, at)| at).min();
+		self.backfill_manager.catch_up_from_peer(peer, oldest).await
+	}
+
 	/// Main sync loop (spawned as background task)
 	///
 	/// This is the orchestration layer that:

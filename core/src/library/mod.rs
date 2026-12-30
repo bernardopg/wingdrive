@@ -4,6 +4,7 @@
 //! Each library is a self-contained directory with its own database,
 //! thumbnails, and other data.
 
+pub mod access;
 pub mod backup;
 pub(crate) mod config;
 pub mod device_names;
@@ -446,6 +447,12 @@ impl Library {
 			if let Some(device_id) = cache.get(slug).copied() {
 				return Some(device_id);
 			}
+		}
+
+		// The registry below cannot be read while a device connects, and a copy that
+		// starts in that moment must find its device.
+		if let Some(device_id) = self.core_context.device_manager.resolve_by_slug(slug) {
+			return Some(device_id);
 		}
 
 		// Priority 3: Fall back to paired devices from networking layer

@@ -38,7 +38,7 @@ use wing_core::{
 		network::{
 			device::{DeviceInfo, DeviceType, PairingType, SessionKeys},
 			protocol::{
-				sync::{messages::SyncMessage, SyncProtocolHandler},
+				sync::{messages::SyncMessage, SyncMultiplexer},
 				ProtocolHandler,
 			},
 			utils::identity::NetworkFingerprint,
@@ -51,7 +51,7 @@ use wing_core::{
 	Core,
 };
 
-use crate::helpers::register_device;
+use crate::helpers::{register_device, sync_entry};
 
 pub const LIMIT: Duration = Duration::from_secs(120);
 /// For the cases that move more than a frame of 256 MiB, which takes a debug build a while.
@@ -83,7 +83,7 @@ pub type Registry = Arc<tokio::sync::RwLock<DeviceRegistry>>;
 /// Connects the devices of a case.
 #[derive(Default)]
 pub struct Hub {
-	pub handlers: Mutex<HashMap<Uuid, (Arc<SyncProtocolHandler>, Registry)>>,
+	pub handlers: Mutex<HashMap<Uuid, (Arc<SyncMultiplexer>, Registry)>>,
 	pub connected: Mutex<HashSet<(Uuid, Uuid)>>,
 	/// Shared changes answered to each device
 	pub sent: Mutex<HashMap<Uuid, Sent>>,
@@ -126,7 +126,7 @@ impl Hub {
 		connected.remove(&(b.id, a.id));
 	}
 
-	pub fn handler(&self, from: Uuid, to: Uuid) -> anyhow::Result<Arc<SyncProtocolHandler>> {
+	pub fn handler(&self, from: Uuid, to: Uuid) -> anyhow::Result<Arc<SyncMultiplexer>> {
 		anyhow::ensure!(
 			self.connected.lock().unwrap().contains(&(from, to)),
 			"device {to} not connected"
@@ -257,6 +257,7 @@ impl NetworkTransport for Link {
 		let handler = self.hub.handler(self.from, target)?;
 		let message = serde_json::to_vec(&message)?;
 		let message = self.hub.over_the_wire(self.from, target, &message);
+		self.hub.node(self.from, target).await;
 		// Nobody reads the answer to a message on a one-way stream, also not an error.
 		let _ = handler.handle_request(self.from, message).await;
 		Ok(())
@@ -421,9 +422,7 @@ impl Device {
 		let manager = Arc::new(DeviceManager::init(&path, keys.clone(), None).unwrap());
 		let registry = DeviceRegistry::new(manager, keys, Arc::new(SilentLogger));
 		let registry = Arc::new(tokio::sync::RwLock::new(registry));
-		let mut handler = SyncProtocolHandler::new(self.library.id(), registry.clone());
-		handler.set_peer_sync(sync.peer_sync().clone());
-		handler.set_backfill_manager(sync.backfill_manager().clone());
+		let handler = sync_entry(&self.library, registry.clone()).await;
 		self.hub
 			.handlers
 			.lock()

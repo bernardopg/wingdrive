@@ -10,6 +10,7 @@
 use crate::infra::sync::{
 	DeletedRecord, LeftOut, LogCursor, LogPosition, SharedChangeEntry, StatePlace, HLC,
 };
+use crate::library::access::Action;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -190,6 +191,41 @@ impl SyncMessage {
 			| SyncMessage::EventLogRequest { library_id, .. }
 			| SyncMessage::EventLogResponse { library_id, .. }
 			| SyncMessage::Error { library_id, .. } => *library_id,
+		}
+	}
+
+	/// What the device that sent this message wants to do with the library.
+	///
+	/// Records count as a change also in an answer: a viewer cannot send changes,
+	/// not even those of another device.
+	pub fn action(&self) -> Action {
+		match self {
+			SyncMessage::StateChange { .. }
+			| SyncMessage::StateBatch { .. }
+			| SyncMessage::StateResponse { .. }
+			| SyncMessage::SharedChange { .. }
+			| SyncMessage::SharedChangeBatch { .. }
+			| SyncMessage::SharedChangeResponse { .. } => Action::Change,
+			SyncMessage::StateRequest { .. }
+			| SyncMessage::SharedChangeRequest { .. }
+			| SyncMessage::AckSharedChanges { .. }
+			| SyncMessage::Heartbeat { .. }
+			| SyncMessage::WatermarkExchangeRequest { .. }
+			| SyncMessage::WatermarkExchangeResponse { .. }
+			| SyncMessage::EventLogRequest { .. }
+			| SyncMessage::EventLogResponse { .. }
+			| SyncMessage::Error { .. } => Action::Read,
+		}
+	}
+
+	/// What the receiver must be allowed to do before this device sends it. Its
+	/// answer to a request for records is a change here.
+	pub fn action_of_receiver(&self) -> Action {
+		match self {
+			SyncMessage::StateRequest { .. } | SyncMessage::SharedChangeRequest { .. } => {
+				Action::Change
+			}
+			_ => Action::Read,
 		}
 	}
 

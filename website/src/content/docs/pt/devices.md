@@ -82,6 +82,21 @@ A revogação avisa o outro dispositivo, que também remove o emparelhamento. Um
 
 Se só um de dois dispositivos se lembra de um emparelhamento, o WingDrive marca esse dispositivo e oferece **Parear de novo**. Um novo emparelhamento resolve o problema. Depois disso, o dispositivo precisa pedir permissão outra vez antes de enviar arquivos.
 
+## O que um dispositivo pareado pode ver
+
+O emparelhamento prova qual dispositivo está falando. Ele não dá acesso: um dispositivo pareado não vê nenhuma biblioteca, arquivo ou nome até você escolher o que ele pode ver. Ele ainda pode oferecer um Wingdrop.
+
+```bash
+wing access list                            # cada dispositivo pareado e as perguntas em aberto
+wing access grant "Laptop" --everything     # todas as bibliotecas, inclusive as futuras
+wing access grant "Tablet" --library Fotos --role viewer
+wing access revoke "Tablet"                 # nada, só Wingdrop
+```
+
+Um **viewer** (leitor) lê. Um **editor** também adiciona, altera e exclui. Compartilhar uma biblioteca com um dispositivo faz dele um editor.
+
+Depois de atualizar da versão 3.20 ou anterior, uma biblioteca que está em vários dispositivos espera duas respostas. Em um computador, execute `wing access manage <biblioteca> --all` para gerenciá-la e confirmar os dispositivos que são seus. Em cada um dos outros, compare o código e execute `wing access accept`. Até lá, os dispositivos não sincronizam nem abrem arquivos uns dos outros. Nada se perde, e as mudanças desse período chegam depois.
+
 ## Sincronização da biblioteca
 
 A sincronização da biblioteca compartilha o **índice**, as etiquetas e os metadados entre dispositivos emparelhados, para que cada dispositivo possa navegar e pesquisar o que os outros têm. O conteúdo dos arquivos permanece onde está.
@@ -90,6 +105,8 @@ A sincronização da biblioteca compartilha o **índice**, as etiquetas e os met
 wing library sync-setup setup --action share-local   # no dispositivo que contém a biblioteca
 wing library sync-setup setup --action join-remote   # no dispositivo que se conecta
 ```
+
+Para entrar em uma biblioteca, o dispositivo que a contém precisa dar acesso antes.
 
 A configuração oferece três ações: `share-local` (compartilhar esta biblioteca), `join-remote` (conectar-se a uma biblioteca do outro dispositivo) e `merge`.
 

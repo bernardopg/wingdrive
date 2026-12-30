@@ -469,6 +469,47 @@ impl IntegrationTestSetup {
 	}
 }
 
+/// Lets every paired device read and change a folder: it becomes a location of
+/// `library`, and the switch of the library is on.
+pub async fn share_folder(
+	library: &std::sync::Arc<crate::library::Library>,
+	folder: &std::path::Path,
+) {
+	use crate::{
+		infra::db::entities::device,
+		library::access::{record::Subject, Role},
+		location::{create_location, IndexMode, LocationCreateArgs},
+	};
+	use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+
+	let own = library.core_context().device_manager.device_id().unwrap();
+	let this_device = device::Entity::find()
+		.filter(device::Column::Uuid.eq(own))
+		.one(library.db().conn())
+		.await
+		.unwrap()
+		.expect("this device is in its library");
+	let location = LocationCreateArgs {
+		path: folder.to_path_buf(),
+		name: None,
+		index_mode: IndexMode::Shallow,
+	};
+	create_location(
+		library.clone(),
+		library.event_bus(),
+		location,
+		this_device.id,
+	)
+	.await
+	.unwrap();
+	let access = &library.core_context().access;
+	access.manage(library, true).await.unwrap();
+	access
+		.set_role(library, Subject::EveryPaired, "", Some(Role::Editor))
+		.await
+		.unwrap();
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -519,5 +560,67 @@ mod tests {
 
 		// Cleanup
 		setup.cleanup().unwrap();
+	}
+}
+
+/// The paired device whose name contains `name`, once it is paired.
+async fn peer(
+	context: &crate::context::CoreContext,
+	name: &str,
+) -> crate::service::network::device::PairedPeer {
+	loop {
+		if let Some(networking) = context.get_networking().await {
+			let registry = networking.device_registry();
+			let peers = registry.read().await.paired_peers();
+			if let Some(peer) = peers.into_iter().find(|p| p.device_name.contains(name)) {
+				return peer;
+			}
+		}
+		tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+	}
+}
+
+/// Makes this device the manager of a library and a paired device an editor, as
+/// `wing access manage --device` does. Waits for the pairing.
+pub async fn let_in(
+	context: &std::sync::Arc<crate::context::CoreContext>,
+	library: &std::sync::Arc<crate::library::Library>,
+	name: &str,
+) {
+	use crate::library::access::{
+		record::{Key, Subject},
+		Role,
+	};
+	let peer = peer(context, name).await;
+	context.access.manage(library, false).await.unwrap();
+	let subject = Subject::Device(Key::of_node(&peer.node_id));
+	context
+		.access
+		.set_role(library, subject, name, Some(Role::Editor))
+		.await
+		.unwrap();
+	crate::service::network::protocol::access::changed(context, library);
+}
+
+/// Learns the manager of a library from a paired device, as after joining the
+/// library there, and waits until this device has access itself.
+pub async fn join_through(
+	context: &std::sync::Arc<crate::context::CoreContext>,
+	library: &std::sync::Arc<crate::library::Library>,
+	name: &str,
+) {
+	let peer = peer(context, name).await;
+	context.access.joined(library, &peer).await.unwrap();
+	let own = context.access.own_key().await.unwrap();
+	loop {
+		let overview = context.access.overview(library.id()).await.unwrap();
+		if overview
+			.decision
+			.is_some_and(|decision| decision.role(&own, false).is_some())
+		{
+			return;
+		}
+		let _ = crate::service::network::protocol::access::exchange(context, library, &peer).await;
+		tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 	}
 }

@@ -193,6 +193,8 @@ if [ "$(uname -s)" = Linux ]; then
 		file_transfer_with_restart_test
 		sync_setup_test
 		transitive_sync_backfill_test
+		library_access_entries_test
+		library_access_test
 	)
 fi
 
@@ -213,6 +215,7 @@ core_serial_tests=(
 	indexing_database_reconciliation_test
 	indexing_test
 	job_transitions_test
+	library_access_entries_test
 	library_encryption_test
 	library_lifecycle_rpc_test
 	library_lock_test

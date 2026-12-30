@@ -135,6 +135,9 @@ export const DEFAULT_EVENT_SUBSCRIPTION: EventVariant[] = [
 	"WingdropHistoryCleared",
 	// Which devices are paired, and whether both sides know it
 	"PairedDevicesChanged",
+	// What paired devices may see, and what they ask
+	"AccessChanged",
+	"AccessRequested",
 ];
 
 /**

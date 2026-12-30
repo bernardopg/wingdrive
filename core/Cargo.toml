@@ -164,6 +164,8 @@ iroh-mdns-address-lookup = "0.6"
 
 # Cryptography for signing (backward compatibility)
 ed25519-dalek = "3.0"
+# Phones sign access records with the P-256 keys of their hardware.
+p256          = { version = "0.14", default-features = false, features = ["ecdsa"] }
 
 # Cryptography and networking utilities
 async-stream = "0.3"                                            # File streaming
