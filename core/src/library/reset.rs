@@ -41,8 +41,8 @@ impl Remaining {
 /// Deletes the libraries in a libraries folder, and the folder, and says what stays.
 ///
 /// What WingDrive did not put there stays too, without a word. If the folder is a link,
-/// only the link goes. If a disk is mounted there, the empty folder stays. The caller has
-/// none of the libraries open.
+/// only the link goes. If a disk is mounted there or on a library, the empty folder stays.
+/// The caller has none of the libraries open.
 pub async fn delete_libraries(folder: &Path) -> Remaining {
 	let mut remaining = Remaining::default();
 	if let Err(e) = delete_folder(folder, &mut remaining).await {
@@ -76,7 +76,7 @@ async fn delete_folder(folder: &Path, remaining: &mut Remaining) -> Result<()> {
 	}
 }
 
-/// Returns whether something of somebody else is in the folder.
+/// Returns whether something that this does not delete is in the folder.
 async fn delete_unused(folder: &Path, remaining: &mut Remaining) -> Result<bool> {
 	let mut has_other_files = false;
 	let mut entries = tokio::fs::read_dir(folder).await?;
@@ -94,7 +94,14 @@ async fn delete_unused(folder: &Path, remaining: &mut Remaining) -> Result<bool>
 			continue;
 		};
 		match deleted {
-			Ok(()) => {}
+			// Where a disk is mounted, the empty folder of the library stays.
+			Ok(()) => {
+				has_other_files |= tokio::fs::symlink_metadata(&path).await.is_ok()
+					&& matches!(
+						folder::state(&path).await,
+						Ok(folder::State::Empty | folder::State::Nothing)
+					);
+			}
 			Err(LibraryError::AlreadyInUse) => {
 				warn!("{:?} stays, because another process has it open", path);
 				remaining.in_use.push(name(&path).await);
@@ -140,5 +147,55 @@ async fn name(path: &Path) -> String {
 			.unwrap_or_default()
 			.to_string_lossy()
 			.into_owned(),
+	}
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+	use super::*;
+	use std::process::Command;
+
+	/// The folder of a mounted disk cannot be deleted, which is no failure. The test runs itself
+	/// again where it may mount one.
+	#[tokio::test]
+	async fn a_library_on_a_disk_of_its_own_leaves_only_its_folder() {
+		const FOLDER: &str = "WINGDRIVE_TEST_LIBRARIES";
+		if let Some(libraries) = std::env::var_os(FOLDER).map(PathBuf::from) {
+			let remaining = delete_libraries(&libraries).await;
+			assert!(remaining.is_empty(), "{remaining:?}");
+			let left = |folder: &Path| {
+				let entries = std::fs::read_dir(folder).unwrap();
+				let names = entries.map(|entry| entry.unwrap().file_name());
+				names.collect::<Vec<_>>()
+			};
+			assert_eq!(left(&libraries), ["Disk.winglibrary"]);
+			assert!(left(&libraries.join("Disk.winglibrary")).is_empty());
+			return;
+		}
+		let is_allowed = Command::new("unshare").args(["-Urm", "true"]).status();
+		if !is_allowed.is_ok_and(|status| status.success()) {
+			eprintln!("SKIPPED: user namespaces are unavailable");
+			return;
+		}
+		let dir = tempfile::tempdir().unwrap();
+		for library in ["Disk.winglibrary", "Other.winglibrary"] {
+			std::fs::create_dir(dir.path().join(library)).unwrap();
+			std::fs::write(dir.path().join(library).join("library.json"), "{}").unwrap();
+		}
+		let output = Command::new("unshare")
+			.args(["-Urm", "sh", "-ec"])
+			.arg(
+				"mount -t tmpfs none \"$1/Disk.winglibrary\"; \
+				 echo {} > \"$1/Disk.winglibrary/library.json\"; \
+				 exec \"$2\" a_library_on_a_disk_of_its_own --test-threads=1 --nocapture",
+			)
+			.arg("sh")
+			.arg(dir.path())
+			.arg(std::env::current_exe().unwrap())
+			.env(FOLDER, dir.path())
+			.output()
+			.unwrap();
+		let ran = String::from_utf8_lossy(&output.stdout).contains("1 passed");
+		assert!(output.status.success() && ran, "{output:?}");
 	}
 }
