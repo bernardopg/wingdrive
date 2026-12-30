@@ -1,7 +1,27 @@
 import { describe, expect, test } from "bun:test";
 import i18next from "i18next";
 import pt from "../i18n/locales/pt/common.json";
-import { describePairingProblem, joinSessionState, manualPairingInput, scannedPairingInput } from "./pairingLogic";
+import { describePairingProblem, followedSession, joinSessionState, knownSessions, manualPairingInput, scannedPairingInput } from "./pairingLogic";
+
+describe("the session that the panel follows", () => {
+	const left = { id: "left", state: "WaitingForConnection" } as const;
+	const done = { id: "done", state: "Completed", remote_device_id: "desk" } as const;
+	const joining = { id: "joining", state: "Connecting" } as const;
+
+	test("is its own one, in any order of the list", () => {
+		for (const sessions of [[left, done, joining], [joining, done, left]]) {
+			expect(followedSession(sessions, null, "left")).toBe(left);
+			expect(followedSession(sessions, knownSessions([left, done]))).toBe(joining);
+		}
+		expect(followedSession([done, joining], knownSessions([]), "gone")).toBeUndefined();
+	});
+
+	test("is none when nothing is new, or when nobody knows what is", () => {
+		expect(followedSession([left, done], knownSessions([done, left]))).toBeUndefined();
+		expect(followedSession([left, done], null)).toBeUndefined();
+		expect(followedSession(undefined, knownSessions([]))).toBeUndefined();
+	});
+});
 
 describe("pairing input", () => {
 	test("ignores blank manual codes and trims the optional relay node ID", () => {

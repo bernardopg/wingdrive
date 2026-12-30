@@ -10,7 +10,7 @@ import { useCoreAction, useCoreQuery } from "../client";
 import { useAccessStore } from "../stores/access";
 import { refreshAccess } from "./access/useAccess";
 import { useTranslation } from "react-i18next";
-import { describePairingProblem, joinSessionState, manualPairingInput, scannedPairingInput } from "./pairingLogic";
+import { describePairingProblem, followedSession, joinSessionState, knownSessions, manualPairingInput, scannedPairingInput, type KnownSessions } from "./pairingLogic";
 import { useColors } from "../theme/AppTheme";
 
 interface PairingPanelProps {
@@ -42,15 +42,29 @@ export function PairingPanel({
     null,
   );
 
+  // What the core listed when the panel opened. `null` until a read that began after that ends:
+  // the cached status can be from before an earlier pairing completed.
+  const [known, setKnown] = useState<KnownSessions | null>(null);
+
   // Poll status when in active pairing
   useEffect(() => {
     if (!isOpen) return;
 
-    const interval = setInterval(() => {
-      refetchStatus();
-    }, 1000);
+    let closed = false;
+    const read = async () => {
+      const { data, isError, isFetching } = await refetchStatus();
+      // Still fetching: the next read replaced this one, and `data` is the cached list.
+      if (closed || !data || isError || isFetching) return;
+      setKnown((before) => before ?? knownSessions(data.sessions));
+    };
+    void read();
+    const interval = setInterval(() => void read(), 1000);
 
-    return () => clearInterval(interval);
+    return () => {
+      closed = true;
+      clearInterval(interval);
+      setKnown(null);
+    };
   }, [isOpen, refetchStatus]);
 
   // The keyboard takes half the screen, and "Join" is the last thing in the form.
@@ -60,12 +74,8 @@ export function PairingPanel({
     return () => shown.remove();
   }, [isOpen, mode]);
 
-  // The core lists sessions in no fixed order, also one of a code that was left behind. Following
-  // another one kept the panel on "Waiting for device" after its own code was used.
   const ownSession = generatePairing.data?.session_id;
-  const currentSession = ownSession
-    ? pairingStatus?.sessions.find((session) => session.id === ownSession)
-    : pairingStatus?.sessions?.[0];
+  const currentSession = followedSession(pairingStatus?.sessions, known, ownSession);
 
   const handleGenerate = () => {
     generatePairing.mutate({});
@@ -77,9 +87,10 @@ export function PairingPanel({
   };
 
   const handleCancel = () => {
-    if (currentSession) {
-      cancelPairing.mutate({ session_id: currentSession.id });
-    }
+    const session = ownSession ?? currentSession?.id;
+    if (session) cancelPairing.mutate({ session_id: session });
+    // The list still has it until the next read.
+    if (known && pairingStatus) setKnown(knownSessions(pairingStatus.sessions));
     generatePairing.reset();
     joinPairing.reset();
     setJoinCode("");
@@ -91,7 +102,7 @@ export function PairingPanel({
   // tab's form ("Processing...") until it expired. Switching tabs now ends it.
   const switchMode = (next: "generate" | "join") => {
     if (next === mode) return;
-    if (currentSession && currentSession.state !== "Completed") {
+    if ((ownSession || currentSession) && currentSession?.state !== "Completed") {
       handleCancel();
     }
     setMode(next);

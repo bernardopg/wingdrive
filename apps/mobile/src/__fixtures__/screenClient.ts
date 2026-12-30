@@ -8,7 +8,7 @@ import { resetFileSystem } from "./fileSystem";
 import type { UseJobsOptions, UseJobsReturn, UseSearchFilesOptions, UseSearchFilesReturn } from "@wingdrive/ts-client";
 import type { Event } from "@wingdrive/ts-client/generated/types";
 
-export const queries = new Map<string, { data?: unknown; isLoading?: boolean; isPending?: boolean; isError?: boolean; isSuccess?: boolean; isRefetching?: boolean; error?: Error }>();
+export const queries = new Map<string, { data?: unknown; isLoading?: boolean; isPending?: boolean; isError?: boolean; isSuccess?: boolean; isFetching?: boolean; isRefetching?: boolean; error?: Error }>();
 export const mutations = new Map<string, {
 	data?: unknown;
 	error?: Error;
@@ -21,14 +21,17 @@ export const mutate = mock<(method: string, input: unknown, callbacks?: unknown)
 export const mutateAsync = mock(async (_method: string, _input: unknown): Promise<unknown> => ({}));
 export const reset = mock<(method: string) => void>();
 export const refetch = mock<() => void | Promise<void>>();
-export const query = mock((method: string, _input: unknown, _options?: unknown) => ({
+/** One function per query, as the real hook has. It gives what the query says when the read ends. */
+const readers = new Map<string, () => Promise<unknown>>();
+const result = (method: string) => ({
 	...queries.get(method),
-	refetch,
-}));
-export const queryNormalized = mock(({ query: method }: { query: string }) => ({
-	...queries.get(method),
-	refetch,
-}));
+	refetch: readers.getOrInsertComputed(method, () => async () => {
+		await refetch();
+		return { ...queries.get(method) };
+	}),
+});
+export const query = mock((method: string, _input: unknown, _options?: unknown) => result(method));
+export const queryNormalized = mock(({ query: method }: { query: string }) => result(method));
 export const unsubscribe = mock(() => {});
 export const subscribeFiltered = mock(async (_filter: unknown, _listener: (event: Event) => void) => unsubscribe);
 export let currentLibraryId: string | null = null;
