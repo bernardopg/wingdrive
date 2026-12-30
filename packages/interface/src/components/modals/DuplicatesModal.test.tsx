@@ -37,6 +37,7 @@ const found = (groups: Array<{size: number; paths: WingPath[]}>): Ending => job_
 /** A daemon whose scan job and delete job end the way the test says. */
 async function scan(scanEnds: Ending, deleteEnds?: Ending): Promise<FakeDaemon> {
 	const daemon: FakeDaemon = fakeDaemon({
+		'query:jobs.info': {id: 'scan-1', name: 'duplicate_detection', status: 'completed', progress: 1, created_at: ''},
 		'action:files.duplicate_detection.input': () => {
 			setTimeout(() => daemon.emit(scanEnds('scan-1')), 0);
 			return {id: 'scan-1'};
@@ -109,6 +110,12 @@ test('nothing to do when no file repeats, and a failed scan gives its reason', a
 
 	await scan(job_id => ({JobFailed: {job_id, error: 'permission denied: /home/user/Pictures/private'}}));
 	await waitForText('permission denied: /home/user/Pictures/private');
+	expect(submit().disabled).toBe(true);
+});
+
+test('a scan whose end was lost says so, instead of waiting for its result', async () => {
+	await scan(() => 'Refresh');
+	await waitForText('The scan ended, but its result did not arrive. Scan again.');
 	expect(submit().disabled).toBe(true);
 });
 
