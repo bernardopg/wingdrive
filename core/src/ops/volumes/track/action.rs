@@ -47,12 +47,20 @@ impl crate::infra::action::LibraryAction for VolumeTrackAction {
 			));
 		}
 
-		// Track the volume
-		let tracked_volume = context
-			.volume_manager
-			.track_volume(&library, &fingerprint, self.input.display_name.clone())
+		let volumes = &context.volume_manager;
+		let given = self.input.display_name.clone();
+		let failed = |e: crate::volume::error::VolumeError| ActionError::Internal(e.to_string());
+		let mut tracked_volume = volumes
+			.track_volume(&library, &fingerprint, given.clone())
 			.await
-			.map_err(|e| ActionError::Internal(e.to_string()))?;
+			.map_err(failed)?;
+		// It can be tracked already, under another name.
+		if let Some(name) = given {
+			tracked_volume = volumes
+				.rename_volume(&library, tracked_volume, name)
+				.await
+				.map_err(failed)?;
+		}
 
 		// Clients know the volume by the id and the name of its row.
 		let vol = volume_to_track

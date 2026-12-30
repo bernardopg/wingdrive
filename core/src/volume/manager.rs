@@ -1668,7 +1668,8 @@ impl VolumeManager {
 
 	/// Track a volume in the specified library
 	///
-	/// A volume that is tracked already keeps its row, and takes `display_name` when there is one.
+	/// A volume that is tracked already keeps its row and its name. Cloud drives come here with
+	/// their default name at every start, see [`Self::rename_volume`] for a name that somebody gave.
 	pub async fn track_volume(
 		&self,
 		library: &crate::library::Library,
@@ -1716,12 +1717,7 @@ impl VolumeManager {
 				volume.name,
 				library.name().await
 			);
-			return match display_name {
-				Some(name) if existing.display_name.as_ref() != Some(&name) => {
-					self.rename_tracked(library, existing, name).await
-				}
-				_ => Ok(existing),
-			};
+			return Ok(existing);
 		}
 
 		// Determine removability and network status
@@ -1822,13 +1818,16 @@ impl VolumeManager {
 		Ok(model)
 	}
 
-	/// Stores another name for a tracked volume and sends it to the paired devices.
-	async fn rename_tracked(
+	/// Stores the name that somebody gave a tracked volume and sends it to the paired devices.
+	pub async fn rename_volume(
 		&self,
 		library: &crate::library::Library,
 		row: entities::volume::Model,
 		name: String,
 	) -> VolumeResult<entities::volume::Model> {
+		if row.display_name.as_ref() == Some(&name) {
+			return Ok(row);
+		}
 		let mut active: entities::volume::ActiveModel = row.into();
 		active.display_name = Set(Some(name.clone()));
 		let row = active
