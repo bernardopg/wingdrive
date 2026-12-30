@@ -195,6 +195,10 @@ wing location remove <location-id>
 # Rescan a location (triggers re-indexing)
 wing location rescan <location-id>
 wing location rescan <location-id> --force  # Full rescan, ignore change detection
+
+# Keep a location whose files you copied to a new disk at the same place
+wing location accept-disk <location-id>          # Compare only: names what is missing
+wing location accept-disk <location-id> --apply  # Compare, then use the new disk
 ```
 
 **Note**: Location IDs are UUIDs displayed in the list command. All location operations work with the daemon automatically.
