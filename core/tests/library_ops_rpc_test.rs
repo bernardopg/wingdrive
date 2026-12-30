@@ -798,6 +798,14 @@ async fn sources_are_created_synced_browsed_updated_and_deleted() -> Result<()> 
 	)
 	.await?;
 	assert_eq!(paged.as_array().unwrap().len(), 1);
+	// The page below an item, by its place and not by how many are above it.
+	let below = rpc(
+		&harness,
+		"query:sources.list_items",
+		json!({ "source_id": source_id, "limit": 10, "offset": 0, "after": items[0]["position"] }),
+	)
+	.await?;
+	assert_eq!(below.as_array().unwrap()[..], items[1..]);
 
 	let item = rpc(
 		&harness,

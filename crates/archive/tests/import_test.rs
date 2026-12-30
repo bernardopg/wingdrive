@@ -286,7 +286,8 @@ async fn a_sync_that_waits_for_its_turn_can_be_stopped() {
 		async move { engine.sync(&source).await }
 	});
 	wait_for("the first sync", || async {
-		engine.progress(&source).map(|_| ())
+		let source = engine.get_source(&source).await.unwrap();
+		(source.status == "syncing").then_some(())
 	})
 	.await;
 	let second = engine.sync_until(&source, serde_json::Map::new(), async {});

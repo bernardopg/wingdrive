@@ -53,6 +53,10 @@ pub struct ScreeningRecord {
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct ItemRow {
 	pub id: String,
+	/// Where the record stands in its model: larger for one that arrived later, and the same for
+	/// as long as the record exists.
+	#[sqlx(rename = "item_position")]
+	pub position: i64,
 	pub external_id: String,
 	pub title: String,
 	pub preview: Option<String>,
@@ -959,7 +963,7 @@ impl SourceDb {
 			}
 		};
 		format!(
-			"t.\"id\" AS id, t.\"external_id\" AS external_id, COALESCE({}, '') AS title, \
+			"t.\"id\" AS id, t.rowid AS item_position, t.\"external_id\" AS external_id, COALESCE({}, '') AS title, \
 			 {} AS preview, {} AS subtitle, {} AS date, t._safety_verdict AS safety_verdict",
 			text(shown.title, cut.map(|(title, _)| title)),
 			text(shown.preview, cut.map(|(_, preview)| preview)),
@@ -970,12 +974,27 @@ impl SourceDb {
 
 	/// List items from the primary model table, newest first.
 	pub async fn list_items(&self, limit: usize, offset: usize) -> Result<Vec<ItemRow>> {
+		self.list_items_after(None, limit, offset).await
+	}
+
+	/// The items of [`Self::list_items`] below the one at the position `after`.
+	///
+	/// A list that is read page by page gives the [`ItemRow::position`] of its last item. Counting
+	/// from the top instead repeats items when others arrived meanwhile, and skips some when
+	/// others were deleted. The item at `after` may be gone too.
+	pub async fn list_items_after(
+		&self,
+		after: Option<i64>,
+		limit: usize,
+		offset: usize,
+	) -> Result<Vec<ItemRow>> {
 		let model = &self.schema.search.primary_model;
 		let rows: Vec<ItemRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-			"SELECT {} FROM \"{}\" t ORDER BY t.rowid DESC LIMIT ? OFFSET ?",
+			"SELECT {} FROM \"{}\" t WHERE t.rowid < ? ORDER BY t.rowid DESC LIMIT ? OFFSET ?",
 			self.shown_columns(model, None),
 			pluralize(model)
 		)))
+		.bind(after.unwrap_or(i64::MAX))
 		.bind(limit as i64)
 		.bind(offset as i64)
 		.fetch_all(&self.pool)

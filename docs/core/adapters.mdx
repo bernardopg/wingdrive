@@ -475,6 +475,24 @@ items of sources its own library holds. Opening a hit shows its source with the 
 and the item open beside the list (`/sources/<source id>?q=<words>&item=<item id>`). The search
 box of a source page searches that source's whole index, not only the items already loaded.
 
+## Item lists
+
+`sources.list_items` returns the items of a source, newest first, `limit` at a time. Each has a
+`position`, which is larger for an item that arrived later and stays the same while the item
+exists. To read on, pass the `position` of the last item you have as `after`:
+
+```json
+{ "source_id": "6f1c…", "limit": 100, "offset": 0, "after": 4217 }
+```
+
+The page starts below that item, also when it was deleted meanwhile. Do not page with `offset`
+alone while a source may import: every item that arrives moves the others down by one, so the next
+page repeats items, and every one that goes hides another. `offset` counts from `after`.
+
+The app loads the list this way while you scroll. When a sync ends, a list that stands at its top
+shows the new items at once. Further down it keeps your place and offers **Show new items**, which
+goes to the top.
+
 ## Related records
 
 The library query `sources.related` returns the records next to one record. The open item of a

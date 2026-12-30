@@ -537,8 +537,20 @@ impl SourceManager {
 		limit: usize,
 		offset: usize,
 	) -> Result<Vec<wing_archive::db::ItemRow>, String> {
+		self.list_items_after(source_id, None, limit, offset).await
+	}
+
+	/// The items of a source below a position, see
+	/// [`wing_archive::db::SourceDb::list_items_after`].
+	pub async fn list_items_after(
+		&self,
+		source_id: &str,
+		after: Option<i64>,
+		limit: usize,
+		offset: usize,
+	) -> Result<Vec<wing_archive::db::ItemRow>, String> {
 		self.engine
-			.list_items(source_id, limit, offset)
+			.list_items_after(source_id, after, limit, offset)
 			.await
 			.map_err(|e| format!("Failed to list items: {e}"))
 	}

@@ -12,12 +12,18 @@ use std::sync::Arc;
 pub struct ListSourceItemsInput {
 	pub source_id: String,
 	pub limit: u32,
+	/// Items to skip, counted from the top or from `after`.
 	pub offset: u32,
+	/// The `position` of the last item shown, to read the ones below it. Items that arrive or go
+	/// while a person scrolls do not move what comes next.
+	pub after: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct SourceItem {
 	pub id: String,
+	/// Where the item stands: larger for one that arrived later. It stays while the item exists.
+	pub position: i64,
 	pub external_id: String,
 	pub title: String,
 	pub preview: Option<String>,
@@ -34,6 +40,7 @@ impl From<wing_archive::db::ItemRow> for SourceItem {
 		Self {
 			quarantined: item.is_quarantined(),
 			id: item.id,
+			position: item.position,
 			external_id: item.external_id,
 			title: item.title,
 			preview: item.preview,
@@ -89,8 +96,9 @@ impl LibraryQuery for ListSourceItemsQuery {
 			.ok_or_else(|| QueryError::Internal("Source manager not available".to_string()))?;
 
 		let items = source_manager
-			.list_items(
+			.list_items_after(
 				&self.input.source_id,
+				self.input.after,
 				self.input.limit as usize,
 				self.input.offset as usize,
 			)

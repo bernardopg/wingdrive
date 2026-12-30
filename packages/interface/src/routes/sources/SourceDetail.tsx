@@ -13,6 +13,7 @@ import {
 	DotsThree,
 	Trash,
 	ArrowSquareUp,
+	ArrowUp,
 	PencilSimple,
 } from "@phosphor-icons/react";
 import {
@@ -34,10 +35,9 @@ import {
 	saveSourceView,
 	useRestoredScroll,
 } from "../../components/Sources/sourceViews";
-import type { SourceItem } from "@wingdrive/ts-client";
+import { useSourceItems } from "../../components/Sources/useSourceItems";
 import { ConfigureForm, Modal } from "./Adapters";
 
-const PAGE_SIZE = 100;
 /** Hits a search inside one source asks for. */
 const SEARCH_LIMIT = 200;
 
@@ -85,11 +85,8 @@ function SourceDetailView({ sourceId }: { sourceId: string }) {
 	}, [location.key, restoredQuery]);
 	const scrollRef = useRef<HTMLDivElement>(null);
 
-	// Infinite scroll state
-	const [allItems, setAllItems] = useState<SourceItem[]>([]);
-	const [offset, setOffset] = useState(0);
-	const [hasMore, setHasMore] = useState(true);
-	const [loadingMore, setLoadingMore] = useState(false);
+	const list = useSourceItems(sourceId, () => (scrollRef.current?.scrollTop ?? 0) > 0);
+	const { items: allItems, hasMore, loadMore } = list;
 
 	const {
 		data: source,
@@ -101,21 +98,6 @@ function SourceDetailView({ sourceId }: { sourceId: string }) {
 		type: "sources.get",
 		input: { source_id: sourceId },
 	});
-
-	// Initial page
-	const { data: initialItems, isLoading: itemsLoading } = useLibraryQuery({
-		type: "sources.list_items",
-		input: { source_id: sourceId, limit: PAGE_SIZE, offset: 0 },
-	});
-
-	// Seed allItems from initial fetch
-	useEffect(() => {
-		if (initialItems) {
-			setAllItems(initialItems);
-			setOffset(initialItems.length);
-			setHasMore(initialItems.length >= PAGE_SIZE);
-		}
-	}, [initialItems]);
 
 	const { data: store } = useCoreQuery({
 		type: "adapters.store.list",
@@ -212,28 +194,6 @@ function SourceDetailView({ sourceId }: { sourceId: string }) {
 		},
 	});
 
-	// Fetch next page
-	const { data: nextPage } = useLibraryQuery(
-		{
-			type: "sources.list_items",
-			input: {
-				source_id: sourceId,
-				limit: PAGE_SIZE,
-				offset,
-			},
-		},
-		{ enabled: loadingMore && offset > 0 },
-	);
-
-	useEffect(() => {
-		if (nextPage && loadingMore) {
-			setAllItems((prev) => [...prev, ...nextPage]);
-			setOffset((prev) => prev + nextPage.length);
-			setHasMore(nextPage.length >= PAGE_SIZE);
-			setLoadingMore(false);
-		}
-	}, [nextPage, loadingMore]);
-
 	// Trigger load more when virtualizer reaches near the end
 	const lastVirtualItem =
 		virtualizer.getVirtualItems()[
@@ -259,16 +219,15 @@ function SourceDetailView({ sourceId }: { sourceId: string }) {
 			lastVirtualItem &&
 			lastVirtualItem.index >= filteredItems.length - 10 &&
 			hasMore &&
-			!loadingMore &&
 			!searchValue
 		) {
-			setLoadingMore(true);
+			loadMore();
 		}
 	}, [
 		lastVirtualItem?.index,
 		filteredItems.length,
 		hasMore,
-		loadingMore,
+		loadMore,
 		searchValue,
 	]);
 
@@ -285,8 +244,7 @@ function SourceDetailView({ sourceId }: { sourceId: string }) {
 			<div className="p-6">
 				<div className="rounded-lg border border-status-error/30 p-4">
 					<p className="text-sm text-status-error">
-						{t("sources.sourceLoadFailed", {error: error ? String(error) : t("common.notFound")})}{" "}
-						{error ? String(error) : t("common.notFound")}
+						{t("sources.sourceLoadFailed", {error: error ? String(error) : t("common.notFound")})}
 					</p>
 					{error && (
 						<button
@@ -406,17 +364,31 @@ function SourceDetailView({ sourceId }: { sourceId: string }) {
 			)}
 
 			<div className="flex min-h-0 flex-1">
+			<div className="relative min-w-0 flex-1">
+			{list.hasNew && !searchValue && (
+				<button
+					type="button"
+					onClick={() => {
+						list.showNew();
+						scrollRef.current?.scrollTo({ top: 0 });
+					}}
+					className="bg-accent text-accent-ink hover:bg-accent-deep absolute left-1/2 top-2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium shadow-lg transition-colors"
+				>
+					<ArrowUp size={12} weight="bold" aria-hidden />
+					{t("sources.showNewItems")}
+				</button>
+			)}
 			{/* Virtualized items list */}
-			<div ref={scrollRef} className="min-w-0 flex-1 overflow-y-auto">
+			<div ref={scrollRef} className="h-full overflow-y-auto">
 				{/* One element that grows with the list, for `useRestoredScroll`. */}
 				<div>
-					{(itemsLoading || searchLoading) && (
+					{(list.isLoading || searchLoading) && (
 						<div className="text-ink-faint py-12 text-center text-sm">
 							{t("sources.loadingItems")}
 						</div>
 					)}
 
-					{!itemsLoading && !searchLoading && filteredItems.length === 0 && (
+					{!list.isLoading && !searchLoading && !list.error && filteredItems.length === 0 && (
 						<div className="text-ink-faint py-12 text-center text-sm">
 							{searchValue
 								? t("sources.noMatchingItems")
@@ -464,12 +436,21 @@ function SourceDetailView({ sourceId }: { sourceId: string }) {
 						</div>
 					)}
 
-					{loadingMore && (
+					{list.isLoadingMore && (
 						<div className="text-ink-faint py-4 text-center text-xs">
 							{t("common.loadingMore")}
 						</div>
 					)}
+					{list.error && !searchValue && (
+						<div role="alert" className="py-4 text-center text-xs text-status-error">
+							{t("sources.itemsLoadFailed", { error: String(list.error) })}{" "}
+							<button type="button" onClick={list.retry} className="text-ink underline">
+								{t("common.retry")}
+							</button>
+						</div>
+					)}
 				</div>
+			</div>
 			</div>
 			{selectedId && (
 				<SourceItemPanel

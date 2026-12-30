@@ -807,8 +807,19 @@ impl Engine {
 		limit: usize,
 		offset: usize,
 	) -> Result<Vec<crate::db::ItemRow>> {
+		self.list_items_after(source_id, None, limit, offset).await
+	}
+
+	/// The items of a source below a position, see [`crate::db::SourceDb::list_items_after`].
+	pub async fn list_items_after(
+		&self,
+		source_id: &str,
+		after: Option<i64>,
+		limit: usize,
+		offset: usize,
+	) -> Result<Vec<crate::db::ItemRow>> {
 		let db = self.open_registered(source_id).await?;
-		db.list_items(limit, offset).await
+		db.list_items_after(after, limit, offset).await
 	}
 
 	/// Open a source that this library registered.

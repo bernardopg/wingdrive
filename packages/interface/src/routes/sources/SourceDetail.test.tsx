@@ -1,6 +1,7 @@
 /** Related items of a source's open item, in the whole app: showing them, opening one, going back. */
 import {afterEach, describe, expect, test} from 'bun:test';
 import type {
+	ListSourceItemsInput,
 	RelatedSourceGroup,
 	RelatedSourceItem,
 	RelatedSourceItemsInput,
@@ -17,7 +18,7 @@ const source: SourceInfo = {
 	last_synced: '2026-12-01T10:00:00Z', status: 'idle', stale: false, progress: null
 };
 const issues: SourceItem[] = Array.from({length: 40}, (_, index) => ({
-	id: `issue-${index}`, external_id: `issue:${index}`, title: `Issue number ${index}`,
+	id: `issue-${index}`, position: 40 - index, external_id: `issue:${index}`, title: `Issue number ${index}`,
 	preview: `What happens in ${index}`, subtitle: null, date: null, quarantined: false
 }));
 const record = (id: string, title: string): RelatedSourceItem => ({
@@ -271,5 +272,133 @@ describe('a first import', () => {
 		await mountApp({url: '/sources/source-1', answers: {...answers, 'query:sources.list_items': []}});
 		await waitForText('41 items');
 		await waitForText('No items yet. Run a sync to populate.');
+	}, 15_000);
+});
+
+describe('scrolling through the items of a source that imports', () => {
+	/** Answers pages as the daemon does: newest first, below `after`, past `offset`. */
+	function growing(count: number) {
+		const item = (position: number): SourceItem => ({...issues[0]!, id: `item-${position}`, position, title: `Item ${position}.`});
+		let items = Array.from({length: count}, (_, index) => item(count - index));
+		return {
+			arrive(more: number) {
+				const top = items[0]!.position;
+				items = [...Array.from({length: more}, (_, index) => item(top + more - index)), ...items];
+			},
+			remove(position: number) {
+				items = items.filter(candidate => candidate.position !== position);
+			},
+			list(input: unknown) {
+				const {after, offset, limit} = input as ListSourceItemsInput;
+				return items.filter(candidate => after == null || candidate.position < after).slice(offset, offset + limit);
+			}
+		};
+	}
+	const list = () => [...document.querySelectorAll<HTMLElement>('.overflow-y-auto')].find(element => element.textContent?.includes('Item '))!;
+	/** Each row on screen: how far down the list it stands, and its title. */
+	const rows = () =>
+		[...list().querySelectorAll<HTMLElement>('div[style*="translateY"]')].map(row => ({
+			top: Number(/translateY\((\d+)px\)/.exec(row.style.transform)![1]),
+			title: row.querySelector('button')!.textContent!.split('.')[0]!
+		}));
+	const scrollTo = (top: number) =>
+		run(() => {
+			list().scrollTop = top;
+			list().dispatchEvent(new Event('scroll'));
+		});
+	/** Goes down the list a few rows at a time and notes the places every item was seen at. */
+	async function read(until: number, onRow?: (top: number) => Promise<void> | void) {
+		const places = new Map<string, Set<number>>();
+		for (let top = list().scrollTop; ; top += 320) {
+			await scrollTo(top);
+			await settle();
+			for (const row of rows()) places.set(row.title, (places.get(row.title) ?? new Set()).add(row.top));
+			await onRow?.(top);
+			if (places.has(`Item ${until}`)) return places;
+			expect(top).toBeLessThan(200_000);
+		}
+	}
+	const syncEnds = (app: Awaited<ReturnType<typeof mountApp>>) =>
+		run(() => app.daemon.emit({JobCompleted: {job_id: 'a', job_type: 'source_sync', device_id: 'd', output: {type: 'Empty'}}}));
+
+	test('shows each older item exactly once while 1,000 arrive, and the new ones on request', async () => {
+		const service = growing(450);
+		const app = await mountApp({url: '/sources/source-1', answers: {...answers, 'query:sources.list_items': (input: unknown) => service.list(input)}});
+		await waitForText('Item 450.');
+		let arrived = 0;
+		const places = await read(1, async top => {
+			// Between the pages: 200 new items at a time, and the last item loaded so far goes.
+			if (top > 0 && arrived < 1000) {
+				service.arrive(200);
+				arrived += 200;
+				if (arrived === 1000) {
+					service.remove(351);
+					await syncEnds(app);
+				}
+			}
+		});
+		expect(arrived).toBe(1000);
+		const older = Array.from({length: 450}, (_, index) => `Item ${450 - index}`);
+		expect([...places.keys()].filter(title => !older.includes(title))).toEqual([]);
+		expect(older.filter(title => places.get(title)?.size !== 1)).toEqual([]);
+
+		expect(list().scrollTop).toBeGreaterThan(0);
+		await click(button('Show new items'));
+		await waitForText('Item 1450.');
+		expect(rows()[0]).toEqual({top: 0, title: 'Item 1450'});
+		expect(allByRole('button', 'Show new items')).toHaveLength(0);
+		// From there the list goes on below the page, through the new items to the old ones.
+		const again = await read(400);
+		expect([...again.values()].filter(tops => tops.size !== 1)).toEqual([]);
+		expect(again.has('Item 351')).toBe(false);
+	}, 60_000);
+
+	test('new items show at once to someone at the top of the list', async () => {
+		const service = growing(30);
+		const app = await mountApp({url: '/sources/source-1', answers: {...answers, 'query:sources.list_items': (input: unknown) => service.list(input)}});
+		await waitForText('Item 30.');
+		service.arrive(5);
+		await syncEnds(app);
+		await waitForText('Item 35.');
+		expect(allByRole('button', 'Show new items')).toHaveLength(0);
+		expect(rows()[0]).toEqual({top: 0, title: 'Item 35'});
+	}, 15_000);
+
+	test('a page that does not load says why once, and loads on request', async () => {
+		const service = growing(150);
+		let fail = false;
+		await mountApp({url: '/sources/source-1', answers: {...answers, 'query:sources.list_items': (input: unknown) => {
+			if (fail) throw new Error('the disk is gone');
+			return service.list(input);
+		}}});
+		await waitForText('Item 150.');
+		fail = true;
+		await scrollTo(95 * 64);
+		await waitForText('Failed to load items: Error: the disk is gone');
+		expect(document.body.textContent!.split('the disk is gone')).toHaveLength(2);
+		fail = false;
+		await click(button('Retry'));
+		await waitForText('Item 40.');
+		expect(document.body.textContent).not.toContain('the disk is gone');
+	}, 15_000);
+});
+
+describe('a source that cannot be loaded', () => {
+	test('says why once and goes away when the source loads', async () => {
+		let fail = true;
+		await mountApp({url: '/sources/source-1', answers: {...answers, 'query:sources.get': () => {
+			if (fail) throw new Error('the daemon is closed');
+			return source;
+		}}});
+		await waitForText('Failed to load source: Error: the daemon is closed');
+		expect(document.body.textContent!.split('the daemon is closed')).toHaveLength(2);
+		await click(button('Retry'));
+		await waitForText('Failed to load source');
+		expect(document.body.textContent!.split('the daemon is closed')).toHaveLength(2);
+		fail = false;
+		await click(button('Retry'));
+		await waitForText('41 items');
+		await waitForText('Issue number 3');
+		expect(document.body.textContent).not.toContain('the daemon is closed');
 	}, 15_000);
 });

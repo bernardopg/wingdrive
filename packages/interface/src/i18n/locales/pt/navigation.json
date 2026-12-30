@@ -480,6 +480,8 @@
 		"updateFailed": "Falha ao atualizar: {{error}}",
 		"syncFailed": "Falha na sincronização: {{error}}",
 		"loadingItems": "Carregando itens...",
+		"showNewItems": "Mostrar itens novos",
+		"itemsLoadFailed": "Falha ao carregar os itens: {{error}}",
 		"noMatchingItems": "Nenhum item correspondente",
 		"noItems": "Ainda não há itens. Execute uma sincronização para preencher a lista.",
 		"deleteTitle": "Excluir fonte",
