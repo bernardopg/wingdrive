@@ -257,6 +257,7 @@ non_linux_lib_tests=(
 	domain::content_identity::tests
 	library::lock::tests
 	library::folder::tests
+	library::manager::
 	recipe::
 )
 

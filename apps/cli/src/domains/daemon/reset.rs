@@ -18,6 +18,7 @@ use tokio::time::timeout;
 use wing_core::{
 	common::utils::strip_windows_extended_prefix,
 	infra::daemon::address::{find_daemon, instance_data_dir, Hold, HoldError, INSTANCES_DIR},
+	library::reset::Remaining,
 	ops::core::reset::data::{open_database, own_data, remove_data, Outcome},
 };
 
@@ -101,9 +102,9 @@ pub async fn reset(base: &Path, instance: Option<&str>, limit: Duration) -> Resu
 		.context("Nothing was deleted")?;
 
 	println!("Deleting the data in {}", folder.display());
-	let outcomes = remove_data(&hold);
+	let (outcomes, libraries) = remove_data(&hold).await;
 	drop(hold);
-	report(&outcomes)
+	report(&outcomes, &libraries)
 }
 
 fn question(name: &str, folder: &Path) -> String {
@@ -145,8 +146,12 @@ pub async fn wait_for_the_end(folder: &Path, limit: Duration) -> Result<Hold, Ho
 	}
 }
 
-fn report(outcomes: &[(String, Outcome)]) -> Result<()> {
-	let mut failures = Vec::new();
+fn report(outcomes: &[(String, Outcome)], libraries: &Remaining) -> Result<()> {
+	let mut failures: Vec<_> = libraries
+		.failed
+		.iter()
+		.map(|(path, error)| format!("{}: {error}", path.display()))
+		.collect();
 	for (name, outcome) in outcomes {
 		match outcome {
 			Outcome::Removed => println!("   Removed: {name}"),
@@ -157,13 +162,19 @@ fn report(outcomes: &[(String, Outcome)]) -> Result<()> {
 			Outcome::Failed(error) => failures.push(format!("{name}: {error}")),
 		}
 	}
+	if !libraries.in_use.is_empty() {
+		println!(
+			"   Kept, because another WingDrive has them open: {}",
+			libraries.in_use.join(", ")
+		);
+	}
 	if !failures.is_empty() {
 		bail!(
 			"The reset is not complete. Could not remove:\n  {}",
 			failures.join("\n  ")
 		);
 	}
-	if outcomes.is_empty() {
+	if outcomes.is_empty() && libraries.is_empty() {
 		println!("There was no WingDrive data to delete.");
 	} else {
 		println!("Reset complete.");

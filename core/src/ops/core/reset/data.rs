@@ -6,13 +6,27 @@
 //!
 //! A link is deleted as a link. Somebody who keeps the libraries on another disk behind one still
 //! has them there afterwards.
+//!
+//! The libraries do not go like the rest, because another computer or container can share them
+//! and have one open. `library::reset` deletes them one by one.
 
 use std::{
 	fs, io,
 	path::{Path, PathBuf},
 };
 
-use crate::{infra::daemon::address::Hold, library::LibraryLock};
+use uuid::Uuid;
+
+use crate::{
+	infra::daemon::address::Hold,
+	library::{
+		note,
+		reset::{delete_libraries, Remaining},
+		LibraryLock,
+	},
+};
+
+const LIBRARIES: &str = "libraries";
 
 /// Files and folders that WingDrive writes for one instance.
 ///
@@ -20,7 +34,7 @@ use crate::{infra::daemon::address::Hold, library::LibraryLock};
 /// and all instances, `Wingdrop` can have received files, and `file-chooser-portal.json` is what
 /// the desktop app needs to give the system its own file chooser back.
 const OWN_DATA: &[&str] = &[
-	"libraries",
+	LIBRARIES,
 	"wingdrive.json",
 	// Settings of the time before the rename. They would come back without `wingdrive.json`.
 	"spacedrive.json",
@@ -35,6 +49,8 @@ const OWN_DATA: &[&str] = &[
 	"cache",
 	"cloud-edit",
 	"receiving",
+	// Notes about backups and new libraries, see `library::note`
+	"unfinished",
 	"logs",
 	"job_logs",
 	// Of the desktop app
@@ -85,16 +101,32 @@ pub fn own_data(folder: &Path) -> Vec<String> {
 }
 
 /// Deletes the data of the instance whose folder is held. The hold keeps a daemon from opening
-/// what is about to go.
-pub fn remove_data(hold: &Hold) -> Vec<(String, Outcome)> {
-	remove_own_data(hold.data_dir())
+/// what is about to go. Also says which libraries stay.
+pub async fn remove_data(hold: &Hold) -> (Vec<(String, Outcome)>, Remaining) {
+	let folder = hold.data_dir().to_path_buf();
+	// As at the next start, which would find no notes any more.
+	note::clean_up(&folder).await;
+	let libraries = folder.join(LIBRARIES);
+	let kind = tokio::fs::symlink_metadata(&libraries).await;
+	let target = tokio::fs::read_link(&libraries).await;
+	let remaining = delete_libraries(&libraries).await;
+	let mut outcomes = tokio::task::spawn_blocking(move || remove_own_data(&folder))
+		.await
+		.unwrap_or_else(|e| vec![("data".to_string(), Outcome::Failed(io::Error::other(e)))]);
+	// The folder itself can stay, with files of a person or because a disk is mounted there.
+	if kind.is_ok() && remaining.is_empty() {
+		let outcome = target.map_or(Outcome::Removed, Outcome::Unlinked);
+		outcomes.push((LIBRARIES.to_string(), outcome));
+	}
+	(outcomes, remaining)
 }
 
 /// Deletes the data in `folder` without a hold, for the daemon that has the lock itself. Goes on
-/// after what it cannot delete.
+/// after what it cannot delete, and leaves the libraries to the caller.
 pub(super) fn remove_own_data(folder: &Path) -> Vec<(String, Outcome)> {
 	own_data(folder)
 		.into_iter()
+		.filter(|name| name != LIBRARIES)
 		.filter_map(|name| {
 			let outcome = remove(&folder.join(&name)).transpose()?;
 			Some((name, outcome.unwrap_or_else(Outcome::Failed)))
@@ -138,7 +170,7 @@ fn remove_link(path: &Path, kind: fs::FileType) -> io::Result<()> {
 	}
 }
 
-/// A database in `folder` that a process has open.
+/// A database in `folder` that the daemon of this folder has open.
 ///
 /// Daemons of version 3.20 and earlier have no lock on their folder, but every version locks its
 /// secrets from the start to the end, and each library while it is open.
@@ -148,11 +180,32 @@ pub fn open_database(folder: &Path) -> Option<PathBuf> {
 	if matches!(opened, Err(redb::DatabaseError::DatabaseAlreadyOpen)) {
 		return Some(secrets);
 	}
-	fs::read_dir(folder.join("libraries"))
+	// A daemon writes this file when it starts, so without it none can have been here.
+	let device = device_of(folder)?;
+	fs::read_dir(folder.join(LIBRARIES))
 		.ok()?
 		.flatten()
 		.map(|entry| entry.path())
-		.find(|path| crate::branding::is_library_dir_name(path) && LibraryLock::is_locked(path))
+		.find(|path| crate::branding::is_library_dir_name(path) && is_open(path, device))
+}
+
+/// The device ID of the daemon that has its data in `folder`.
+fn device_of(folder: &Path) -> Option<Uuid> {
+	let config = fs::read(folder.join("device.json")).ok()?;
+	let config: serde_json::Value = serde_json::from_slice(&config).ok()?;
+	config["id"].as_str()?.parse().ok()
+}
+
+/// Whether the daemon with this ID has the library open.
+///
+/// One with other data can share the libraries folder. It can go on, because a reset leaves its
+/// library alone. Whoever does not say who it is counts as the daemon of this folder.
+fn is_open(library: &Path, device: Uuid) -> bool {
+	LibraryLock::is_locked(library)
+		&& LibraryLock::read_lock_info(library)
+			.ok()
+			.flatten()
+			.is_none_or(|owner| owner.device_id == device)
 }
 
 #[cfg(test)]
@@ -173,9 +226,11 @@ mod tests {
 		let at = |name: &str| folder.path().join(name);
 		let gone = [
 			write(at("libraries").join("A.winglibrary").join("library.db")),
+			write(at("libraries").join(".wing-restore-1").join("library.db")),
 			write(at("secrets.redb.v2-1234.backup")),
 			write(at("networking").join("vouching_queue.db")),
 			write(at("spacedrive.json")),
+			write(at("unfinished").join("1.json")),
 			write(at("wingdrop").join("history").join("1-a.files.jsonl")),
 			write(at("wingdrop").join("open").join("a.json")),
 			write(at("wingdrop").join("incoming").join("b.jsonl")),
@@ -184,17 +239,47 @@ mod tests {
 			write(at("instances").join("dev").join("device.json")),
 			write(at("Wingdrop").join("photo.jpg")),
 			write(at("cli.json")),
+			write(at("libraries").join("copy of A").join("library.db")),
+			write(at("libraries").join("notes.txt")),
 			write(at("libraries of 2024").join("library.db")),
 			write(at("secrets.redb.txt")),
 			write(at("Models").join("mine.bin")),
 		];
 		let hold = Hold::take(folder.path(), Duration::ZERO).await.unwrap();
-		let removed = remove_data(&hold);
-		assert_eq!(removed.len(), gone.len(), "{removed:?}");
+		let (removed, remaining) = remove_data(&hold).await;
+		assert!(remaining.is_empty(), "{remaining:?}");
+		let names: Vec<_> = removed.iter().map(|(name, _)| name.as_str()).collect();
+		assert_eq!(
+			names,
+			[
+				"networking",
+				"secrets.redb.v2-1234.backup",
+				"spacedrive.json",
+				"unfinished",
+				"wingdrop/history",
+				"wingdrop/incoming",
+				"wingdrop/open",
+				"libraries",
+			]
+		);
 		assert!(gone.iter().all(|path| !path.exists()));
 		assert!(kept.iter().all(|path| path.exists()));
 		assert!(at("daemon.lock").exists());
-		assert!(remove_data(&hold).is_empty());
+	}
+
+	/// A crash of the daemon left the note, and there is no next start of it.
+	#[tokio::test]
+	async fn a_reset_removes_the_backup_that_a_crash_left_on_another_disk() {
+		let (folder, disk) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+		let hidden = disk.path().join(".wing-backup-1");
+		let mine = write(disk.path().join("mine.txt"));
+		write(hidden.join("library.db"));
+		let note = write(folder.path().join("unfinished").join("1.json"));
+		fs::write(&note, serde_json::to_vec(&hidden).unwrap()).unwrap();
+		let hold = Hold::take(folder.path(), Duration::ZERO).await.unwrap();
+		remove_data(&hold).await;
+		assert!(!hidden.exists() && !note.exists());
+		assert!(mine.exists());
 	}
 
 	#[test]
@@ -211,6 +296,16 @@ mod tests {
 		fs::create_dir_all(&library).unwrap();
 		assert_eq!(open_database(folder.path()), None);
 		let lock = LibraryLock::acquire(&library).unwrap();
+		assert_eq!(open_database(folder.path()), None);
+		let owner = LibraryLock::read_lock_info(&library).unwrap().unwrap();
+		let device = |id: Uuid| {
+			let config = serde_json::json!({ "id": id }).to_string();
+			fs::write(folder.path().join("device.json"), config).unwrap();
+		};
+		// The libraries folder can be shared with a daemon that has other data.
+		device(Uuid::new_v4());
+		assert_eq!(open_database(folder.path()), None);
+		device(owner.device_id);
 		assert_eq!(open_database(folder.path()), Some(library));
 		drop(lock);
 		assert_eq!(open_database(folder.path()), None);

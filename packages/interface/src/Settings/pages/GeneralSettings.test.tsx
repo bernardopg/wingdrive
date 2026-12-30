@@ -138,16 +138,28 @@ test('only sends reset after the platform confirmation', async () => {
 	expect(daemon.callsTo('action:core.reset.input')).toEqual([{confirm: true}]);
 }, 15_000);
 
-test('names the files that a reset could not delete', async () => {
-	const daemon = fakeDaemon({
-		'query:config.app.get': null,
-		'action:core.reset.input': {
-			success: false,
-			message: 'Everything is deleted except logs, secrets.redb',
-			remaining: ['logs', 'secrets.redb']
-		}
-	});
-	await settings({daemon, platform: {confirm: (_message, answer) => answer(true)}});
-	await click(button('Reset'));
-	await waitForText('except for files that are in use: logs, secrets.redb');
+test('names what a reset had to leave', async () => {
+	const daemon = fakeDaemon({'query:config.app.get': null});
+	await settings({daemon, platform: {confirm: (_message, callback) => callback(true)}});
+	const partial = 'Data has been reset, except for files that are in use: ';
+	for (const [kept, remaining, messages] of [
+		[['Taxes'], [], ['The library Taxes stays, because another WingDrive has it open']],
+		[['Photos', 'Taxes'], [], ['another WingDrive has them open: Photos, Taxes.']],
+		[[], [], ['Data has been reset. Please restart the application.']],
+		[[], ['logs', 'secrets.redb'], [`${partial}logs, secrets.redb.`]],
+		[
+			['Work'],
+			['libraries/Stuck.winglibrary'],
+			['The library Work stays', `${partial}libraries/Stuck.winglibrary.`]
+		]
+	] as const) {
+		daemon.answer('action:core.reset.input', {
+			success: remaining.length === 0,
+			message: 'done',
+			kept_libraries: kept,
+			remaining
+		});
+		await click(button('Reset'));
+		for (const message of messages) await waitForText(message);
+	}
 }, 15_000);

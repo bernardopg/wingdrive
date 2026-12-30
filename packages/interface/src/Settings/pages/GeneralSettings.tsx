@@ -157,10 +157,16 @@ export function GeneralSettings() {
           { confirm: true },
           {
             onSuccess: (result) => {
-              if (result.success) toast.success(t("general.reset.done"));
-              else if (result.remaining?.length) {
-                toast.warning(t("general.reset.partial", { names: result.remaining.join(", ") }));
-              } else toast.error(t("general.reset.failed", { error: result.message }));
+              const kept = result.kept_libraries ?? [];
+              const remaining = result.remaining ?? [];
+              if (kept.length > 0) {
+                toast.warning(t("general.reset.kept", { count: kept.length, names: kept.join(", ") }));
+              }
+              if (remaining.length > 0) {
+                toast.warning(t("general.reset.partial", { names: remaining.join(", ") }));
+              } else if (!result.success) {
+                toast.error(t("general.reset.failed", { error: result.message }));
+              } else if (kept.length === 0) toast.success(t("general.reset.done"));
             },
             onError: (error) => {
               toast.error(t("general.reset.failed", { error: errorMessage(error) }));

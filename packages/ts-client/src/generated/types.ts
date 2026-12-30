@@ -4737,12 +4737,14 @@ export type ResetDataInput = {
 };
 
 export type ResetDataOutput = {
-	/**  Whether nothing of the data is left */
+	/**  Whether nothing of the data is left, except for `kept_libraries` */
 	success: boolean,
 	/**  Message describing the result */
 	message: string,
-	/**  What is still in the data folder, because the daemon or another program has it open */
-	remaining: string[],
+	/**  Names of the libraries that another WingDrive has open. They were not deleted */
+	kept_libraries?: string[],
+	/**  What could not be deleted and is still in the data folder */
+	remaining?: string[],
 };
 
 /**  Metadata for resource cache updates */
