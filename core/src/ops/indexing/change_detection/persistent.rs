@@ -37,6 +37,8 @@ pub struct DatabaseAdapter {
 	db: sea_orm::DatabaseConnection,
 	volume_backend: Option<Arc<dyn crate::volume::VolumeBackend>>,
 	entry_id_cache: HashMap<PathBuf, i32>,
+	/// Folders that got their entry because something moved into them, not scanned yet.
+	new_folders: Vec<PathBuf>,
 }
 
 impl DatabaseAdapter {
@@ -83,7 +85,65 @@ impl DatabaseAdapter {
 			db,
 			volume_backend,
 			entry_id_cache: HashMap::new(),
+			new_folders: Vec::new(),
 		})
+	}
+
+	/// The entry of the folder that something moves to, with new folders above it.
+	///
+	/// A batch handles moves before new folders, and the event for the folder can be missing. The
+	/// moved entry must not wait for it: without a folder it leaves the location, and the next scan
+	/// takes the file for a new one. `None` when no folder above is in the index.
+	async fn folder_to_move_to(&mut self, folder: &Path) -> Result<Option<i32>> {
+		let mut missing = Vec::new();
+		let mut parent = None;
+		for path in folder.ancestors() {
+			let known = match self.entry_id_cache.get(path) {
+				Some(&id) => Some(id),
+				None => self.resolve_directory_entry_id(path).await?,
+			};
+			if let Some(id) = known {
+				self.entry_id_cache.insert(path.to_path_buf(), id);
+				parent = Some(id);
+				break;
+			}
+			missing.push(path.to_path_buf());
+		}
+		if parent.is_none() {
+			return Ok(None);
+		}
+		let mut top = None;
+		for path in missing.into_iter().rev() {
+			let above = path.parent().unwrap_or(Path::new("/"));
+			let metadata =
+				super::handler::build_dir_entry(&path, self.volume_backend.as_ref()).await?;
+			let id = match self.create(&metadata, above).await {
+				Ok(entry) => {
+					self.emit_change_event(&entry, ChangeType::Created).await?;
+					top.get_or_insert(path);
+					entry.id
+				}
+				// A scan was faster.
+				Err(error) => match self.resolve_directory_entry_id(&path).await? {
+					Some(id) => {
+						self.entry_id_cache.insert(path, id);
+						id
+					}
+					None => return Err(error),
+				},
+			};
+			parent = Some(id);
+		}
+		self.new_folders.extend(top);
+		Ok(parent)
+	}
+
+	/// Scans the folders that moves brought into the index, which can hold more than what moved.
+	pub(crate) async fn scan_new_folders(&mut self) -> Result<()> {
+		for folder in std::mem::take(&mut self.new_folders) {
+			self.handle_new_directory(&folder).await?;
+		}
+		Ok(())
 	}
 
 	async fn resolve_entry_id(&self, path: &Path) -> Result<Option<i32>> {
@@ -494,24 +554,26 @@ impl ChangeHandler for DatabaseAdapter {
 
 		let mut state = IndexerState::new(&WingPath::local(old_path));
 
-		// Cache Management: Check cache first, then query DB if needed
-		if let Some(&parent_id) = self.entry_id_cache.get(new_parent_path) {
-			state
-				.entry_id_cache
-				.insert(new_parent_path.to_path_buf(), parent_id);
-		} else if let Ok(Some(parent_id)) = self.resolve_directory_entry_id(new_parent_path).await {
-			state
-				.entry_id_cache
-				.insert(new_parent_path.to_path_buf(), parent_id);
-			self.entry_id_cache
-				.insert(new_parent_path.to_path_buf(), parent_id);
+		let before = entities::entry::Entity::find_by_id(entry.id)
+			.one(&self.db)
+			.await?;
+		match self.folder_to_move_to(new_parent_path).await? {
+			Some(parent_id) => {
+				state
+					.entry_id_cache
+					.insert(new_parent_path.to_path_buf(), parent_id);
+			}
+			// The root of a location has no folder in the index.
+			None if before
+				.as_ref()
+				.is_some_and(|entry| entry.parent_id.is_none()) => {}
+			None => {
+				return Err(super::handler::ParentNotIndexed(new_parent_path.to_path_buf()).into())
+			}
 		}
 
 		// Leave the old folders while the closure still places the entry under them.
-		if let Some(before) = entities::entry::Entity::find_by_id(entry.id)
-			.one(&self.db)
-			.await?
-		{
+		if let Some(before) = before {
 			self.shift_entry_totals(&before, -1).await;
 		}
 		DatabaseStorage::move_entry(

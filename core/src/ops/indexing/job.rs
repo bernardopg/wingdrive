@@ -800,11 +800,15 @@ impl JobHandler for IndexerJob {
 				.await
 				.map_err(|e| JobError::execution(e.to_string()))?
 			{
-				if let Some(rules) = crate::domain::location::JobPolicies::indexing_rules(
-					loc.job_policies.as_deref(),
-				) {
-					self.config.rule_toggles = rules;
-				}
+				// Every scan of a location follows the same rules, whoever starts it. A first
+				// scan with other ones would list files that the next scan takes away.
+				self.config.rule_toggles =
+					match crate::domain::location::JobPolicies::indexing_rules(
+						loc.job_policies.as_deref(),
+					) {
+						Some(rules) => rules,
+						None => ctx.library().config().await.settings.indexer.into(),
+					};
 			}
 		}
 		if self.timer.is_none() {

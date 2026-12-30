@@ -350,6 +350,10 @@ to your other devices.
 - **Another disk that takes the same place during a scan** is noticed too. Linux gives the mount ID
   and the device number of a disk that left to the next one, so WingDrive compares a number that is
   never given twice: the one of the mount since Linux 6.8, the one of the disk since Linux 5.15.
+- **An empty folder is not proof.** A location indexed before its disk was on record has nothing to
+  compare. If its folder is empty and is not the one that was indexed, the scan fails with "is empty
+  and may not be the folder that was indexed" and keeps the index. A folder that you deleted and
+  created again counts as another one, until a file is in it.
 - **A rescan fails** with "is not available" and changes nothing. An unreadable folder keeps its
   entries, and the rest of the scan goes on.
 - **A location on a disk inside another location** has a check of its own. The outer location knows
@@ -375,7 +379,7 @@ missing when its volume is.
 
 ### Automatic Filtering
 
-The watcher respects the **indexer rules** configured for each location. These rules determine which files and directories are tracked:
+The watcher respects the **indexer rules** configured for each location. These rules determine which files and directories are tracked. A location without rules of its own follows the ones in the settings of the library, in every scan from the first one on:
 
 **Available Indexer Rules:**
 - `no_system_files` - Ignores `.DS_Store`, `Thumbs.db`, and other OS-generated files

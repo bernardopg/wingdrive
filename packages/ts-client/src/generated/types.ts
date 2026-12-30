@@ -4941,7 +4941,12 @@ export type SizeRangeFilter = {
 export type SortDirection = "Asc" | "Desc";
 
 /**  Fields that can be used for sorting */
-export type SortField = "Relevance" | "Name" | "Size" | "ModifiedAt" | "CreatedAt" | "IndexedAt";
+export type SortField = "Relevance" | "Name" | "Size" | "ModifiedAt" | "CreatedAt" | "IndexedAt" | 
+/**
+ *  Groups files by extension, without case. Folders come first in both directions, and each
+ *  group is in the order of the names.
+ */
+"Type";
 
 /**  Sorting options for search results */
 export type SortOptions = {

@@ -153,6 +153,12 @@ Changes are processed in batch transactions. Each batch inserts closure table ro
 
 The processing phase validates that the indexing path stays within location boundaries, preventing catastrophic cross-location deletion if watcher routing bugs send events for the wrong path.
 
+Two rows can never describe one file: `entries` has unique indexes on the folder, name and extension of files, on the folder and name of files without an extension, and on the folder and name of directories.
+
+A scan of one folder needs an entry for that folder in the tree of its location. Without one it fails and stores nothing. The same path on a paired device is another folder.
+
+**A scan that finds nothing** removes every entry of the folder, because all files can be gone. A missing disk leaves an empty folder too, so the scan first checks that the folder is the one that was indexed. Either the identity file on the disk matches, or the folder has the same inode on the same volume. Otherwise the scan fails and keeps the index. A scan of a cloud location that finds nothing keeps the index.
+
 A scan does not enter the folder of a [nested location](/docs/core/locations#nested-locations). That location has scans of its own, with its own mode and exclusions, and the deletion sweep skips its entries.
 
 ### Phase 3: Aggregation
@@ -169,6 +175,8 @@ These aggregates are stored in the entry table:
 - `file_count`: Recursive file count
 
 This enables instant directory size display without traversing descendants.
+
+Hard links to one file count once. Entries with the same inode are looked up on the disk first, because the system gives the inode of a deleted file to the next new one.
 
 ### Phase 4: Content Identification
 **Used by: Persistent Only**
@@ -209,6 +217,13 @@ let deleted = detector.find_deleted(&seen_paths);
 ```
 
 The detector tracks paths by inode to identify moves. On Unix systems, inodes provide stable file identity across renames. Windows falls back to path-only matching since file indices are unstable across reboots.
+
+**A move into a new folder** keeps the entry, its UUID and its tags. The watcher handles moves before new folders, and it can miss the event of a folder that was created a moment ago. So it adds the missing folders to the index first, moves the entry, and then scans the topmost new folder. A scan of one folder loads the entries of that folder only. For what is new in it, it also looks for an entry with the same inode in the rest of the location. That entry moves when its old path is gone and there is evidence that it is the same one, because a disk gives the inode of something deleted to the next new file or folder:
+
+- **A file** has the size and time that were indexed.
+- **A folder** was born when the index says, to the second. If the system has no birth time, or the index has another date in its place, a file of the folder must still be in it, unchanged, and the folder must not be born after its entry was written.
+
+Without evidence it is new. A folder that moved brings the entries of what is in it, and the same scan removes those of files that are gone. On a system without birth times, a folder that moved while it was empty, or after all of its files changed, gets a new entry.
 
 ### Real-Time Change Detection
 

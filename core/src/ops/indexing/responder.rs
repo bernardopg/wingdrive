@@ -89,5 +89,6 @@ pub async fn apply_batch(
 		away: presence.away(),
 	};
 
-	change_detection::apply_batch(&mut handler, events, &config).await
+	change_detection::apply_batch(&mut handler, events, &config).await?;
+	handler.scan_new_folders().await
 }
