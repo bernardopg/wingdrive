@@ -4,8 +4,11 @@
 //! - `summary` — bytes and files by redundancy status, per volume, and the replication score
 //! - `at-risk` — list the files of one status, by default those that only one disk holds
 //! - `compare` — diff two volumes (unique-to-A, unique-to-B, shared)
+//! - `protect` — copy at-risk files to another physical disk, after a preview
+//! - `runs` — what earlier `protect` runs did and which files they left at risk
 
 mod args;
+mod protect;
 
 use anyhow::Result;
 use clap::Subcommand;
@@ -33,6 +36,10 @@ pub enum RedundancyCmd {
 	AtRisk(AtRiskArgs),
 	/// Compare two volumes (unique-to-A, unique-to-B, or shared)
 	Compare(CompareArgs),
+	/// Make one verified copy of at-risk files on another physical disk
+	Protect(ProtectArgs),
+	/// Show protect runs and the files that they left at risk
+	Runs(RunsArgs),
 }
 
 pub async fn run(ctx: &Context, cmd: RedundancyCmd) -> Result<()> {
@@ -40,6 +47,8 @@ pub async fn run(ctx: &Context, cmd: RedundancyCmd) -> Result<()> {
 		RedundancyCmd::Summary(args) => run_summary(ctx, args).await,
 		RedundancyCmd::AtRisk(args) => run_at_risk(ctx, args).await,
 		RedundancyCmd::Compare(args) => run_compare(ctx, args).await,
+		RedundancyCmd::Protect(args) => protect::run_protect(ctx, args).await,
+		RedundancyCmd::Runs(args) => protect::run_runs(ctx, args).await,
 	}
 }
 

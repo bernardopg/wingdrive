@@ -75,6 +75,8 @@ pub struct RelatedSourceItem {
 	pub preview: Option<String>,
 	/// The record's date as the adapter stored it, if any.
 	pub date: Option<String>,
+	/// The safety screening found an attack in the record's text, see `SourceItem`.
+	pub quarantined: bool,
 }
 
 /// The records of one relation.
@@ -130,6 +132,7 @@ impl From<wing_archive::RelatedGroup> for RelatedSourceGroup {
 				.records
 				.into_iter()
 				.map(|record| RelatedSourceItem {
+					quarantined: record.is_quarantined(),
 					id: record.id,
 					external_id: record.external_id,
 					title: record.title,

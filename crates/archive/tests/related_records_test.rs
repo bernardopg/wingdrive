@@ -506,3 +506,212 @@ async fn a_library_reads_only_the_sources_it_registered() {
 	assert!(absolute.join("data.db").exists());
 	assert!(home.get_item(&source.id, &note).await.is_err());
 }
+
+/// `null` says that a record has no parent, in both kinds of relation: the first message of a
+/// thread is stored, and an update takes a record away from its parent. A parent that is left out
+/// stays.
+#[tokio::test]
+async fn a_null_parent_is_no_parent() {
+	let tracker = Tracker::new().await;
+	let issue = tracker.add("issue", "1", json!({"title": "Crash"})).await;
+	let orphan = tracker
+		.add(
+			"comment",
+			"c1",
+			json!({"body": "first", "issue_id": null, "reply_to": null}),
+		)
+		.await;
+	assert!(tracker.related(&orphan).await.is_empty());
+
+	let attached = json!({"body": "first", "issue_id": "1"});
+	assert_eq!(tracker.add("comment", "c1", attached).await, orphan);
+	let answer = json!({"body": "second", "issue_id": "1", "reply_to": "c1"});
+	let answer = tracker.add("comment", "c2", answer).await;
+	assert_eq!(
+		summary(&tracker.related(&answer).await),
+		["Parent Issue: Crash", "Parent Comment: first"]
+	);
+
+	tracker
+		.add("comment", "c2", json!({"body": "changed"}))
+		.await;
+	assert_eq!(tracker.related(&answer).await.len(), 2, "left out, so kept");
+	tracker
+		.add("comment", "c2", json!({"reply_to": null}))
+		.await;
+	assert_eq!(
+		summary(&tracker.related(&answer).await),
+		["Parent Issue: Crash"]
+	);
+	tracker
+		.add("comment", "c2", json!({"issue_id": null}))
+		.await;
+	assert!(tracker.related(&answer).await.is_empty());
+	assert_eq!(
+		summary(&tracker.related(&issue).await),
+		["Child Comments: first"]
+	);
+}
+
+/// Detaching a record also works from a parent that was deleted, and only text or `null` names
+/// a parent.
+#[tokio::test]
+async fn a_deleted_parent_can_be_left_and_a_number_is_none() {
+	let tracker = Tracker::new().await;
+	tracker.add("issue", "1", json!({"title": "Crash"})).await;
+	let comment = json!({"body": "me too", "issue_id": "1"});
+	let comment = tracker.add("comment", "c1", comment).await;
+	tracker.db.delete("issue", "1").await.unwrap();
+	assert!(tracker.related(&comment).await[0].parent_deleted);
+	tracker
+		.add("comment", "c1", json!({"issue_id": null}))
+		.await;
+	assert!(tracker.related(&comment).await.is_empty());
+
+	for parent in [json!(1), json!(["1"]), json!("missing")] {
+		let refused = tracker
+			.db
+			.upsert("comment", "c9", &json!({"issue_id": parent}))
+			.await;
+		assert!(refused.is_err(), "{parent}");
+	}
+	assert_eq!(tracker.db.count("comment").await.unwrap(), 1);
+}
+
+/// A message that answers another belongs to its own model: `belongs_to = ["comment"]`.
+#[tokio::test]
+async fn a_model_that_belongs_to_itself_takes_null_too() {
+	let toml = TRACKER.replace(
+		r#"belongs_to = ["issue"]"#,
+		r#"belongs_to = ["issue", "comment"]"#,
+	);
+	let dir = tempfile::tempdir().unwrap();
+	let sources = SourceManager::new(dir.path().to_path_buf());
+	sources.create("tracker", &schema(&toml)).await.unwrap();
+	let db = sources.open("tracker").await.unwrap();
+	db.upsert(
+		"comment",
+		"c1",
+		&json!({"body": "first", "comment_id": null}),
+	)
+	.await
+	.unwrap();
+	let answer = json!({"body": "second", "comment_id": "c1"});
+	let answer = db.upsert("comment", "c2", &answer).await.unwrap();
+	let parents = || async { db.related(&answer, 10, None).await.unwrap().unwrap().len() };
+	assert_eq!(parents().await, 1);
+	db.upsert("comment", "c2", &json!({"comment_id": null}))
+		.await
+		.unwrap();
+	assert_eq!(parents().await, 0);
+}
+
+/// The names in a line come from the adapter, and through it from the service. Only names of the
+/// manifest become part of a statement; anything else is refused before SQLite reads it.
+#[tokio::test]
+async fn names_that_are_no_models_never_reach_a_statement() {
+	let root = tempfile::tempdir().unwrap();
+	let sources = SourceManager::new(root.path().to_path_buf());
+	let schema = wing_archive::schema::parser::parse(
+		r#"
+[data_type]
+id = "note"
+name = "Note"
+[models.note]
+fields.title = "string"
+many_to_many = ["tag"]
+[models.tag]
+fields.title = "string"
+[search]
+primary_model = "note"
+title = "title"
+preview = "title"
+search_fields = ["title"]
+"#,
+	)
+	.unwrap();
+	sources.create("notes", &schema).await.unwrap();
+	let db = sources.open("notes").await.unwrap();
+	let fields = json!({ "title": "x'); DROP TABLE notes; --" });
+	let id = "n\"1'; DROP TABLE notes; --";
+	db.upsert("note", id, &fields).await.unwrap();
+	db.upsert("tag", "t", &fields).await.unwrap();
+	db.link("note", id, "tag", "t").await.unwrap();
+
+	for name in [
+		"note\" WHERE 1 OR external_id = ? --",
+		"notes\" --",
+		"_schema",
+		"",
+	] {
+		let refused = [
+			db.upsert(name, id, &fields).await.unwrap_err(),
+			db.delete(name, id).await.unwrap_err(),
+			db.link(name, id, "tag", "t").await.unwrap_err(),
+			db.unlink("note", id, name, "t").await.unwrap_err(),
+			db.link("note", id, "note", id).await.unwrap_err(),
+		];
+		for error in refused {
+			let database = matches!(error, wing_archive::Error::Database(_));
+			assert!(!database, "{name} reached SQLite: {error}");
+		}
+	}
+	let stored = db.records("note").await.unwrap();
+	assert_eq!(stored.len(), 1);
+	assert_eq!(stored[0].external_id, id);
+	assert_eq!(stored[0].fields["title"], fields["title"]);
+	db.unlink("note", id, "tag", "t").await.unwrap();
+	db.delete("note", id).await.unwrap();
+	assert_eq!(db.count("note").await.unwrap(), 0);
+}
+
+/// A person scrolls through a list while an import brings 1,000 items and takes some away, the
+/// last one shown among them. Each older item that still exists is read exactly once.
+#[tokio::test]
+async fn pages_of_a_list_hold_each_older_item_once_while_others_arrive() {
+	const PAGE: usize = 50;
+	let tracker = Tracker::new().await;
+	let store = |numbers: std::ops::Range<usize>| {
+		let db = &tracker.db;
+		async move {
+			let mut writer = db.writer().await.unwrap();
+			for number in numbers {
+				let fields = json!({ "title": format!("Issue {number}") });
+				let id = number.to_string();
+				writer.upsert("issue", &id, &fields).await.unwrap();
+			}
+			writer.finish().await.unwrap();
+		}
+	};
+	store(0..320).await;
+
+	let mut read: Vec<String> = Vec::new();
+	let mut after = None;
+	// Seven pages hold them all, and the eighth is empty.
+	for turn in 0..8 {
+		let page = tracker.db.list_items_after(after, PAGE, 0).await.unwrap();
+		let Some(last) = page.last() else {
+			break;
+		};
+		after = Some(last.position);
+		read.extend(page.iter().map(|item| item.external_id.clone()));
+		// 200 at a time, five times, between the pages.
+		if turn < 5 {
+			store(1000 + turn * 200..1200 + turn * 200).await;
+			tracker.db.delete("issue", &last.external_id).await.unwrap();
+		}
+	}
+	let older: Vec<String> = (0..320).rev().map(|number| number.to_string()).collect();
+	assert_eq!(read, older);
+
+	// An item keeps its place when it changes, and the new ones are at the top.
+	let changed = json!({"title": "Changed"});
+	let id = tracker.db.upsert("issue", "7", &changed).await.unwrap();
+	let item = tracker.db.get_item(&id).await.unwrap().unwrap();
+	let below = tracker.db.list_items_after(Some(item.position + 1), 1, 0);
+	assert_eq!(below.await.unwrap()[0].title, "Changed");
+	let skipped = tracker.db.list_items_after(Some(item.position), 1, 2);
+	assert_eq!(skipped.await.unwrap()[0].external_id, "4");
+	let top = tracker.db.list_items(1, 0).await.unwrap();
+	assert_eq!(top[0].external_id, "1999");
+}

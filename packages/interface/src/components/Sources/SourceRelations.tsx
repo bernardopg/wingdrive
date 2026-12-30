@@ -44,6 +44,7 @@ function RelatedItems({ group, ...page }: PageProps & { group: RelatedSourceGrou
 						subtitle={item.subtitle}
 						preview={item.preview}
 						date={item.date}
+						quarantined={item.quarantined}
 						onSelect={() => page.onOpen(item.id)}
 					/>
 				</li>

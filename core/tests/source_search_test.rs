@@ -1,5 +1,6 @@
 //! `sources.search` over two local sources that hold the same title, through the daemon's RPC
-//! entry point: one is updated while the other fails, and the daemon restarts in between.
+//! entry point: one is updated while the other fails, and the daemon restarts in between. Then a
+//! sync that is cancelled, paused and cut by the end of the daemon.
 //!
 //! The sources read files of the test's own folder, so nothing uses the network. Every case
 //! starts its own `Core`, which sets the process-wide device ID, so the file runs one at a time:
@@ -15,6 +16,7 @@ use tempfile::TempDir;
 use uuid::Uuid;
 use wing_core::{
 	infra::{daemon::rpc::RpcServer, db::cipher::LibraryPassword, job::types::JobId},
+	library::Library,
 	Core,
 };
 
@@ -58,13 +60,16 @@ search_fields = ["title", "body"]
 "#;
 
 /// Each line of the file is `id|title|body`; the line `fail` ends the sync as a service that is
-/// down would, after the notes above it were stored.
+/// down would, after the notes above it were stored, and the line `wait` hangs like a slow one.
 const SYNC: &str = r#"
-import json, sys
+import json, sys, time
 for line in open(json.load(sys.stdin)["config"]["file"], encoding="utf-8"):
     line = line.strip()
     if line == "fail":
         sys.exit("the service is down")
+    if line == "wait":
+        sys.stdout.flush()
+        time.sleep(300)
     key, title, body = line.split("|")
     print(json.dumps({"upsert": "note", "external_id": key, "fields": {"title": title, "body": body}}))
 "#;
@@ -98,18 +103,40 @@ impl Daemon {
 		created["id"].clone()
 	}
 
-	/// Runs a sync job to its end; an adapter failure is a warning of the job, not its failure.
-	async fn sync(&self, source: &Value) {
+	async fn start_sync(&self, source: &Value) -> Uuid {
 		let receipt = self
 			.rpc("action:sources.sync.input", json!({ "source_id": source }))
 			.await;
-		let id: Uuid = serde_json::from_value(receipt["id"].clone()).unwrap();
-		let library = self
-			.core
-			.libraries
-			.get_library(self.library)
+		serde_json::from_value(receipt["id"].clone()).unwrap()
+	}
+
+	async fn library(&self) -> Arc<Library> {
+		let library = self.core.libraries.get_library(self.library).await;
+		library.expect("library")
+	}
+
+	/// Asks for the source until it is as `check` wants it.
+	async fn wait_for(&self, source: &Value, check: impl Fn(&Value) -> bool) -> Value {
+		let asks = async {
+			loop {
+				let source = self
+					.rpc("query:sources.get", json!({ "source_id": source }))
+					.await;
+				if check(&source) {
+					return source;
+				}
+				tokio::time::sleep(Duration::from_millis(20)).await;
+			}
+		};
+		tokio::time::timeout(Duration::from_secs(60), asks)
 			.await
-			.expect("library");
+			.expect("the source gets there")
+	}
+
+	/// Runs a sync job to its end; an adapter failure is a warning of the job, not its failure.
+	async fn sync(&self, source: &Value) {
+		let id = self.start_sync(source).await;
+		let library = self.library().await;
 		if let Some(job) = library.jobs().get_job(JobId(id)).await {
 			tokio::time::timeout(Duration::from_secs(60), job.wait())
 				.await
@@ -229,17 +256,18 @@ async fn one_source_updates_while_the_other_fails_and_recovers_after_a_restart()
 		"h1|Quarterly harness plan|at home\nh2|Harness review|new\n",
 	)
 	.unwrap();
-	std::fs::write(&work, "w2|Harness budget|not screened yet\nfail\n").unwrap();
+	std::fs::write(&work, "w2|Harness budget|sent before the failure\nfail\n").unwrap();
 	daemon.sync(&home_id).await;
 	daemon.sync(&work_id).await;
 
-	let expected_hits = [pair("Home", "h1"), pair("Home", "h2"), pair("Work", "w1")];
 	let expected_scope = [
 		("Home", 2, 2, 0, "idle", false),
-		("Work", 1, 2, 1, "error", true),
+		("Work", 2, 2, 0, "error", true),
 	];
 	let found = daemon.search("harn", None).await;
-	assert_eq!(hits(&found), expected_hits);
+	let expected_hits = hits(&found);
+	assert!(expected_hits.contains(&pair("Work", "w2")));
+	assert_eq!(expected_hits.len(), 4);
 	assert_eq!(scope(&found), expected_scope);
 	assert_eq!(
 		found["sources"][1]["source"]["last_synced"], work_synced,
@@ -265,7 +293,7 @@ async fn one_source_updates_while_the_other_fails_and_recovers_after_a_restart()
 	assert_eq!(scope(&found), expected_scope);
 	assert_eq!(found["sources"][1]["source"]["last_synced"], work_synced);
 
-	std::fs::write(&work, "w2|Harness budget|screened now\n").unwrap();
+	std::fs::write(&work, "w2|Harness budget|sent again\n").unwrap();
 	daemon.sync(&work_id).await;
 	let found = daemon.search("harn", None).await;
 	assert_eq!(
@@ -276,6 +304,105 @@ async fn one_source_updates_while_the_other_fails_and_recovers_after_a_restart()
 		]
 	);
 	assert_ne!(found["sources"][1]["source"]["last_synced"], work_synced);
+	daemon.core.shutdown().await.unwrap();
+}
+
+/// Cancelling or pausing a sync, and closing the daemon, do not wait for a service that never
+/// answers. The source is not left as syncing, and what was stored comes back to the search.
+#[tokio::test]
+async fn an_interrupted_sync_ends_at_once_and_loses_nothing() {
+	const SOON: Duration = Duration::from_secs(10);
+	let dir = TempDir::new().unwrap();
+	let data_dir = dir.path().join("data");
+	std::fs::create_dir_all(&data_dir).unwrap();
+	install_adapter(&data_dir);
+	let notes = dir.path().join("notes.txt");
+	std::fs::write(&notes, "n1|Harness plan|old\n").unwrap();
+	let core = Arc::new(Core::new(data_dir.clone()).await.unwrap());
+	let library = core
+		.libraries
+		.create_library("Sources", None, core.context.clone())
+		.await
+		.unwrap()
+		.id();
+	let daemon = Daemon { core, library };
+	let source = daemon.create("Notes", &notes).await;
+	daemon.sync(&source).await;
+	let good = daemon.wait_for(&source, |s| s["status"] == "idle").await;
+
+	let ended = |source: &Value| {
+		assert_eq!(source["status"], "error", "{source}");
+		assert_eq!(source["progress"], Value::Null, "{source}");
+		assert_eq!(source["last_synced"], good["last_synced"], "{source}");
+	};
+	let searchable = |count: u64| {
+		let daemon = &daemon;
+		async move {
+			let asks = async {
+				loop {
+					let found = daemon.search("harness", None).await;
+					let searched = &found["sources"][0];
+					if searched["match_count"] == count && searched["pending_count"] == 0 {
+						return;
+					}
+					tokio::time::sleep(Duration::from_millis(20)).await;
+				}
+			};
+			tokio::time::timeout(Duration::from_secs(60), asks)
+				.await
+				.expect("the stored notes are found without another sync")
+		}
+	};
+
+	std::fs::write(
+		&notes,
+		"n1|Harness plan|changed\nn2|Harness review|new\nwait\n",
+	)
+	.unwrap();
+	let job = daemon.start_sync(&source).await;
+	let importing = daemon.wait_for(&source, |s| s["item_count"] == 2).await;
+	assert_eq!(importing["status"], "syncing");
+	let jobs = daemon.library().await.jobs().clone();
+	tokio::time::timeout(SOON, jobs.cancel_job(JobId(job)))
+		.await
+		.expect("a cancelled sync ends")
+		.unwrap();
+	ended(&daemon.wait_for(&source, |s| s["status"] != "syncing").await);
+	searchable(2).await;
+
+	std::fs::write(&notes, "n3|Harness notes|new\nwait\n").unwrap();
+	let job = daemon.start_sync(&source).await;
+	daemon.wait_for(&source, |s| s["item_count"] == 3).await;
+	tokio::time::timeout(SOON, jobs.pause_job(JobId(job)))
+		.await
+		.expect("a paused sync ends")
+		.unwrap();
+	ended(&daemon.wait_for(&source, |s| s["status"] != "syncing").await);
+	searchable(3).await;
+
+	// Resuming the job syncs again from the cursor of the last good sync.
+	std::fs::write(&notes, "n3|Harness notes|new\nn4|Harness end|new\n").unwrap();
+	jobs.resume_job(JobId(job)).await.unwrap();
+	let resumed = daemon.wait_for(&source, |s| s["status"] == "idle").await;
+	assert_eq!(resumed["item_count"], 4);
+	searchable(4).await;
+
+	std::fs::write(&notes, "n5|Harness more|new\nwait\n").unwrap();
+	daemon.start_sync(&source).await;
+	daemon.wait_for(&source, |s| s["item_count"] == 5).await;
+	drop(jobs);
+	tokio::time::timeout(Duration::from_secs(30), daemon.core.shutdown())
+		.await
+		.expect("the daemon closes")
+		.unwrap();
+	drop(daemon);
+	let core = Arc::new(Core::new(data_dir).await.unwrap());
+	let daemon = Daemon { core, library };
+	let after = daemon.wait_for(&source, |_| true).await;
+	assert_eq!(
+		(&after["status"], &after["item_count"]),
+		(&json!("error"), &json!(5))
+	);
 	daemon.core.shutdown().await.unwrap();
 }
 

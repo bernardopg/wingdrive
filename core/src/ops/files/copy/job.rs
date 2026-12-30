@@ -9,7 +9,7 @@ use super::{
 	landing::{merged_note, renamed_note, Landing},
 	peer::{name_in, Begun, Ended, Receiver, IN_HISTORY},
 	routing::CopyStrategyRouter,
-	strategy::CopyRequest,
+	strategy::{is_listed, CopyRequest},
 };
 use crate::{
 	domain::addressing::{WingPath, WingPathBatch},
@@ -726,6 +726,25 @@ impl FileCopyJob {
 			// A case-only rename on a case-insensitive volume finds itself there.
 			let in_place = same_entry(&resolved_source, &final_destination).await;
 
+			// Through a link or a bind mount, a folder has a second path. An item that goes
+			// from one to the other is where it was, and there is nothing to move.
+			if is_move
+				&& in_place
+				&& resolved_source.path() != final_destination.path()
+				&& resolved_source.path().and_then(|path| path.file_name())
+					== final_destination.path().and_then(|path| path.file_name())
+				&& is_one_item(&resolved_source, &final_destination).await
+			{
+				let error = "It is already there, under another path".to_string();
+				failed_copies.push(CopyError {
+					source: resolved_source.path().cloned().unwrap_or_default(),
+					destination: final_destination.path().cloned().unwrap_or_default(),
+					error: error.clone(),
+				});
+				self.job_metadata.set_error(&resolved_source, error);
+				continue;
+			}
+
 			// What this item replaces is moved aside, not destroyed, so undo
 			// can bring it back. A folder written into a folder is a merge.
 			let receipt = match final_destination.as_local_path() {
@@ -955,7 +974,12 @@ impl FileCopyJob {
 						) {
 							let still_there =
 								tokio::fs::symlink_metadata(source_path).await.is_ok();
-							if still_there && source_path != dest_path {
+							// After a rename that changes only the case, a volume that ignores
+							// case still finds the item under its old name.
+							if still_there
+								&& source_path != dest_path
+								&& !is_one_item(&resolved_source, &final_destination).await
+							{
 								if let Err(e) = self.delete_source_file(source_path).await {
 									// A copy is there, but nothing moved.
 									copied_count -= arrived;
@@ -2229,6 +2253,39 @@ pub(crate) async fn same_entry(a: &WingPath, b: &WingPath) -> bool {
 			&& a.file_name().map(|n| n.to_string_lossy().to_lowercase())
 				== b.file_name().map(|n| n.to_string_lossy().to_lowercase())
 	}
+}
+
+/// Whether both paths lead to one item, so that deleting the first deletes the second too.
+/// Two hard links to a file are two items. A folder that cannot be read counts as one item, as
+/// nothing is lost then.
+async fn is_one_item(a: &WingPath, b: &WingPath) -> bool {
+	if !same_entry(a, b).await {
+		return false;
+	}
+	let (Some(a), Some(b)) = (a.as_local_path(), b.as_local_path()) else {
+		return false;
+	};
+	let (Some(a_folder), Some(b_folder)) = (a.parent(), b.parent()) else {
+		return true;
+	};
+	let (Ok(a_folder), Ok(b_folder)) = (
+		tokio::fs::canonicalize(a_folder).await,
+		tokio::fs::canonicalize(b_folder).await,
+	) else {
+		return true;
+	};
+	if !same_entry(&WingPath::local(&a_folder), &WingPath::local(b_folder)).await {
+		return false;
+	}
+	if a.file_name() == b.file_name() {
+		return true;
+	}
+	// Two names in one folder: two links, or two spellings of one name. The disk lists both
+	// only when they are two.
+	!matches!(
+		(is_listed(a).await, is_listed(b).await),
+		(Ok(true), Ok(true))
+	)
 }
 
 /// Output from file copy job

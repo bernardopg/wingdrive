@@ -6,9 +6,9 @@ Archive is WingDrive's data archival system for indexing external data sources b
 
 - **Universal Indexing** - Adapters ingest data from Gmail, Slack, Obsidian, Chrome, Safari, GitHub, Apple Notes, Calendar, Contacts, and more via a script-based protocol
 - **Hybrid Search** - Combines full-text search (SQLite FTS5) with semantic vector search (LanceDB + FastEmbed) merged via Reciprocal Rank Fusion
-- **Safety Screening** - Prompt Guard 2 classifies indexed text for injection attacks before it enters the search index
+- **Safety Screening** - Waits for a classifier. The verdicts, the filter in the search and the mark in lists work, but a stub finds every text safe, so nothing is quarantined today. See [Safety & Trust](#safety--trust)
 - **Schema-Driven Sources** - Each data source is self-contained with its own SQLite database, vector index, and TOML schema
-- **AI-Ready** - Wingbot queries archived data through structured search APIs with built-in safety metadata
+- **AI-Ready** - Planned: Wingbot queries archived data through structured search APIs with built-in safety metadata. No assistant reads sources today
 - **P2P Sync** - Source metadata syncs across devices via library sync
 
 ## Quick Start
@@ -55,7 +55,8 @@ const results = await core.sources.search({
 // Results include both FTS and vector matches
 results.forEach(result => {
   console.log(`${result.title} (score: ${result.score})`);
-  console.log(`Trust: ${result.trust_tier}, Safe: ${result.safety_verdict}`);
+  // Always false until the safety screening has a classifier.
+  console.log(`Flagged: ${result.flagged}`);
 });
 ```
 
@@ -79,9 +80,9 @@ results.forEach(result => {
 │                            │  └─ LanceDB (semantic)      │
 │                            │                             │
 │                            └─ Safety Pipeline            │
-│                               ├─ Prompt Guard 2          │
+│                               ├─ Classifier (planned)    │
 │                               ├─ Trust Tiers             │
-│                               └─ Quarantine              │
+│                               └─ Quarantine (empty)      │
 └─────────────────────────────────────────────────────────┘
 ```
 
@@ -160,6 +161,8 @@ core.sources.delete_record(source_id: Uuid, record_id: string): void
 
 ### Quarantine
 
+Planned. Neither operation exists yet.
+
 ```typescript
 // List quarantined records
 core.sources.quarantine.list(source_id: Uuid): QuarantinedRecord[]
@@ -183,6 +186,8 @@ core.sources.schemas.list(): SchemaInfo[]
 
 ## Safety & Trust
 
+The safety screening has no classifier yet. A stub finds every text safe, so no record is flagged or quarantined today. [Safety Screening of Sources](../../design/safety-screening.md) compares the choices. The parts below that work wait for one of them.
+
 ### Trust Tiers
 
 Sources are assigned trust tiers that determine screening strictness:
@@ -196,11 +201,12 @@ Sources are assigned trust tiers that determine screening strictness:
 ```
 Adapter Sync
     ↓
-Screening (Prompt Guard 2)
+Screening (a stub today: every text is safe)
     ├─ Safe → Continue
-    └─ Flagged → Quarantine
-         ↓
-Classification (optional)
+    ├─ Flagged → Continue, with a warning in the search
+    └─ Quarantined → Kept out of the search
+    ↓
+Classification (planned)
     ↓
 Embedding (FastEmbed)
     ↓
@@ -209,11 +215,14 @@ Searchable
 
 ### Quarantine
 
-Flagged records are:
-- Excluded from search results by default
-- Visible in quarantine UI for review
-- Can be manually released or deleted
-- Never exposed to AI agents
+No record is quarantined today. These parts work and wait for a classifier:
+- A quarantined record is left out of the search
+- It stays in the source's list, with a mark there and in the open item
+
+These parts are planned:
+- A view of everything in quarantine
+- Releasing or deleting a record by hand
+- Leaving quarantined records out of what an AI agent reads
 
 ## Development
 
