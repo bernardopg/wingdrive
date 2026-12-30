@@ -148,6 +148,7 @@
 		"acceptAutomatically": "Accept its files automatically…",
 		"askBeforeAccepting": "Ask before accepting its files",
 		"browse": "Browse files",
+		"access": "What may this device see?",
 		"settings": "Wingdrop settings…",
 		"settingsFailed": "Could not open the settings: {{error}}",
 		"unpairTitle": "Unpair {{name}}?",

@@ -12,6 +12,7 @@ import type {
 } from '@wingdrive/ts-client';
 import {allByRole, button, byText, cleanup, click, fileFixture, run, type, waitFor, waitForText} from './__tests__/harness';
 import {mountApp, wingLayoutFixture} from './__tests__/appHarness';
+import {DEVICES, LIBRARY, libraryAccess, REQUESTS} from './__tests__/accessFixtures';
 import {deviceFixture, locationFixture} from './__tests__/fixtures';
 import {deriveTitleFromPath} from './components/TabManager/deriveTitle';
 import type {Platform} from './contexts/PlatformContext';
@@ -59,6 +60,23 @@ describe('sidebar', () => {
 		await waitForText('The trash is empty.');
 		await click(button('Job Manager'));
 		await waitFor(() => allByRole('button', 'Job Manager').length > 0, 'the job popover');
+	});
+
+	test('what waits for an answer has an entry, also when the sidebar is hidden', async () => {
+		const app = await mountApp({
+			answers: {[LIBRARY]: libraryAccess(), [DEVICES]: [], [REQUESTS]: [], 'query:network.wingdrop.incoming': []}
+		});
+		await waitForText('Waiting for your answer');
+		expect(allByRole('button', 'Waiting for your answer: 1 question')).toHaveLength(1);
+		await click(button('Sidebar'));
+		await waitFor(() => !app.text().includes('Recents'), 'the sidebar to hide');
+		await waitFor(() => allByRole('button', 'Waiting for your answer: 1 question').length === 1, 'the entry in the top bar');
+		await click(button('Waiting for your answer: 1 question'));
+		await waitForText('Who manages “Photos”?');
+		await click(button('Not now'));
+		// The app remembers the sidebar.
+		await click(button('Sidebar'));
+		await waitForText('Recents');
 	});
 
 	test('a location opens its folder in the explorer', async () => {

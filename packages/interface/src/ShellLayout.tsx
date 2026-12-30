@@ -1,3 +1,4 @@
+import {WaitingTopBarEntry} from './components/Access/waiting';
 import {AdapterUpdateNotifier} from './components/AdapterUpdates/AdapterUpdateNotifier';
 import {SourceSyncWatcher} from './components/Sources/SourceSyncWatcher';
 import {SidebarSimple} from '@phosphor-icons/react';
@@ -207,6 +208,7 @@ function ShellLayoutContent() {
 					}
 				/>
 			)}
+			{!sidebarSetting && showTabBar && !isPreviewActive && <WaitingTopBarEntry />}
 			<TopBar
 				sidebarWidth={sidebarWidth}
 				inspectorWidth={inspectorWidth}

@@ -18,7 +18,9 @@ import {useDaemonStatus} from './hooks/useDaemonStatus';
 import {useLiveFileEvents} from './hooks/useLiveFileEvents';
 import {useAppearanceSync} from './hooks/useAppearanceSync';
 import {useTheme} from './hooks/useTheme';
-import {explorerRoutes} from './router';import {WingdropOffers} from './components/Wingdrop/WingdropOffers';
+import {explorerRoutes} from './router';
+import {AccessQuestions} from './components/Access/waiting';
+import {WingdropOffers} from './components/Wingdrop/WingdropOffers';
 
 
 interface ShellProps {
@@ -36,6 +38,7 @@ function ShellWithTabs() {
 		<DndProvider>
 			<ThemeApplier />
 			<WingdropOffers />
+			<AccessQuestions />
 			<TabView />
 		</DndProvider>
 	);

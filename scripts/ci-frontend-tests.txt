@@ -203,3 +203,9 @@ packages/ts-client/src/pairingProblem.test.ts
 packages/interface/src/components/modals/PairingModal.test.tsx
 packages/interface/src/routes/redundancy/protect.test.tsx
 packages/interface/src/hooks/useLibraries.test.tsx
+packages/ts-client/src/libraryAccess.test.ts
+packages/interface/src/components/Access/DeviceAccessDialog.test.tsx
+packages/interface/src/components/Access/ManageLibraryDialog.test.tsx
+packages/interface/src/components/Access/AccessRequestDialog.test.tsx
+packages/interface/src/components/Access/waiting.test.tsx
+packages/interface/src/Settings/pages/LibraryAccessSection.test.tsx

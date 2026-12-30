@@ -48,7 +48,9 @@ mock.module('../../contexts/WingDriveContext', () => ({
 	})
 }));
 
+const actualPlatform = await import('../../contexts/PlatformContext');
 mock.module('../../contexts/PlatformContext', () => ({
+	...actualPlatform,
 	usePlatform: () => ({platform: 'web', openLink: () => {}})
 }));
 

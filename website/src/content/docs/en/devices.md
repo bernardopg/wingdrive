@@ -21,6 +21,7 @@ In the desktop app:
 <ol class="steps">
 <li>On the first device, open the Overview and click <strong>Pair</strong> in the top bar, then <strong>Generate Pairing Code</strong>.</li>
 <li>On the second device, click <strong>Pair → Join with Code</strong> and scan the QR code or type the 12 words. On another network, also paste the Node ID shown under <em>For cross-network pairing</em>.</li>
+<li>Both devices ask <strong>What may this device see?</strong>. Choose an answer on each one. Pairing alone gives no access.</li>
 <li>Both devices show up under <em>Devices</em> in the sidebar. Next, click <strong>Setup Sync</strong> to share the library.</li>
 </ol>
 
@@ -86,6 +87,20 @@ If only one of two devices remembers a pairing, WingDrive marks that device and 
 
 Pairing proves which device is speaking. It gives no access: a paired device sees no library, file or name until you choose what it may see. It can still offer you a Wingdrop.
 
+In the desktop app and in the browser, WingDrive asks at the end of a pairing:
+
+- **Everything. This is my device.** All your libraries, also ones you create later. The device can add, change and delete.
+- **Only what I choose.** You pick the libraries, and **Can view** or **Can edit** for each one.
+- **Nothing, only Wingdrop.** The device sees none of your libraries.
+
+If you close the question, the device gets nothing. To change the answer later, open the menu next to the device in the sidebar and choose **What may this device see?**. Settings > Library shows who may use one library, and has a switch for **Every paired device**.
+
+Two things are easy to get wrong. A device keeps what it already copied after you take its access away. And **Only what I choose** does not take away what **Every paired device** gives.
+
+One computer manages each library, and only that computer changes who may use it. If it breaks, everybody keeps the access they have and nobody can change it. WingDrive cannot hand a library to another computer yet.
+
+On the command line:
+
 ```bash
 wing access list                            # each paired device, and questions that wait
 wing access grant "Laptop" --everything     # every library, also later ones
@@ -95,11 +110,24 @@ wing access revoke "Tablet"                 # nothing, only Wingdrop
 
 A **viewer** reads. An **editor** also adds, changes and deletes. Sharing a library with a device makes it an editor.
 
-After an update from version 3.20 or older, a library that is on several devices waits for two answers. On one computer, run `wing access manage <library> --all` to manage it and confirm the devices that are yours. On each of the others, compare the code and run `wing access accept`. Until then the devices do not sync and do not open files of each other. Nothing is lost, and the changes of that time travel afterwards.
+### After an update from version 3.20 or older
+
+A library that is on several devices waits for two answers. Until then the devices do not sync and do not open files of each other. Nothing is lost, and the changes of that time travel afterwards.
+
+1. Open WingDrive on one computer that you keep and use often. It asks **Who manages “Photos”?**, with the name of the library. Choose **Use this computer**. Then pick the devices that you know, or press **These are all mine**.
+2. Open WingDrive on each of the other devices. It says that the first computer wants to manage the library and shows a number. If the first computer shows the same number, accept.
+
+If you closed a question, you find it under **Waiting for your answer** in the sidebar. A device that is not paired with the first computer has to be paired first.
+
+A server without a screen answers with commands. On the computer that manages the library, run `wing access manage <library> --all`. On each of the others, compare the code and run `wing access accept`.
 
 ## Library sync
 
 Library sync shares the **index**, tags and metadata between paired devices, so every device can browse and search what the others have. File contents stay where they are.
+
+Click **Setup Sync** in the Overview and choose the device. You can share this library, which gives the other device **Can edit**, or join a library that the other device lets you use. If the other device has to ask first, the window says so and goes on after the answer.
+
+On the command line:
 
 ```bash
 wing library sync-setup setup --action share-local   # on the device that has the library

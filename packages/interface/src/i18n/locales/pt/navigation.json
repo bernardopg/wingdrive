@@ -148,6 +148,7 @@
 		"acceptAutomatically": "Aceitar os arquivos dele automaticamente…",
 		"askBeforeAccepting": "Perguntar antes de aceitar os arquivos dele",
 		"browse": "Ver arquivos",
+		"access": "O que este dispositivo pode ver?",
 		"settings": "Configurações do Wingdrop…",
 		"settingsFailed": "Não foi possível abrir as configurações: {{error}}",
 		"unpairTitle": "Desparear {{name}}?",

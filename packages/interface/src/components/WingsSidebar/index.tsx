@@ -39,6 +39,7 @@ import {ActivityFeed} from '../SyncMonitor/components/ActivityFeed';
 import {PeerList} from '../SyncMonitor/components/PeerList';
 import {useSyncCount} from '../SyncMonitor/hooks/useSyncCount';
 import {useSyncMonitor} from '../SyncMonitor/hooks/useSyncMonitor';
+import {WaitingEntry} from '../Access/waiting';
 import {AddGroupButton} from './AddGroupButton';
 import {useWingLayout, useWings} from './hooks/useWings';
 import {SidebarToolbar, type ToolbarAction} from './SidebarToolbar';
@@ -594,6 +595,7 @@ export const WingsSidebar = memo(function WingsSidebar({
 						)}
 					</div>
 
+					<WaitingEntry />
 					<SidebarToolbar actions={toolbar} />
 				</nav>
 			</div>

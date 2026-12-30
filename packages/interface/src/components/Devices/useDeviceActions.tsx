@@ -1,5 +1,6 @@
 import {
 	ArrowsClockwise,
+	Eye,
 	FolderOpen,
 	GearSix,
 	LinkBreak,
@@ -20,6 +21,7 @@ import type {ContextMenuItem} from '../../hooks/useContextMenu';
 import {useTranslation} from '../../i18n';
 import {useWingdrop} from '../../routes/explorer/hooks/useWingdrop';
 import {openSettings} from '../../util/openSettings';
+import {openDeviceAccess} from '../Access/DeviceAccessDialog';
 import {confirmDialog} from '../modals/ConfirmDialog';
 import {usePickFiles} from '../Wingdrop/filesToSend';
 import {useWingdropTrust} from '../Wingdrop/useWingdropTrust';
@@ -27,9 +29,9 @@ import {pairAgain} from './pairAgain';
 import {describeDevice, useDeviceHealth} from './useDeviceHealth';
 
 /**
- * What you can do with another device: send it files, see its files, decide whether its files need
- * your answer, and end the pairing. The sidebar, the overview and the Wingdrop window show the
- * same menu.
+ * What you can do with another device: send it files, see its files, choose what it may see here,
+ * decide whether its files need your answer, and end the pairing. The sidebar, the overview and
+ * the Wingdrop window show the same menu.
  */
 export function useDeviceActions({
 	onBrowse,
@@ -94,7 +96,7 @@ export function useDeviceActions({
 		}
 	};
 
-	const items = (device: Device): ContextMenuItem[] => {
+	const items = (device: Device, from?: HTMLElement): ContextMenuItem[] => {
 		if (device.is_current) return [];
 		const state = stateOf(device);
 		const {needsPairing, isConnected} = state;
@@ -114,6 +116,14 @@ export function useDeviceActions({
 			});
 		}
 		menu.push({icon: FolderOpen, label: t('devices.browse'), onClick: () => onBrowse(device)});
+		if (device.is_paired && !needsPairing) {
+			menu.push({
+				icon: Eye,
+				label: t('devices.access'),
+				// The menu item that opens the dialog is gone when it closes, so the button gets the focus.
+				onClick: () => void openDeviceAccess(device.id, device.name).then(() => from?.focus())
+			});
+		}
 		const peer = peers?.find(({device_id}) => device_id === device.id);
 		if (peer?.auto_accept) {
 			menu.push({
@@ -142,8 +152,8 @@ export function useDeviceActions({
 		return menu;
 	};
 
-	const show = async (device: Device, x: number, y: number) => {
-		const menu = items(device);
+	const show = async (device: Device, x: number, y: number, from?: HTMLElement) => {
+		const menu = items(device, from);
 		if (menu.length === 0) return;
 		const native = (
 			window as {__WINGDRIVE__?: {showContextMenu?(items: ContextMenuItem[], at: {x: number; y: number}): Promise<void>}}
@@ -165,7 +175,7 @@ export function useDeviceActions({
 		onMenuButton: (device: Device) => (event: MouseEvent<HTMLElement>) => {
 			event.stopPropagation();
 			const {left, bottom} = event.currentTarget.getBoundingClientRect();
-			void show(device, left, bottom);
+			void show(device, left, bottom, event.currentTarget);
 		}
 	};
 }
