@@ -58,6 +58,15 @@ describe("pairing panel", () => {
 		expect(useAccessStore.getState().quiet).toEqual([]);
 	});
 
+	test("follows the session of its own code, and not one that was left behind", async () => {
+		mutations.set("network.pair.generate", { data: { code, qr_json: qr, session_id: "own" } });
+		const left = { id: "left", state: "WaitingForConnection", remote_device_id: null };
+		queries.set("network.pair.status", { data: { sessions: [left, { id: "own", state: "Completed", remote_device_id: "desk" }] } });
+		await screen.render(<PairingPanel isOpen onClose={close} />);
+		expect(screen.text()).toContain("Pairing successful!");
+		expect(asked()).toEqual(["desk"]);
+	});
+
 	test("trims the optional node ID on manual submission and displays a failed join", async () => {
 		await screen.render(<PairingPanel isOpen initialMode="join" onClose={close} />);
 		expect(screen.button("Join").getAttribute("aria-disabled")).toBe("true");

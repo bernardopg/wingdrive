@@ -60,7 +60,12 @@ export function PairingPanel({
     return () => shown.remove();
   }, [isOpen, mode]);
 
-  const currentSession = pairingStatus?.sessions?.[0];
+  // The core lists sessions in no fixed order, also one of a code that was left behind. Following
+  // another one kept the panel on "Waiting for device" after its own code was used.
+  const ownSession = generatePairing.data?.session_id;
+  const currentSession = ownSession
+    ? pairingStatus?.sessions.find((session) => session.id === ownSession)
+    : pairingStatus?.sessions?.[0];
 
   const handleGenerate = () => {
     generatePairing.mutate({});
