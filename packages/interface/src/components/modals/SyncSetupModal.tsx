@@ -5,15 +5,21 @@ import {
   CheckCircle,
   CircleNotch,
   DeviceMobile,
+  HourglassMedium,
   Share,
   SignIn,
 } from "@phosphor-icons/react";
-import type {
-  LibrarySyncAction,
-  PairedDeviceInfo,
-  RemoteLibraryInfo,
+import {
+  accessProblem,
+  needsManager,
+  type LibrarySyncAction,
+  type PairedDeviceInfo,
+  type RemoteLibraryInfo,
 } from "@wingdrive/ts-client";
 import { Button, Dialog, dialogManager, useDialog } from "@wingdrive/primitives";
+import { openManageLibrary } from "../Access/ManageLibraryDialog";
+import { DIALOG_CLASS, Note, problemText } from "../Access/parts";
+import { useLibraryAccess } from "../Access/useAccess";
 import { useCoreQuery, useCoreMutation, useWingDriveClient } from "../../contexts/WingDriveContext";
 import { useTranslation } from "../../i18n";
 import {uiLocale} from "../../i18n";
@@ -67,6 +73,12 @@ function SyncSetupDialog(props: SyncSetupDialogProps) {
     },
     {
       enabled: selectedDevice !== null,
+      // The other device asks its user when it gets this question, and nothing tells this one
+      // about the answer. So an empty list is read again while it is on the screen.
+      refetchInterval: (query) =>
+        step === "choose-action" && query.state.data?.isOnline && query.state.data.libraries.length === 0
+          ? 5000
+          : false,
     },
   );
 
@@ -79,6 +91,19 @@ function SyncSetupDialog(props: SyncSetupDialogProps) {
   });
 
   const form = useForm();
+  const problem = syncSetupMutation.error ? accessProblem(syncSetupMutation.error) : null;
+  const isWaiting = step === "executing" && selectedAction === "share" && problem?.kind === "waiting";
+  // Who has the library, for what sharing it means and for the end of an open question there.
+  const access = useLibraryAccess(currentLibraryId ?? "", {
+    enabled: !!currentLibraryId,
+    refetchInterval: isWaiting ? 5000 : false,
+  }).data;
+  const hasArrived = !!access?.devices.some((device) => device.device_id === selectedDevice?.id && device.role);
+  const libraryName = access?.library_name ?? "";
+  const nameManager = () => {
+    dialogManager.setState(props.id, { open: false });
+    if (currentLibraryId) void openManageLibrary(currentLibraryId, libraryName);
+  };
 
   const handleDeviceSelect = (device: PairedDeviceInfo) => {
     setSelectedDevice(device);
@@ -115,12 +140,10 @@ function SyncSetupDialog(props: SyncSetupDialogProps) {
     const currentLibrary = coreStatus?.libraries.find(
       (lib) => lib.id === currentLibraryId,
     );
-    const libraryName = currentLibrary?.name || t("createLibrary.namePlaceholder");
-
     if (selectedAction === "share") {
       action = {
         type: "shareLocalLibrary",
-        libraryName,
+        libraryName: currentLibrary?.name || t("createLibrary.namePlaceholder"),
       };
     } else if (selectedAction === "join" && selectedRemoteLibrary) {
       action = {
@@ -141,8 +164,6 @@ function SyncSetupDialog(props: SyncSetupDialogProps) {
       action,
       leaderDeviceId: currentDeviceId, // Deprecated but required
     };
-
-    console.log({ data });
 
     // Execute sync setup
     syncSetupMutation.mutate(data);
@@ -177,6 +198,7 @@ function SyncSetupDialog(props: SyncSetupDialogProps) {
             device={selectedDevice!}
             action={selectedAction!}
             remoteLibrary={selectedRemoteLibrary}
+            startsToManage={!!access && !access.manager_name && !needsManager(access)}
             onBack={() => setStep("choose-action")}
             onConfirm={handleConfirm}
           />
@@ -186,7 +208,11 @@ function SyncSetupDialog(props: SyncSetupDialogProps) {
         return (
           <ExecutingStep
             isLoading={syncSetupMutation.isPending}
-            error={syncSetupMutation.error?.message}
+            problem={isWaiting && hasArrived ? null : problem}
+            device={selectedDevice!}
+            isJoining={selectedAction === "join"}
+            onNameManager={nameManager}
+            onClose={() => dialogManager.setState(props.id, { open: false })}
           />
         );
     }
@@ -201,8 +227,9 @@ function SyncSetupDialog(props: SyncSetupDialogProps) {
       icon={<ArrowsClockwise />}
       cancelBtn
       hideButtons
+      formClassName={DIALOG_CLASS}
     >
-      <div className="min-h-[400px]">{renderContent()}</div>
+      <div className="min-h-[min(400px,55dvh)]">{renderContent()}</div>
     </Dialog>
   );
 }
@@ -387,8 +414,11 @@ function ChooseActionStep({
           </div>
         ) : (
           <div className="rounded-lg border border-app-line bg-app-box p-4">
-            <p className="text-sm text-ink-faint">
+            <p className="text-sm text-ink">
               {t("syncSetup.noLibraries", { name: device.name })}
+            </p>
+            <p role="status" className="mt-1 text-sm text-ink-dull">
+              {t("syncSetup.noLibrariesHint", { name: device.name })}
             </p>
           </div>
         )}
@@ -408,6 +438,8 @@ interface ConfirmStepProps {
   device: PairedDeviceInfo;
   action: "share" | "join";
   remoteLibrary: RemoteLibraryInfo | null;
+  /** Sharing makes this computer the manager of the library */
+  startsToManage: boolean;
   onBack: () => void;
   onConfirm: () => void;
 }
@@ -416,6 +448,7 @@ function ConfirmStep({
   device,
   action,
   remoteLibrary,
+  startsToManage,
   onBack,
   onConfirm,
 }: ConfirmStepProps) {
@@ -435,6 +468,12 @@ function ConfirmStep({
               {action === "share" ? t("syncSetup.shareLibrary") : t("syncSetup.joinRemoteLibrary")}
             </span>
           </div>
+          {action === "share" && (
+            <div className="flex justify-between">
+              <span className="text-ink-dull">{t("syncSetup.gives")}</span>
+              <span className="font-medium text-ink">{t("access.roles.editor")}</span>
+            </div>
+          )}
           {action === "join" && remoteLibrary && (
             <div className="flex justify-between">
               <span className="text-ink-dull">{t("syncSetup.remoteLibrary")}</span>
@@ -451,6 +490,13 @@ function ConfirmStep({
             : t("syncSetup.joinDescription")}
         </p>
       </div>
+      {action === "share" && <Note>{t("syncSetup.givesHint", { name: device.name })}</Note>}
+      {action === "share" && startsToManage && (
+        <Note tone="warning">
+          <p>{t("access.library.managerAlone")}</p>
+          <p>{t("access.manageBreaks")}</p>
+        </Note>
+      )}
 
       <div className="flex gap-2">
         <Button variant="outline" onClick={onBack} className="flex-1">
@@ -467,11 +513,20 @@ function ConfirmStep({
 // Step 4: Executing
 interface ExecutingStepProps {
   isLoading: boolean;
-  error?: string;
+  problem: ReturnType<typeof accessProblem> | null;
+  device: PairedDeviceInfo;
+  isJoining: boolean;
+  onNameManager: () => void;
+  onClose: () => void;
 }
 
-function ExecutingStep({ isLoading, error }: ExecutingStepProps) {
+function ExecutingStep({ isLoading, problem, device, isJoining, onNameManager, onClose }: ExecutingStepProps) {
   const { t } = useTranslation("dialogs");
+  const close = (
+    <Button variant="outline" onClick={onClose}>
+      {t("access.close")}
+    </Button>
+  );
   if (isLoading) {
     return (
       <div className="flex h-full flex-col items-center justify-center space-y-4">
@@ -481,13 +536,38 @@ function ExecutingStep({ isLoading, error }: ExecutingStepProps) {
     );
   }
 
-  if (error) {
+  if (problem?.kind === "waiting") {
     return (
-      <div className="flex h-full flex-col items-center justify-center space-y-4">
-        <div className="text-status-error">
-          <p className="font-medium">{t("syncSetup.failed")}</p>
-          <p className="text-sm">{error}</p>
+      <div role="status" className="flex h-full flex-col items-center justify-center space-y-4 text-center">
+        <HourglassMedium size={48} className="text-symbol" aria-hidden="true" />
+        <div>
+          <p className="font-medium text-ink">{t("syncSetup.waitingTitle", { name: device.name })}</p>
+          <p className="text-sm text-ink-dull">{t("syncSetup.waitingBody", { name: device.name })}</p>
         </div>
+        {close}
+      </div>
+    );
+  }
+
+  if (problem) {
+    return (
+      <div role="alert" className="flex h-full flex-col items-center justify-center space-y-4 text-center">
+        <div>
+          <p className="font-medium text-status-error">{t("syncSetup.failed")}</p>
+          <p className="text-sm text-ink">
+            {problem.kind === "not_let_in"
+              ? t(isJoining ? "syncSetup.noLibrariesHint" : "syncSetup.notLetIn", { name: device.name })
+              : problem.kind === "other"
+                ? problem.text
+                : problemText(problem, t)}
+          </p>
+        </div>
+        {problem.kind === "no_manager_yet" && (
+          <Button variant="accent" onClick={onNameManager}>
+            {t("access.chooseManager")}
+          </Button>
+        )}
+        {close}
       </div>
     );
   }
@@ -499,6 +579,7 @@ function ExecutingStep({ isLoading, error }: ExecutingStepProps) {
         <p className="font-medium text-ink">{t("syncSetup.complete")}</p>
         <p className="text-sm text-ink-dull">{t("syncSetup.syncing")}</p>
       </div>
+      {close}
     </div>
   );
 }
