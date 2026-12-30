@@ -80,7 +80,83 @@ impl ResourceWatermarkStore {
 		.await
 		.map_err(|e| WatermarkError::QueryError(e.to_string()))?;
 
+		// Up to when a catch-up has fetched everything. The watermark cannot say that: it
+		// also moves with a change that came live, which can be newer than one that is missing.
+		conn.execute_raw(Statement::from_string(
+			DbBackend::Sqlite,
+			r#"
+			CREATE TABLE IF NOT EXISTS device_resource_progress (
+				device_uuid TEXT NOT NULL,
+				peer_device_uuid TEXT NOT NULL,
+				resource_type TEXT NOT NULL,
+				fetched_until TEXT NOT NULL,
+				PRIMARY KEY (device_uuid, peer_device_uuid, resource_type)
+			)
+			"#
+			.to_string(),
+		))
+		.await
+		.map_err(|e| WatermarkError::QueryError(e.to_string()))?;
+
 		Ok(())
+	}
+
+	/// The time up to which this device has everything of a resource type from a peer
+	///
+	/// `None` until the first catch-up of this version, which therefore starts over.
+	pub async fn fetched_until<C: ConnectionTrait>(
+		&self,
+		conn: &C,
+		peer_device_uuid: Uuid,
+		resource_type: &str,
+	) -> Result<Option<crate::timestamp::Timestamp>, WatermarkError> {
+		let row = conn
+			.query_one_raw(Statement::from_sql_and_values(
+				DbBackend::Sqlite,
+				"SELECT fetched_until FROM device_resource_progress
+				WHERE device_uuid = ? AND peer_device_uuid = ? AND resource_type = ?",
+				[
+					self.device_uuid.to_string().into(),
+					peer_device_uuid.to_string().into(),
+					resource_type.into(),
+				],
+			))
+			.await
+			.map_err(|e| WatermarkError::QueryError(e.to_string()))?;
+		let Some(row) = row else { return Ok(None) };
+		let until: String = row
+			.try_get("", "fetched_until")
+			.map_err(|e| WatermarkError::QueryError(e.to_string()))?;
+		crate::timestamp::Timestamp::parse_from_rfc3339(&until)
+			.map(Some)
+			.map_err(|e| WatermarkError::ParseError(e.to_string()))
+	}
+
+	/// Moves [`Self::fetched_until`] forward. An earlier time changes nothing.
+	pub async fn set_fetched_until<C: ConnectionTrait>(
+		&self,
+		conn: &C,
+		peer_device_uuid: Uuid,
+		resource_type: &str,
+		until: crate::timestamp::Timestamp,
+	) -> Result<(), WatermarkError> {
+		conn.execute_raw(Statement::from_sql_and_values(
+			DbBackend::Sqlite,
+			"INSERT INTO device_resource_progress
+			(device_uuid, peer_device_uuid, resource_type, fetched_until) VALUES (?, ?, ?, ?)
+			ON CONFLICT (device_uuid, peer_device_uuid, resource_type)
+			DO UPDATE SET fetched_until = excluded.fetched_until
+			WHERE excluded.fetched_until > device_resource_progress.fetched_until",
+			[
+				self.device_uuid.to_string().into(),
+				peer_device_uuid.to_string().into(),
+				resource_type.into(),
+				until.to_rfc3339().into(),
+			],
+		))
+		.await
+		.map(|_| ())
+		.map_err(|e| WatermarkError::QueryError(e.to_string()))
 	}
 
 	/// Get watermark for a specific resource type from a peer
@@ -333,19 +409,18 @@ impl ResourceWatermarkStore {
 			.await
 			.map_err(|e| WatermarkError::QueryError(e.to_string()))?;
 
-		conn.execute_raw(Statement::from_sql_and_values(
-			DbBackend::Sqlite,
-			r#"
-			DELETE FROM device_state_reconciliations
-			WHERE device_uuid = ? AND peer_device_uuid = ?
-			"#,
-			vec![
-				self.device_uuid.to_string().into(),
-				peer_device_uuid.to_string().into(),
-			],
-		))
-		.await
-		.map_err(|e| WatermarkError::QueryError(e.to_string()))?;
+		for table in ["device_state_reconciliations", "device_resource_progress"] {
+			conn.execute_raw(Statement::from_sql_and_values(
+				DbBackend::Sqlite,
+				format!("DELETE FROM {table} WHERE device_uuid = ? AND peer_device_uuid = ?"),
+				[
+					self.device_uuid.to_string().into(),
+					peer_device_uuid.to_string().into(),
+				],
+			))
+			.await
+			.map_err(|e| WatermarkError::QueryError(e.to_string()))?;
+		}
 
 		Ok(result.rows_affected() as usize)
 	}

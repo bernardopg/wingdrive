@@ -215,7 +215,7 @@ async fn broadcast_state_change_reaches_bob_and_waits_during_backfill() -> Resul
 }
 
 #[tokio::test]
-async fn watermark_exchange_catches_up_on_missed_changes() -> Result<()> {
+async fn a_device_catches_up_on_missed_changes_when_it_reconnects() -> Result<()> {
 	let harness = TwoDeviceHarnessBuilder::new("sync_peer_watermarks")
 		.await?
 		.build()
@@ -255,14 +255,13 @@ async fn watermark_exchange_catches_up_on_missed_changes() -> Result<()> {
 		.unblock_device(harness.device_alice_id)
 		.await;
 
-	// Bob reconnects and compares watermarks; Alice's are newer, so Bob catches up.
 	let bob_sync = harness
 		.library_bob
 		.sync_service()
 		.ok_or_else(|| anyhow!("bob has no sync service"))?;
 	bob_sync
-		.peer_sync()
-		.exchange_watermarks_and_catchup(harness.device_alice_id)
+		.backfill_manager()
+		.catch_up_from_peer(harness.device_alice_id, None)
 		.await?;
 
 	let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
@@ -530,7 +529,7 @@ where
 }
 
 #[tokio::test]
-async fn connection_events_track_peers_and_start_a_watermark_exchange() -> Result<()> {
+async fn connection_events_track_peers() -> Result<()> {
 	let harness = TwoDeviceHarnessBuilder::new("sync_peer_connection_events")
 		.await?
 		.build()
@@ -560,21 +559,6 @@ async fn connection_events_track_peers_and_start_a_watermark_exchange() -> Resul
 		device_id: alice,
 		node_id,
 	})?;
-	wait_until("the watermark exchange request", || async {
-		Ok(!transport.sent_to(alice).is_empty())
-	})
-	.await?;
-	match &transport.sent_to(alice)[0] {
-		SyncMessage::WatermarkExchangeRequest {
-			library_id,
-			device_id,
-			..
-		} => {
-			assert_eq!(*library_id, harness.library_bob.id());
-			assert_eq!(*device_id, harness.device_bob_id);
-		}
-		other => panic!("expected a watermark exchange request, got {other:?}"),
-	}
 	wait_until("alice marked online", || {
 		is_online(&harness.library_bob, alice)
 	})
@@ -589,8 +573,6 @@ async fn connection_events_track_peers_and_start_a_watermark_exchange() -> Resul
 	})
 	.await?;
 
-	// A peer that refuses the exchange is still marked online.
-	transport.failing.lock().unwrap().insert(alice);
 	send(NetworkEvent::ConnectionEstablished {
 		device_id: alice,
 		node_id,
@@ -599,7 +581,8 @@ async fn connection_events_track_peers_and_start_a_watermark_exchange() -> Resul
 		is_online(&harness.library_bob, alice)
 	})
 	.await?;
-	assert_eq!(transport.sent_to(alice).len(), 1);
+	// The sync loop catches up with her, and an event sends nothing by itself.
+	assert!(transport.sent_to(alice).is_empty());
 
 	peer.stop().await?;
 	peer.stop().await?;
@@ -712,7 +695,7 @@ async fn broadcasts_skip_unreachable_and_failing_partners() -> Result<()> {
 }
 
 #[tokio::test]
-async fn watermark_responses_request_what_this_device_is_missing() -> Result<()> {
+async fn watermarks_are_kept_for_each_peer_and_model() -> Result<()> {
 	let harness = TwoDeviceHarnessBuilder::new("sync_peer_watermark_responses")
 		.await?
 		.build()
@@ -729,19 +712,6 @@ async fn watermark_responses_request_what_this_device_is_missing() -> Result<()>
 
 	let peer_clock =
 		wing_core::infra::sync::HLC::now(alice, &wing_core::infra::sync::SystemTimeSource);
-	// The peer has shared changes and state we never saw. The catch-up fetches both, so
-	// without a backfill manager it is skipped instead of failing.
-	peer.on_watermark_exchange_response(
-		alice,
-		Some(wing_core::timestamp::Timestamp::now()),
-		Some(peer_clock),
-		true,
-		true,
-	)
-	.await?;
-	assert!(transport.sent_to(alice).is_empty());
-
-	// Once our watermarks are ahead, nothing is requested.
 	let later = wing_core::timestamp::Timestamp::now() + ::time::Duration::hours(1);
 	peer.update_resource_watermark(alice, "location", later)
 		.await?;
@@ -765,26 +735,11 @@ async fn watermark_responses_request_what_this_device_is_missing() -> Result<()>
 		Some(later.timestamp())
 	);
 
-	peer.on_watermark_exchange_response(
-		alice,
-		Some(wing_core::timestamp::Timestamp::now()),
-		Some(peer_clock),
-		false,
-		false,
-	)
-	.await?;
+	// A pass that received nothing moves none of them.
 	peer.set_initial_watermarks(alice, Some("checkpoint".into()), None)
 		.await?;
+	assert_eq!(peer.get_watermarks().await, (state, shared));
 	assert!(transport.sent_to(alice).is_empty());
-
-	// Starting an exchange sends our watermarks; a refused send is an error.
-	peer.exchange_watermarks_and_catchup(alice).await?;
-	assert!(matches!(
-		transport.sent_to(alice).last(),
-		Some(SyncMessage::WatermarkExchangeRequest { my_shared_watermark: Some(hlc), .. }) if *hlc == peer_clock
-	));
-	transport.failing.lock().unwrap().insert(alice);
-	assert!(peer.exchange_watermarks_and_catchup(alice).await.is_err());
 	Ok(())
 }
 
@@ -1028,6 +983,7 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 				deleted_uuids: vec![],
 				checkpoint: None,
 				has_more: false,
+				left_out: vec![],
 			},
 		)
 		.await?;
@@ -1040,8 +996,9 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 				current_state: None,
 				has_more: false,
 				position: None,
+				state: None,
 				deleted: vec![],
-				start_over: false,
+				left_out: vec![],
 			},
 		)
 		.await?;
@@ -1070,14 +1027,16 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 	let locations = alice_sync
 		.peer_sync()
 		.get_device_state(vec!["location".into()], Some(alice), None, None, 10)
-		.await?;
+		.await?
+		.records;
 	let location = locations
 		.first()
 		.ok_or_else(|| anyhow!("alice has no location"))?;
 	let entries = alice_sync
 		.peer_sync()
 		.get_device_state(vec!["entry".into()], Some(alice), None, None, 100)
-		.await?;
+		.await?
+		.records;
 	assert!(entries.len() >= 4, "root folder and three files");
 	assert!(handler
 		.handle_sync_message(
@@ -1192,7 +1151,7 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 		anyhow::bail!("no answer to an incremental request");
 	};
 	assert!(!has_more);
-	assert!(checkpoint.is_none());
+	assert!(checkpoint.is_some(), "a last page says where it ends");
 	assert!(restarted.len() >= 4);
 	let Some(SyncMessage::StateResponse { device_id, .. }) = handler
 		.handle_sync_message(
@@ -1341,7 +1300,8 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 		anyhow::bail!("no answer to an incremental shared request");
 	};
 	assert!(entries.is_empty() && current_state.is_none() && !has_more);
-	assert!(handler
+	// A request that cannot be answered gets the reason, so that Alice need not guess.
+	let refused = handler
 		.handle_sync_message(
 			alice,
 			SyncMessage::SharedChangeRequest {
@@ -1351,8 +1311,11 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 				cursor: None,
 			},
 		)
-		.await
-		.is_err());
+		.await?;
+	assert!(
+		matches!(&refused, Some(SyncMessage::Error { message, .. }) if message.contains("limit")),
+		"{refused:?}"
+	);
 
 	// Acknowledgements and responses without a waiting request are accepted.
 	handler
@@ -1374,6 +1337,7 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 			deleted_uuids: vec![],
 			checkpoint: None,
 			has_more: false,
+			left_out: vec![],
 		},
 		SyncMessage::SharedChangeResponse {
 			library_id,
@@ -1381,8 +1345,9 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 			current_state: None,
 			has_more: false,
 			position: None,
+			state: None,
 			deleted: vec![],
-			start_over: false,
+			left_out: vec![],
 		},
 		SyncMessage::EventLogResponse {
 			library_id,
@@ -1397,59 +1362,17 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 		assert!(handler.handle_sync_message(alice, message).await?.is_none());
 	}
 
-	// Watermark exchange: Bob tells Alice whether she is behind.
-	let exchange = |state, shared| SyncMessage::WatermarkExchangeRequest {
+	// A device on 3.20 sends this when it connects, and reads no answer.
+	let exchange = SyncMessage::WatermarkExchangeRequest {
 		library_id,
 		device_id: alice,
-		my_state_watermark: state,
-		my_shared_watermark: shared,
+		my_state_watermark: None,
+		my_shared_watermark: None,
 	};
-	let Some(SyncMessage::WatermarkExchangeResponse {
-		device_id,
-		needs_state_catchup,
-		needs_shared_catchup,
-		state_watermark,
-		shared_watermark,
-		..
-	}) = handler
-		.handle_sync_message(alice, exchange(None, None))
+	assert!(handler
+		.handle_sync_message(alice, exchange)
 		.await?
-	else {
-		anyhow::bail!("no answer to a watermark exchange");
-	};
-	assert_eq!(device_id, bob);
-	assert_eq!(needs_state_catchup, state_watermark.is_some());
-	assert_eq!(needs_shared_catchup, shared_watermark.is_some());
-	let far_future = wing_core::timestamp::Timestamp::now() + ::time::Duration::days(365);
-	let future_clock = wing_core::infra::sync::HLC {
-		timestamp: far_future.timestamp_millis() as u64,
-		counter: 0,
-		device_id: alice,
-	};
-	let Some(SyncMessage::WatermarkExchangeResponse {
-		needs_state_catchup,
-		needs_shared_catchup,
-		..
-	}) = handler
-		.handle_sync_message(alice, exchange(Some(far_future), Some(future_clock)))
-		.await?
-	else {
-		anyhow::bail!("no answer to a watermark exchange");
-	};
-	assert!(!needs_state_catchup && !needs_shared_catchup);
-	handler
-		.handle_sync_message(
-			alice,
-			SyncMessage::WatermarkExchangeResponse {
-				library_id,
-				device_id: alice,
-				state_watermark: None,
-				shared_watermark: None,
-				needs_state_catchup: false,
-				needs_shared_catchup: false,
-			},
-		)
-		.await?;
+		.is_none());
 
 	let Some(SyncMessage::EventLogResponse {
 		responding_device, ..

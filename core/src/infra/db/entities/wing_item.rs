@@ -130,69 +130,6 @@ impl Syncable for Model {
 		Ok(records.into_iter().map(|r| (r.id, r.uuid)).collect())
 	}
 
-	async fn query_for_sync(
-		_device_id: Option<Uuid>,
-		since: Option<crate::timestamp::Timestamp>,
-		cursor: Option<(crate::timestamp::Timestamp, Uuid)>,
-		batch_size: usize,
-		db: &DatabaseConnection,
-	) -> Result<Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)>, sea_orm::DbErr> {
-		use crate::infra::sync::Syncable;
-		use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
-
-		let mut query = Entity::find();
-
-		if let Some(since_time) = since {
-			query = query.filter(Column::CreatedAt.gte(since_time));
-		}
-
-		if let Some((cursor_ts, cursor_uuid)) = cursor {
-			query = query.filter(
-				Condition::any().add(Column::CreatedAt.gt(cursor_ts)).add(
-					Condition::all()
-						.add(Column::CreatedAt.eq(cursor_ts))
-						.add(Column::Uuid.gt(cursor_uuid)),
-				),
-			);
-		}
-
-		query = query
-			.order_by_asc(Column::CreatedAt)
-			.order_by_asc(Column::Uuid)
-			.limit(batch_size as u64);
-
-		let results = query.all(db).await?;
-
-		let mut sync_results = Vec::new();
-		'rows: for item in results {
-			let mut json = match item.to_sync_json() {
-				Ok(j) => j,
-				Err(e) => {
-					tracing::error!("Failed to serialize wing_item {}: {}", item.uuid, e);
-					continue;
-				}
-			};
-
-			// Convert FK integer IDs to UUIDs
-			for fk in <Model as Syncable>::foreign_key_mappings() {
-				if let Err(e) =
-					crate::infra::sync::fk_mapper::convert_fk_to_uuid(&mut json, &fk, db).await
-				{
-					tracing::warn!(
-						error = %e,
-						uuid = %item.uuid,
-						"Failed to convert FK to UUID for wing_item"
-					);
-					continue 'rows;
-				}
-			}
-
-			sync_results.push((item.uuid, json, item.created_at));
-		}
-
-		Ok(sync_results)
-	}
-
 	async fn apply_shared_change(
 		entry: crate::infra::sync::SharedChangeEntry,
 		db: &DatabaseConnection,

@@ -116,49 +116,6 @@ impl Syncable for Model {
 		Ok(records.into_iter().map(|r| (r.id, r.uuid)).collect())
 	}
 
-	async fn query_for_sync(
-		_device_id: Option<Uuid>,
-		since: Option<crate::timestamp::Timestamp>,
-		cursor: Option<(crate::timestamp::Timestamp, Uuid)>,
-		batch_size: usize,
-		db: &DatabaseConnection,
-	) -> Result<Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)>, sea_orm::DbErr> {
-		use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
-
-		let mut query = Entity::find();
-
-		if let Some(since_time) = since {
-			query = query.filter(Column::CreatedAt.gte(since_time));
-		}
-
-		// Cursor-based pagination with tie-breaker
-		if let Some((cursor_ts, cursor_uuid)) = cursor {
-			query = query.filter(
-				Condition::any().add(Column::CreatedAt.gt(cursor_ts)).add(
-					Condition::all()
-						.add(Column::CreatedAt.eq(cursor_ts))
-						.add(Column::Uuid.gt(cursor_uuid)),
-				),
-			);
-		}
-
-		query = query
-			.order_by_asc(Column::CreatedAt)
-			.order_by_asc(Column::Uuid)
-			.limit(batch_size as u64);
-
-		let results = query.all(db).await?;
-
-		let mut sync_results = Vec::new();
-		for mime in results {
-			let json = serde_json::to_value(&mime)
-				.map_err(|e| sea_orm::DbErr::Custom(format!("Serialization error: {}", e)))?;
-			sync_results.push((mime.uuid, json, mime.created_at));
-		}
-
-		Ok(sync_results)
-	}
-
 	async fn apply_shared_change(
 		entry: SharedChangeEntry,
 		db: &DatabaseConnection,

@@ -124,42 +124,6 @@ impl crate::infra::sync::Syncable for Model {
 		Ok(records.into_iter().map(|r| (r.id, r.uuid)).collect())
 	}
 
-	/// Query devices for sync backfill (shared resources)
-	/// Returns ALL devices in library, not filtered by device_id
-	async fn query_for_sync(
-		_device_id: Option<Uuid>,
-		since: Option<crate::timestamp::Timestamp>,
-		_cursor: Option<(crate::timestamp::Timestamp, Uuid)>,
-		batch_size: usize,
-		db: &DatabaseConnection,
-	) -> Result<Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)>, sea_orm::DbErr> {
-		use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
-
-		let mut query = Entity::find();
-
-		// Filter by timestamp if specified (for incremental sync)
-		if let Some(since_time) = since {
-			query = query.filter(Column::UpdatedAt.gte(since_time));
-		}
-
-		// Apply batch limit
-		query = query.limit(batch_size as u64);
-
-		let results = query.all(db).await?;
-
-		// Convert to sync format
-		Ok(results
-			.into_iter()
-			.filter_map(|device| match device.to_sync_json() {
-				Ok(json) => Some((device.uuid, json, device.updated_at)),
-				Err(e) => {
-					tracing::warn!(error = %e, "Failed to serialize device for sync");
-					None
-				}
-			})
-			.collect())
-	}
-
 	/// Apply shared change with HLC-based conflict resolution
 	///
 	/// Slug changes propagate between devices, but the slug column is UNIQUE, so an

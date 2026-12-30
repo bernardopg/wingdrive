@@ -18,7 +18,7 @@ use wing_core::infra::{
 		migration::Migrator,
 		Database,
 	},
-	sync::{ChangeType, SharedChangeEntry, Syncable, HLC},
+	sync::{registry, ChangeType, SharedChangeEntry, SharedRows, Syncable, HLC},
 };
 
 #[path = "database_migration/hierarchy.rs"]
@@ -536,5 +536,25 @@ fn shared_change<M: Syncable>(
 		record_uuid: uuid,
 		change_type,
 		data,
+	}
+}
+
+/// The rows of a shared model as a new device gets them, `limit` at a time.
+async fn shared_state<M: Syncable>(conn: &DatabaseConnection, limit: usize) -> SharedRows {
+	let conn = std::sync::Arc::new(conn.clone());
+	let (mut state, mut after) = (SharedRows::default(), None);
+	loop {
+		let uuids = registry::shared_uuids(M::SYNC_MODEL, after, limit, conn.clone()).await;
+		let uuids = uuids.unwrap();
+		assert!(uuids.len() <= limit);
+		let Some(last) = uuids.last().copied() else {
+			return state;
+		};
+		let page = registry::shared_rows(M::SYNC_MODEL, after, last, conn.clone()).await;
+		let page = page.unwrap();
+		assert_eq!(page.rows.len() + page.left_out.len(), uuids.len());
+		state.rows.extend(page.rows);
+		state.left_out.extend(page.left_out);
+		after = Some(last);
 	}
 }

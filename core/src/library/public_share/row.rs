@@ -167,44 +167,6 @@ impl Syncable for Model {
 		Some(&["id", "announced"])
 	}
 
-	async fn query_for_sync(
-		_device_id: Option<Uuid>,
-		since: Option<Timestamp>,
-		cursor: Option<(Timestamp, Uuid)>,
-		batch_size: usize,
-		db: &DatabaseConnection,
-	) -> Result<Vec<(Uuid, serde_json::Value, Timestamp)>, DbErr> {
-		use sea_orm::{Condition, QueryOrder, QuerySelect};
-
-		let mut query = Entity::find();
-		if let Some(since) = since {
-			query = query.filter(Column::UpdatedAt.gte(since));
-		}
-		if let Some((at, uuid)) = cursor {
-			query = query.filter(
-				Condition::any().add(Column::UpdatedAt.gt(at)).add(
-					Condition::all()
-						.add(Column::UpdatedAt.eq(at))
-						.add(Column::Uuid.gt(uuid)),
-				),
-			);
-		}
-		query
-			.order_by_asc(Column::UpdatedAt)
-			.order_by_asc(Column::Uuid)
-			.limit(batch_size as u64)
-			.all(db)
-			.await?
-			.into_iter()
-			.map(|row| {
-				let data = row
-					.to_sync_json()
-					.map_err(|error| DbErr::Custom(error.to_string()))?;
-				Ok((row.uuid, data, row.updated_at))
-			})
-			.collect()
-	}
-
 	async fn apply_shared_change(
 		entry: SharedChangeEntry,
 		db: &DatabaseConnection,

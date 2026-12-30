@@ -282,9 +282,11 @@ async fn locations_can_arrive_before_their_entries() -> Result<()> {
 	}
 	let alice = harness.library_alice.db().conn();
 	let owner = Some(harness.device_alice_id);
-	let mut locations = location::Model::query_for_sync(owner, None, None, 100, alice).await?;
+	let locations = location::Model::query_for_sync(owner, None, None, 100, alice).await?;
+	let mut locations = locations.records;
 	locations.sort_by_key(|(uuid, _, _)| *uuid != inner);
-	let mut entries = entry::Model::query_for_sync(owner, None, None, 100, alice).await?;
+	let entries = entry::Model::query_for_sync(owner, None, None, 100, alice).await?;
+	let mut entries = entries.records;
 	// Children first, so that every entry waits for its parent too.
 	entries.sort_by_key(|(uuid, _, _)| std::cmp::Reverse(expected[uuid].2));
 

@@ -8,16 +8,23 @@
 //! 5. Transition to ready
 
 use super::{
+	dependency::extract_missing_dependency_uuid,
+	full_state::Direction,
 	metrics::SyncMetricsCollector,
 	peer::{PeerSync, StateRow},
 	protocol_handler::LogSyncHandler,
-	state::{select_backfill_peer, BackfillCheckpoint, DeviceSyncState, PeerInfo},
+	state::{
+		select_backfill_peer, BackfillCheckpoint, DeviceSyncState, PeerInfo, StateChangeMessage,
+	},
 };
 use crate::{
 	infra::sync::{
-		ChangeType, DeletedRecord, LogCursor, PeerWatermarkStore, SharedChangeEntry, HLC,
+		registry, ChangeType, DeletedRecord, LogCursor, PeerWatermarkStore, SharedChangeEntry, HLC,
 	},
-	service::network::protocol::sync::messages::{StateRecord, SyncMessage},
+	service::network::protocol::sync::{
+		frames,
+		messages::{StateRecord, SyncMessage},
+	},
 };
 use anyhow::Result;
 
@@ -135,6 +142,32 @@ impl BackfillManager {
 	/// Returns `BackfillOutcome::Skipped` without touching the state when the device is
 	/// already Ready, catching up or paused by the time the backfill would begin.
 	pub async fn start_backfill(&self, available_peers: Vec<PeerInfo>) -> Result<BackfillOutcome> {
+		let peer =
+			select_backfill_peer(available_peers.clone()).map_err(|e| anyhow::anyhow!("{}", e))?;
+		let result = self.run_backfill(peer, available_peers).await;
+		if matches!(result, Ok(BackfillOutcome::Skipped)) {
+			return result;
+		}
+		self.finish_pass(peer, result).await
+	}
+
+	/// Puts the reason of a failed pass into the sync status, and remembers a complete one.
+	async fn finish_pass<T>(&self, peer: Uuid, result: Result<T>) -> Result<T> {
+		self.peer_sync.set_caught_up(peer, result.is_ok());
+		if let Err(error) = &result {
+			let message = format!("Could not catch up with a device: {error:#}");
+			self.peer_sync
+				.report_error("catch_up", message, None, peer)
+				.await;
+		}
+		result
+	}
+
+	async fn run_backfill(
+		&self,
+		selected_peer: Uuid,
+		available_peers: Vec<PeerInfo>,
+	) -> Result<BackfillOutcome> {
 		// Generate session ID for correlation
 		let session_id = Uuid::new_v4();
 		let start_time = crate::timestamp::Timestamp::now();
@@ -172,10 +205,6 @@ impl BackfillManager {
 			session_id = %session_id,
 			"Starting backfill process"
 		);
-
-		// Phase 1: Select best peer
-		let selected_peer =
-			select_backfill_peer(available_peers.clone()).map_err(|e| anyhow::anyhow!("{}", e))?;
 
 		debug!(
 			selected_peer = %selected_peer,
@@ -458,6 +487,21 @@ impl BackfillManager {
 		reconcile: bool,
 	) -> Result<()> {
 		let _pass = self.pass.lock().await;
+		// A change that comes live from here on can be newer than one that this pass still
+		// has to fetch.
+		self.peer_sync.set_caught_up(peer, false);
+		let result = self
+			.run_catch_up(peer, effective_state_watermark, reconcile)
+			.await;
+		self.finish_pass(peer, result).await
+	}
+
+	async fn run_catch_up(
+		&self,
+		peer: Uuid,
+		effective_state_watermark: Option<crate::timestamp::Timestamp>,
+		reconcile: bool,
+	) -> Result<()> {
 		let session = self.metrics.begin_backfill_session();
 
 		debug!(
@@ -529,15 +573,8 @@ impl BackfillManager {
 		for owner in absent {
 			for model_type in &model_types {
 				let key = relay_watermark_key(owner, model_type);
-				let since = self.peer_sync.get_resource_watermark(peer, &key).await?;
-				let (_, max_received) = self
-					.backfill_peer_state(peer, owner, vec![model_type.clone()], None, since, false)
+				self.backfill_peer_state(peer, owner, model_type, &key, false)
 					.await?;
-				if let Some(max) = max_received {
-					self.peer_sync
-						.update_resource_watermark(peer, &key, max)
-						.await?;
-				}
 			}
 			debug!(peer = %peer, owner = %owner, "Relayed the records of an offline device");
 		}
@@ -596,30 +633,12 @@ impl BackfillManager {
 		// Backfill each resource type with its own watermark
 		let mut final_checkpoint: Option<String> = None;
 		for model_type in model_types {
-			// Get per-resource watermark for this model type. A reconciliation
-			// ignores it: it needs every record the peer owns.
-			let resource_watermark = if reconcile {
-				None
-			} else {
-				self.peer_sync
-					.get_resource_watermark(primary_peer, &model_type)
-					.await?
-			};
-
-			debug!(
-				model_type = %model_type,
-				watermark = ?resource_watermark,
-				"Backfilling resource type with per-resource watermark"
-			);
-
-			// Backfill this resource type
-			let (checkpoint, max_received_timestamp) = self
+			let checkpoint = self
 				.backfill_peer_state(
 					primary_peer,
 					primary_peer,
-					vec![model_type.clone()],
-					None,
-					resource_watermark, // Per-resource watermark!
+					&model_type,
+					&model_type,
 					reconcile,
 				)
 				.await?;
@@ -631,28 +650,6 @@ impl BackfillManager {
 				"Resource type backfill complete"
 			);
 
-			// Update per-resource watermark using max timestamp from received data
-			// CRITICAL: Only update if data was actually received!
-			// Advancing watermark without receiving data causes permanent data loss
-			if let Some(max_ts) = max_received_timestamp {
-				self.peer_sync
-					.update_resource_watermark(primary_peer, &model_type, max_ts)
-					.await?;
-
-				debug!(
-					model_type = %model_type,
-					watermark = %max_ts,
-					"Updated resource watermark from received data"
-				);
-			} else {
-				// No data received - watermark MUST NOT advance!
-				// If we advanced it, we'd filter out unsynced data permanently
-				debug!(
-					model_type = %model_type,
-					"No data received, watermark unchanged"
-				);
-			}
-
 			// Keep the last checkpoint for legacy compatibility
 			final_checkpoint = checkpoint.resume_token;
 		}
@@ -663,397 +660,219 @@ impl BackfillManager {
 		Ok(final_checkpoint)
 	}
 
-	/// Backfill state from a specific peer
+	/// Backfill the records of one model that `owner` owns from a specific peer
 	///
-	/// If `since_watermark` is provided, only fetches changes newer than the watermark.
-	/// Returns the checkpoint and the maximum timestamp from received data (for watermark update).
+	/// Fetches what is newer than the last pass got, or everything with `reconcile`. The
+	/// pages come in the order of their time, so each of them moves the progress under
+	/// `key`, and a pass that breaks off goes on there. A record that cannot be stored yet
+	/// is on disk by then, see `PeerSync::wait_for`.
 	async fn backfill_peer_state(
 		&self,
 		peer: Uuid,
 		owner: Uuid,
-		model_types: Vec<String>,
-		checkpoint: Option<BackfillCheckpoint>,
-		since_watermark: Option<crate::timestamp::Timestamp>,
+		model_type: &str,
+		key: &str,
 		reconcile: bool,
-	) -> Result<(BackfillCheckpoint, Option<crate::timestamp::Timestamp>)> {
-		let mut current_checkpoint = checkpoint.unwrap_or_else(|| BackfillCheckpoint::start(peer));
-		// Track max timestamp from ONLY received records (not initialized to watermark)
-		// Initializing to since_watermark caused bug where watermark advanced even when no data received
-		let mut max_timestamp: Option<crate::timestamp::Timestamp> = None;
+	) -> Result<BackfillCheckpoint> {
+		let mut current_checkpoint = BackfillCheckpoint::start(peer);
+		// A reconciliation needs every record the peer owns.
+		let since = match reconcile {
+			true => None,
+			false => self.peer_sync.fetched_until(peer, key).await?,
+		};
+		debug!(%peer, %owner, model_type, ?since, "Backfilling model type");
 
-		for model_type in model_types {
-			if current_checkpoint.completed_models.contains(&model_type) {
-				continue; // Already done
+		// A full pass of a reconcilable model remembers every UUID the peer sent,
+		// so local copies it no longer has can be removed afterwards.
+		let reconcile_model = reconcile && RECONCILED_MODELS.contains(&model_type);
+		let pass_started = crate::timestamp::Timestamp::now();
+		let mut received_uuids: std::collections::HashSet<Uuid> = std::collections::HashSet::new();
+
+		// Request state in batches with cursor-based pagination
+		let mut cursor_checkpoint: Option<String> = None;
+		loop {
+			let response = self
+				.request_state_batch(
+					peer,
+					owner,
+					vec![model_type.to_string()],
+					cursor_checkpoint.clone(),
+					since,
+					self.config.batching.backfill_batch_size,
+				)
+				.await?;
+			let SyncMessage::StateResponse {
+				records,
+				deleted_uuids,
+				has_more,
+				checkpoint,
+				device_id: source_device_id,
+				left_out,
+				..
+			} = response
+			else {
+				anyhow::bail!("peer {peer} sent something else than the records of {model_type}");
+			};
+			self.peer_sync
+				.report_left_out(peer, Direction::Received, &left_out)
+				.await;
+			if reconcile_model {
+				received_uuids.extend(records.iter().map(|record| record.uuid));
+				// The peer has them, so the copies here stay.
+				received_uuids.extend(left_out.iter().map(|record| record.record_uuid));
 			}
 
-			debug!(
-				peer = %peer,
-				model_type = %model_type,
-				"Backfilling model type"
+			// A device on 3.20 or older takes a page for the last one when it could not send
+			// a record of it. Its last page has no checkpoint, so ask what comes after it.
+			let last = !has_more && (checkpoint.is_some() || records.is_empty());
+			let checkpoint = checkpoint.or_else(|| frames::checkpoint_after(&records));
+			anyhow::ensure!(
+				last || checkpoint != cursor_checkpoint,
+				"peer {peer} has more records of {model_type} but does not send them"
 			);
 
-			// A full pass of a reconcilable model remembers every UUID the peer sent,
-			// so local copies it no longer has can be removed afterwards.
-			let reconcile_model = reconcile
-				&& since_watermark.is_none()
-				&& RECONCILED_MODELS.contains(&model_type.as_str());
-			let pass_started = crate::timestamp::Timestamp::now();
-			let mut received_uuids: std::collections::HashSet<Uuid> =
-				std::collections::HashSet::new();
-
-			// Request state in batches with cursor-based pagination
-			let mut cursor_checkpoint: Option<String> = None;
-			loop {
-				let response = self
-					.request_state_batch(
-						peer,
-						owner,
-						vec![model_type.clone()],
-						cursor_checkpoint.clone(),
-						since_watermark,
-						self.config.batching.backfill_batch_size,
-					)
-					.await?;
-
-				// Apply batch
-				if let SyncMessage::StateResponse {
-					records,
-					deleted_uuids,
-					has_more,
-					checkpoint: chk,
-					device_id: source_device_id,
-					..
-				} = response
-				{
-					let db = self.peer_sync.db().clone();
-
-					// Record data volume metrics before consuming records
-					let records_count = records.len() as u64;
-					if reconcile_model {
-						received_uuids.extend(records.iter().map(|record| record.uuid));
-					}
-
-					// Track max timestamp from received records for accurate watermark
-					for record in &records {
-						if let Some(max) = max_timestamp {
-							if record.timestamp > max {
-								max_timestamp = Some(record.timestamp);
-							}
-						} else {
-							max_timestamp = Some(record.timestamp);
-						}
-					}
-
-					// Collect all record data, sorting by parent depth for hierarchical models
-					let mut record_data: Vec<serde_json::Value> =
-						records.iter().map(|r| r.data.clone()).collect();
-
-					// Sort entries so records with null parent_uuid come first
-					// This ensures parents are processed before children in the same batch
-					if model_type == "entry" {
-						record_data.sort_by(|a, b| {
-							let a_has_parent =
-								a.get("parent_uuid").map(|v| !v.is_null()).unwrap_or(false);
-							let b_has_parent =
-								b.get("parent_uuid").map(|v| !v.is_null()).unwrap_or(false);
-							a_has_parent.cmp(&b_has_parent) // false (no parent) comes before true
-						});
-					}
-
-					// Get FK mappings for this model type
-					let fk_mappings =
-						crate::infra::sync::get_fk_mappings(&model_type).unwrap_or_default();
-
-					// For hierarchical models (entries), self-referential FKs (parent_id)
-					// must be resolved per-entry so each child sees its just-inserted
-					// parent. Everything else (content_id, metadata_id, volume_id,
-					// device_id, ...) is independent of insertion order, so we batch
-					// those across the whole batch first — one DB round trip per FK
-					// type instead of per (record × FK).
-					let processed_data = if model_type == "entry" && !fk_mappings.is_empty() {
-						let table_name = crate::infra::sync::get_table_name(&model_type).await;
-						let (self_ref_mappings, non_self_mappings): (Vec<_>, Vec<_>) = fk_mappings
-							.iter()
-							.cloned()
-							.partition(|fk| Some(fk.target_table) == table_name);
-
-						// Batch-resolve non-self FKs across the whole batch.
-						let pre_resolved = if !non_self_mappings.is_empty() {
-							let result = crate::infra::sync::batch_map_sync_json_to_local(
-								record_data,
-								non_self_mappings,
-								&db,
-							)
-							.await
-							.map_err(|e| {
-								anyhow::anyhow!("Batch FK mapping failed for entries: {}", e)
-							})?;
-
-							for (failed_data, fk_field, missing_uuid) in result.failed {
-								let record_uuid = failed_data
-									.get("uuid")
-									.and_then(|v| v.as_str())
-									.and_then(|s| Uuid::parse_str(s).ok());
-
-								let record_timestamp = records
-									.iter()
-									.find(|r| Some(r.uuid) == record_uuid)
-									.map(|r| r.timestamp)
-									.unwrap_or_else(crate::timestamp::Timestamp::now);
-
-								if let Some(uuid) = record_uuid {
-									tracing::debug!(
-										model_type = %model_type,
-										record_uuid = %uuid,
-										fk_field = %fk_field,
-										missing_uuid = %missing_uuid,
-										"Entry has missing non-self FK - adding to dependency tracker"
-									);
-
-									let state_change = super::state::StateChangeMessage {
-										model_type: model_type.clone(),
-										record_uuid: uuid,
-										device_id: source_device_id,
-										data: failed_data,
-										timestamp: record_timestamp,
-									};
-
-									self.peer_sync
-										.dependency_tracker()
-										.add_dependency(
-											missing_uuid,
-											super::state::BufferedUpdate::StateChange(state_change),
-										)
-										.await;
-								}
-							}
-
-							result.succeeded
-						} else {
-							record_data
-						};
-
-						// Resolve self-referential FKs (parent_id) per-entry so children
-						// can find their just-inserted parents.
-						let mut succeeded = Vec::with_capacity(pre_resolved.len());
-
-						if self_ref_mappings.is_empty() {
-							succeeded.extend(pre_resolved);
-						} else {
-							for data in pre_resolved {
-								let result = crate::infra::sync::batch_map_sync_json_to_local(
-									vec![data.clone()],
-									self_ref_mappings.clone(),
-									&db,
-								)
-								.await
-								.map_err(|e| {
-									anyhow::anyhow!("Self-referential FK mapping failed: {}", e)
-								})?;
-
-								if !result.succeeded.is_empty() {
-									succeeded.extend(result.succeeded);
-								} else if !result.failed.is_empty() {
-									for (failed_data, fk_field, missing_uuid) in result.failed {
-										let record_uuid = failed_data
-											.get("uuid")
-											.and_then(|v| v.as_str())
-											.and_then(|s| Uuid::parse_str(s).ok());
-
-										let record_timestamp = records
-											.iter()
-											.find(|r| Some(r.uuid) == record_uuid)
-											.map(|r| r.timestamp)
-											.unwrap_or_else(crate::timestamp::Timestamp::now);
-
-										if let Some(uuid) = record_uuid {
-											tracing::debug!(
-												model_type = %model_type,
-												record_uuid = %uuid,
-												fk_field = %fk_field,
-												missing_uuid = %missing_uuid,
-												"Entry has missing parent - adding to dependency tracker"
-											);
-
-											let state_change = super::state::StateChangeMessage {
-												model_type: model_type.clone(),
-												record_uuid: uuid,
-												device_id: source_device_id,
-												data: failed_data,
-												timestamp: record_timestamp,
-											};
-
-											self.peer_sync
-												.dependency_tracker()
-												.add_dependency(
-													missing_uuid,
-													super::state::BufferedUpdate::StateChange(
-														state_change,
-													),
-												)
-												.await;
-										}
-									}
-								}
-							}
-						}
-
-						succeeded
-					} else if !fk_mappings.is_empty() && !record_data.is_empty() {
-						// Non-hierarchical models: use batch FK resolution
-						let result = crate::infra::sync::batch_map_sync_json_to_local(
-							record_data,
-							fk_mappings,
-							&db,
-						)
-						.await
-						.map_err(|e| anyhow::anyhow!("Batch FK mapping failed: {}", e))?;
-
-						// Add failed records to dependency tracker
-						if !result.failed.is_empty() {
-							tracing::warn!(
-								model_type = %model_type,
-								failed_count = result.failed.len(),
-								"Records have missing FK dependencies - adding to dependency tracker for retry"
-							);
-
-							for (failed_data, fk_field, missing_uuid) in result.failed {
-								let record_uuid = failed_data
-									.get("uuid")
-									.and_then(|v| v.as_str())
-									.and_then(|s| Uuid::parse_str(s).ok());
-
-								let record_timestamp = records
-									.iter()
-									.find(|r| Some(r.uuid) == record_uuid)
-									.map(|r| r.timestamp)
-									.unwrap_or_else(crate::timestamp::Timestamp::now);
-
-								if let Some(uuid) = record_uuid {
-									tracing::debug!(
-										model_type = %model_type,
-										record_uuid = %uuid,
-										fk_field = %fk_field,
-										missing_uuid = %missing_uuid,
-										"Adding record to dependency tracker"
-									);
-
-									let state_change = super::state::StateChangeMessage {
-										model_type: model_type.clone(),
-										record_uuid: uuid,
-										device_id: source_device_id,
-										data: failed_data,
-										timestamp: record_timestamp,
-									};
-
-									self.peer_sync
-										.dependency_tracker()
-										.add_dependency(
-											missing_uuid,
-											super::state::BufferedUpdate::StateChange(state_change),
-										)
-										.await;
-								}
-							}
-						}
-
-						result.succeeded
-					} else {
-						record_data
-					};
-
-					// Apply updates via registry with FKs already resolved
-					// The idempotent map_sync_json_to_local in apply_state_change will skip already-resolved FKs
-					// Collect successfully applied UUIDs for batch event emission
-					let mut applied_uuids = Vec::new();
-
-					for data in processed_data {
-						// Extract UUID before moving data
-						let record_uuid = data
-							.get("uuid")
-							.and_then(|v| v.as_str())
-							.and_then(|s| Uuid::parse_str(s).ok());
-
-						crate::infra::sync::registry::apply_state_change(
-							&model_type,
-							data,
-							db.clone(),
-						)
-						.await
-						.map_err(|e| anyhow::anyhow!("{}", e))?;
-
-						// Track successfully applied UUID for batch event emission
-						if let Some(uuid) = record_uuid {
-							applied_uuids.push(uuid);
-						}
-
-						// After successfully applying, resolve any records waiting for this one
-						// (e.g., child entries waiting for their parent entry)
-						if let Some(uuid) = record_uuid {
-							self.peer_sync.resolve_waiting(uuid).await;
-						}
-					}
-
-					// Emit resource events in batch for UI reactivity
-					if !applied_uuids.is_empty() {
-						let resource_manager = crate::domain::ResourceManager::new(
-							db.clone(),
-							self.peer_sync.event_bus().clone(),
-						);
-
-						if let Err(e) = resource_manager
-							.emit_batch_resource_events(&model_type, applied_uuids)
-							.await
-						{
-							warn!(
-								model_type = %model_type,
-								error = %e,
-								"Failed to emit batch resource events after backfill"
-							);
-						}
-					}
-
-					// Record data volume metrics
-					self.metrics
-						.record_entries_synced(&model_type, records_count)
-						.await;
-
-					// Feed batch aggregator for event logging
-					self.batch_aggregator
-						.add_records(model_type.clone(), records_count, Some(peer))
-						.await;
-
-					// Apply deletions via registry
-					for uuid in deleted_uuids {
-						crate::infra::sync::registry::apply_deletion(&model_type, uuid, db.clone())
-							.await
-							.map_err(|e| anyhow::anyhow!("{}", e))?;
-					}
-
-					current_checkpoint.update(chk.clone(), 0.5); // TODO: Calculate actual progress
-					current_checkpoint.save().await?;
-
-					// Record pagination round
-					self.metrics.record_backfill_pagination_round();
-
-					// Update cursor for next iteration
-					cursor_checkpoint = chk;
-
-					if !has_more {
-						break;
-					}
-				}
-			}
-
-			if reconcile_model {
-				self.reconcile_device_owned_model(peer, &model_type, &received_uuids, pass_started)
+			let fetched_until = records.iter().map(|record| record.timestamp).max();
+			self.apply_state_page(peer, source_device_id, model_type, records, deleted_uuids)
+				.await?;
+			// Only from received records: a time from anywhere else could hide records that
+			// never came.
+			if let Some(until) = fetched_until {
+				self.peer_sync.set_fetched_until(peer, key, until).await?;
+				self.peer_sync
+					.update_resource_watermark(peer, key, until)
 					.await?;
 			}
 
-			current_checkpoint.mark_completed(model_type);
+			current_checkpoint.update(checkpoint.clone(), 0.5); // TODO: Calculate actual progress
+			current_checkpoint.save().await?;
+			self.metrics.record_backfill_pagination_round();
+			cursor_checkpoint = checkpoint;
+			if last {
+				break;
+			}
 		}
 
-		Ok((current_checkpoint, max_timestamp))
+		if reconcile_model {
+			self.reconcile_device_owned_model(peer, model_type, &received_uuids, pass_started)
+				.await?;
+		}
+		current_checkpoint.mark_completed(model_type.to_string());
+		Ok(current_checkpoint)
+	}
+
+	/// Stores a page of records of `owner`, or lets those wait that cannot be stored now.
+	///
+	/// A record that fails for good must not hold up the ones after it, so it waits too, and
+	/// the sync status names it.
+	async fn apply_state_page(
+		&self,
+		peer: Uuid,
+		owner: Uuid,
+		model_type: &str,
+		records: Vec<StateRecord>,
+		deleted: Vec<Uuid>,
+	) -> Result<()> {
+		let db = self.peer_sync.db().clone();
+		let count = records.len() as u64;
+		for record in &records {
+			self.peer_sync
+				.supersede(record.uuid, Some(record.timestamp))
+				.await?;
+		}
+		let records = parents_first(records);
+		let data = records.iter().map(|record| record.data.clone()).collect();
+		let records: HashMap<Uuid, StateRecord> = records
+			.into_iter()
+			.map(|record| (record.uuid, record))
+			.collect();
+		let waits = |uuid: Uuid| {
+			records.get(&uuid).map(|record| StateChangeMessage {
+				model_type: model_type.to_string(),
+				record_uuid: uuid,
+				device_id: owner,
+				data: record.data.clone(),
+				timestamp: record.timestamp,
+			})
+		};
+
+		// One round trip for each kind of reference in the page. A reference within the
+		// table is left to the record itself, because it can name another record of the page.
+		let table = crate::infra::sync::get_table_name(model_type).await;
+		let mut references = crate::infra::sync::get_fk_mappings(model_type).unwrap_or_default();
+		references.retain(|fk| Some(fk.target_table) != table);
+		let mapped = crate::infra::sync::batch_map_sync_json_to_local(data, references, &db)
+			.await
+			.map_err(|e| anyhow::anyhow!("Batch FK mapping failed for {model_type}: {e}"))?;
+		for (data, _, missing) in mapped.failed {
+			if let Some(change) = record_uuid(&data).and_then(&waits) {
+				self.peer_sync.wait_for(Some(missing), change).await?;
+			}
+		}
+
+		let mut refused = Vec::new();
+		let mut applied = Vec::with_capacity(mapped.succeeded.len());
+		for data in mapped.succeeded {
+			let uuid = record_uuid(&data);
+			let stored = registry::apply_state_change(model_type, data, db.clone()).await;
+			let Some(uuid) = uuid else {
+				stored?;
+				continue;
+			};
+			match stored {
+				Ok(()) => {
+					applied.push(uuid);
+					// e.g. child entries waiting for their parent entry
+					self.peer_sync.resolve_waiting(uuid).await;
+				}
+				Err(error) if error.to_string().contains("Sync dependency missing") => {
+					let missing = extract_missing_dependency_uuid(&error.to_string());
+					if let Some(change) = waits(uuid) {
+						self.peer_sync.wait_for(missing, change).await?;
+					}
+				}
+				Err(error) => {
+					if let Some(change) = waits(uuid) {
+						self.peer_sync.wait_for(None, change).await?;
+					}
+					refused.push((uuid, error));
+				}
+			}
+		}
+		if let Some((uuid, error)) = refused.first() {
+			let count = refused.len();
+			let message = format!("Could not store {count} records of {model_type}, they are tried again later. The first is {uuid}: {error}");
+			self.peer_sync
+				.report_error("apply", message, Some(model_type), peer)
+				.await;
+		}
+
+		// Emit resource events in batch for UI reactivity
+		if !applied.is_empty() {
+			let resource_manager =
+				crate::domain::ResourceManager::new(db.clone(), self.peer_sync.event_bus().clone());
+			if let Err(e) = resource_manager
+				.emit_batch_resource_events(model_type, applied)
+				.await
+			{
+				warn!(
+					model_type = %model_type,
+					error = %e,
+					"Failed to emit batch resource events after backfill"
+				);
+			}
+		}
+		self.metrics.record_entries_synced(model_type, count).await;
+		self.batch_aggregator
+			.add_records(model_type.to_string(), count, Some(peer))
+			.await;
+
+		for uuid in deleted {
+			self.peer_sync.supersede(uuid, None).await?;
+			registry::apply_deletion(model_type, uuid, db.clone())
+				.await
+				.map_err(|e| anyhow::anyhow!("{}", e))?;
+		}
+		Ok(())
 	}
 
 	/// Removes local copies of `peer`'s records of `model_type` that its full pass
@@ -1084,21 +903,24 @@ impl BackfillManager {
 					batch_size,
 				)
 				.await?;
-			let has_more = local.len() >= batch_size;
-			cursor = local.last().map(|record| (record.timestamp, record.uuid));
+			cursor = local.next;
 			stale.extend(
 				local
+					.records
 					.into_iter()
 					.filter(|record| {
 						!received.contains(&record.uuid) && record.timestamp < pass_started
 					})
 					.map(|record| record.uuid),
 			);
-			if !has_more {
+			if cursor.is_none() {
 				break;
 			}
 		}
 
+		self.peer_sync
+			.stop_waiting_for_removed(peer, model_type, received)
+			.await?;
 		let db = self.peer_sync.db().clone();
 		for uuid in &stale {
 			crate::infra::sync::registry::apply_deletion(model_type, *uuid, db.clone())
@@ -1131,16 +953,18 @@ impl BackfillManager {
 	async fn backfill_shared_resources(&self, peer: Uuid, full: bool) -> Result<Option<HLC>> {
 		let log = self.peer_sync.peer_log().clone();
 		let (mut cursor, mut since_hlc) = (LogCursor::Start, None);
-		if !full {
+		let stored = log.next_request(peer).await?;
+		// A full state that broke off goes on. What it already brought is newer than the
+		// last full pass.
+		if !full || matches!(stored, LogCursor::InState { .. }) {
+			cursor = stored;
 			since_hlc = PeerWatermarkStore::new(self.device_id)
 				.get(log.conn(), peer)
 				.await?;
-			if let Some(position) = log.cursor(peer).await? {
-				cursor = LogCursor::After(position);
-				// The clock is for a peer that went back to 3.20. It also says that the
-				// answer cannot have the full state.
-				since_hlc = Some(since_hlc.unwrap_or(HLC::ZERO));
-			}
+		}
+		if cursor != LogCursor::Start {
+			// The clock is for a peer that went back to 3.20.
+			since_hlc = Some(since_hlc.unwrap_or(HLC::ZERO));
 		}
 		let whole_log = since_hlc.is_none();
 		// Even a peer without a single change must not send its full state every time.
@@ -1157,7 +981,7 @@ impl BackfillManager {
 				.request_shared_changes(
 					peer,
 					since_hlc,
-					cursor,
+					cursor.clone(),
 					self.config.batching.backfill_batch_size,
 				)
 				.await?;
@@ -1167,30 +991,27 @@ impl BackfillManager {
 				current_state,
 				has_more,
 				position,
+				state,
 				deleted,
-				start_over,
+				left_out,
 				..
 			} = response
 			else {
-				break;
+				anyhow::bail!("peer {peer} sent something else than its shared changes");
 			};
 			let batch_size = entries.len();
-
-			if start_over {
-				debug!(%peer, "The log of the peer no longer has everything after our position");
-				anyhow::ensure!(
-					since_hlc.is_some(),
-					"peer {peer} refuses to send its full shared state"
-				);
-				log.forget_cursor(peer).await?;
-				(cursor, since_hlc) = (LogCursor::Start, None);
-				continue;
-			}
+			let by_position = position.is_some();
+			self.peer_sync
+				.report_left_out(peer, Direction::Received, &left_out)
+				.await;
 
 			// IMPORTANT: Apply current_state snapshot FIRST (before HLC entries)
 			// The snapshot contains base data that peer log entries may depend on
 			// This prevents FK constraint errors when peer log references snapshot data
 			if let Some(state) = current_state {
+				if position.is_none() {
+					self.peer_sync.check_state_of_3_20(peer, &state).await;
+				}
 				self.apply_shared_state(state).await?;
 			}
 			self.apply_deletions(deleted).await?;
@@ -1210,8 +1031,8 @@ impl BackfillManager {
 			if let Some(position) = position {
 				// Everything up to here is on our disk now. The next request says so, and
 				// the peer can then drop it.
-				log.set_cursor(peer, position).await?;
-				let next = LogCursor::After(position);
+				let next = LogCursor::next(position, state);
+				log.set_next_request(peer, &next).await?;
 				anyhow::ensure!(
 					!has_more || next != cursor,
 					"peer {peer} has more shared changes but does not send them"
@@ -1252,7 +1073,7 @@ impl BackfillManager {
 
 			// Continue if there are more entries. An answer with a position can be without any,
 			// when the full state or the deletions leave no room.
-			if !has_more || (batch_size == 0 && position.is_none()) {
+			if !has_more || (batch_size == 0 && !by_position) {
 				break;
 			}
 		}
@@ -1398,6 +1219,7 @@ impl BackfillManager {
 			let (uuid, hlc) = (entry.record_uuid, entry.hlc);
 			let deleted =
 				(entry.change_type == ChangeType::Delete).then(|| entry.model_type.clone());
+			self.peer_sync.supersede(uuid, None).await?;
 			if let StateRow::Applied { remember } = self.peer_sync.apply_state_row(entry).await? {
 				applied.push(uuid);
 				if remember {
@@ -1548,6 +1370,39 @@ fn state_row(model_type: &str, mut row: serde_json::Value) -> Option<SharedChang
 	})
 }
 
+fn record_uuid(data: &serde_json::Value) -> Option<Uuid> {
+	Uuid::parse_str(data.get("uuid")?.as_str()?).ok()
+}
+
+/// Puts each record of a page after the one that it names as its parent, if both are there.
+fn parents_first(records: Vec<StateRecord>) -> Vec<StateRecord> {
+	let at: HashMap<Uuid, usize> = records
+		.iter()
+		.enumerate()
+		.map(|(at, record)| (record.uuid, at))
+		.collect();
+	let parents: Vec<Option<usize>> = records
+		.iter()
+		.map(|record| {
+			let parent = record.data.get("parent_uuid")?.as_str()?;
+			at.get(&Uuid::parse_str(parent).ok()?).copied()
+		})
+		.collect();
+	let mut records: Vec<Option<StateRecord>> = records.into_iter().map(Some).collect();
+	let mut ordered = Vec::with_capacity(records.len());
+	for start in 0..records.len() {
+		let mut branch = Vec::new();
+		let mut next = Some(start);
+		// Taking the record out also ends a circle of parents.
+		while let Some(record) = next.and_then(|at| records[at].take()) {
+			branch.push(record);
+			next = next.and_then(|at| parents[at]);
+		}
+		ordered.extend(branch.into_iter().rev());
+	}
+	ordered
+}
+
 /// The latest point at which this device had everything the peer owned: a full
 /// reconciliation covers every model, whatever the age of its watermark.
 fn last_known_good(
@@ -1580,6 +1435,30 @@ fn absent_devices(
 #[cfg(test)]
 mod relay_tests {
 	use super::*;
+
+	#[test]
+	fn a_page_has_each_folder_before_what_is_in_it() {
+		let record = |uuid: u128, parent: Option<u128>| StateRecord {
+			uuid: Uuid::from_u128(uuid),
+			data: serde_json::json!({ "parent_uuid": parent.map(Uuid::from_u128) }),
+			timestamp: crate::timestamp::Timestamp::now(),
+		};
+		let page = vec![
+			record(4, Some(3)),
+			record(5, Some(9)),
+			record(3, Some(1)),
+			record(1, None),
+			// Damaged: each is the parent of the other.
+			record(7, Some(8)),
+			record(8, Some(7)),
+			record(2, Some(1)),
+		];
+		let ordered: Vec<u128> = parents_first(page)
+			.iter()
+			.map(|record| record.uuid.as_u128())
+			.collect();
+		assert_eq!(ordered, [1, 3, 4, 5, 8, 7, 2]);
+	}
 
 	#[test]
 	fn only_devices_that_are_not_here_and_not_connected_are_relayed() {

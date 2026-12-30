@@ -7,7 +7,9 @@
 //! Devices of one library can run different versions. A field that an older version does
 //! not send is optional here, and an older version ignores the fields it does not know.
 
-use crate::infra::sync::{DeletedRecord, LogCursor, LogPosition, SharedChangeEntry, HLC};
+use crate::infra::sync::{
+	DeletedRecord, LeftOut, LogCursor, LogPosition, SharedChangeEntry, StatePlace, HLC,
+};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -53,8 +55,13 @@ pub enum SyncMessage {
 		/// Root UUIDs of deleted trees (cascade on receiver)
 		#[serde(default)]
 		deleted_uuids: Vec<Uuid>,
+		/// The last record that was read, also on the last page. A device on 3.20 or older
+		/// has none there. It also ends too early, when it cannot send a record of a page.
 		checkpoint: Option<String>,
 		has_more: bool,
+		/// Records of this page that the device has and cannot send. Not sent before 3.21.
+		#[serde(default, skip_serializing_if = "Vec::is_empty")]
+		left_out: Vec<LeftOut>,
 	},
 
 	// === LOG-BASED MESSAGES (Shared Resources) ===
@@ -77,7 +84,7 @@ pub enum SyncMessage {
 	SharedChangeRequest {
 		library_id: Uuid,
 		/// What a peer that ignores `cursor` goes by. Without it the answer can have the
-		/// full state, and both sides allow it to be larger.
+		/// full state at once, and both sides allow it to be larger.
 		since_hlc: Option<HLC>,
 		limit: usize,
 		/// Where to go on in the log of the peer. Not sent before 3.21.
@@ -89,19 +96,25 @@ pub enum SyncMessage {
 	SharedChangeResponse {
 		library_id: Uuid,
 		entries: Vec<SharedChangeEntry>,
-		current_state: Option<serde_json::Value>, // Fallback if logs pruned
+		/// What the log no longer has: rows by model. A part of them for a request with a
+		/// cursor, and `state` says what is left.
+		current_state: Option<serde_json::Value>,
 		has_more: bool,
 		/// Up to where the receiver has the log now. Not sent before 3.21.
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		position: Option<LogPosition>,
+		/// Where the full state goes on. The next request names it with the position. Not
+		/// sent before 3.21.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		state: Option<StatePlace>,
 		/// Belongs to `current_state`, which only shows what still exists. The rest of a
 		/// long list comes with the next answers.
 		#[serde(default, skip_serializing_if = "Vec::is_empty")]
 		deleted: Vec<DeletedRecord>,
-		/// The log no longer has everything after the cursor. The answer is empty, and the
-		/// receiver has to ask for the full state: by [`LogCursor::Start`] without a clock.
-		#[serde(default, skip_serializing_if = "std::ops::Not::not")]
-		start_over: bool,
+		/// Records of this part of the state that the device has and cannot send. Not sent
+		/// before 3.21.
+		#[serde(default, skip_serializing_if = "Vec::is_empty")]
+		left_out: Vec<LeftOut>,
 	},
 
 	/// Acknowledge shared changes (for pruning) to a peer that knows no positions
@@ -121,22 +134,13 @@ pub enum SyncMessage {
 		shared_watermark: Option<HLC>,                        // Last shared change
 	},
 
-	/// Request peer's watermarks for reconnection sync
+	/// What 3.20 and older send when they connect. They never read the answer, so there is
+	/// none. The sync loop catches up with every device that connects.
 	WatermarkExchangeRequest {
 		library_id: Uuid,
 		device_id: Uuid, // Requesting device
 		my_state_watermark: Option<crate::timestamp::Timestamp>,
 		my_shared_watermark: Option<HLC>,
-	},
-
-	/// Response with peer's watermarks
-	WatermarkExchangeResponse {
-		library_id: Uuid,
-		device_id: Uuid, // Responding device
-		state_watermark: Option<crate::timestamp::Timestamp>,
-		shared_watermark: Option<HLC>,
-		needs_state_catchup: bool,  // If true, peer needs our state
-		needs_shared_catchup: bool, // If true, peer needs our shared changes
 	},
 
 	/// Request event log from peer
@@ -183,7 +187,6 @@ impl SyncMessage {
 			| SyncMessage::AckSharedChanges { library_id, .. }
 			| SyncMessage::Heartbeat { library_id, .. }
 			| SyncMessage::WatermarkExchangeRequest { library_id, .. }
-			| SyncMessage::WatermarkExchangeResponse { library_id, .. }
 			| SyncMessage::EventLogRequest { library_id, .. }
 			| SyncMessage::EventLogResponse { library_id, .. }
 			| SyncMessage::Error { library_id, .. } => *library_id,
@@ -197,7 +200,6 @@ impl SyncMessage {
 			SyncMessage::StateRequest { .. }
 				| SyncMessage::SharedChangeRequest { .. }
 				| SyncMessage::Heartbeat { .. }
-				| SyncMessage::WatermarkExchangeRequest { .. }
 		)
 	}
 

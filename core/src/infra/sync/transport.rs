@@ -268,6 +268,7 @@ impl NetworkTransport for MockNetworkTransport {
 				deleted_uuids: vec![],
 				checkpoint: None,
 				has_more: false,
+				left_out: vec![],
 			}),
 			SyncMessage::SharedChangeRequest { library_id, .. } => {
 				Ok(SyncMessage::SharedChangeResponse {
@@ -276,8 +277,9 @@ impl NetworkTransport for MockNetworkTransport {
 					current_state: None,
 					has_more: false,
 					position: None,
+					state: None,
 					deleted: vec![],
-					start_over: false,
+					left_out: vec![],
 				})
 			}
 			_ => Err(anyhow::anyhow!("Mock: unexpected request type")),

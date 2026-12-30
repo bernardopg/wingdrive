@@ -11,7 +11,7 @@ use crate::{
 			protocol::frame::{self, FrameError},
 			NetworkingError, Result,
 		},
-		sync::state::StateChangeMessage,
+		sync::{full_state::Direction, state::StateChangeMessage},
 	},
 };
 use async_trait::async_trait;
@@ -81,11 +81,32 @@ impl SyncProtocolHandler {
 	}
 
 	/// Handle an incoming sync message
+	///
+	/// A request for records that fails is answered with the reason. Without an answer the
+	/// peer would only see that the stream ended.
 	pub async fn handle_sync_message(
 		&self,
 		from_device: Uuid,
 		message: SyncMessage,
 	) -> Result<Option<SyncMessage>> {
+		let library_id = message.library_id();
+		let asks_for_records = matches!(
+			message,
+			SyncMessage::StateRequest { .. } | SyncMessage::SharedChangeRequest { .. }
+		);
+		match self.answer(from_device, message).await {
+			Err(error) if asks_for_records && self.peer_sync.is_some() => {
+				warn!(%from_device, %error, "Could not answer a request for records");
+				Ok(Some(SyncMessage::Error {
+					library_id,
+					message: error.to_string(),
+				}))
+			}
+			answer => answer,
+		}
+	}
+
+	async fn answer(&self, from_device: Uuid, message: SyncMessage) -> Result<Option<SyncMessage>> {
 		let peer_sync = self
 			.peer_sync
 			.as_ref()
@@ -250,12 +271,13 @@ impl SyncProtocolHandler {
 				});
 
 				// Query local state
-				let records = peer_sync
+				let state = peer_sync
 					.get_device_state(model_types.clone(), device_id, since, cursor, batch_size)
-					.await
-					.map_err(|e| {
-						NetworkingError::Protocol(format!("Failed to query device state: {}", e))
-					})?;
+					.await;
+				let state = match state {
+					Ok(state) => state,
+					Err(error) => return Err(peer_sync.refuse(from_device, error).await),
+				};
 
 				// Query tombstones if incremental sync
 				let model_type = model_types.first().cloned().unwrap_or_default();
@@ -270,13 +292,14 @@ impl SyncProtocolHandler {
 					vec![] // Full sync doesn't need tombstones
 				};
 
-				let has_more = records.len() >= batch_size;
-
-				// Create checkpoint: "timestamp|uuid" format
-				let next_checkpoint = if has_more {
-					frames::checkpoint_after(&records)
-				} else {
-					None
+				peer_sync
+					.report_left_out(from_device, Direction::Sent, &state.left_out)
+					.await;
+				let records = state.records;
+				let has_more = state.next.is_some();
+				let next_checkpoint = match state.next {
+					Some((at, uuid)) => Some(frames::checkpoint(at, uuid)),
+					None => frames::checkpoint_after(&records),
 				};
 
 				// Record metrics for backfill response
@@ -298,6 +321,7 @@ impl SyncProtocolHandler {
 					deleted_uuids,
 					checkpoint: next_checkpoint,
 					has_more,
+					left_out: state.left_out,
 				}))
 			}
 
@@ -335,10 +359,11 @@ impl SyncProtocolHandler {
 
 				let response = peer_sync
 					.answer_shared_request(from_device, since_hlc, cursor, limit)
-					.await
-					.map_err(|e| {
-						NetworkingError::Protocol(format!("Failed to query shared changes: {}", e))
-					})?;
+					.await;
+				let response = match response {
+					Ok(response) => response,
+					Err(error) => return Err(peer_sync.refuse(from_device, error).await),
+				};
 
 				// Record metrics for shared backfill response
 				if let (
@@ -428,87 +453,8 @@ impl SyncProtocolHandler {
 				}))
 			}
 
-			SyncMessage::WatermarkExchangeRequest {
-				library_id,
-				device_id,
-				my_state_watermark: peer_state_watermark,
-				my_shared_watermark: peer_shared_watermark,
-			} => {
-				debug!(
-					from_device = %from_device,
-					peer_state_watermark = ?peer_state_watermark,
-					peer_shared_watermark = ?peer_shared_watermark,
-					"Processing WatermarkExchangeRequest"
-				);
-
-				// Get our current watermarks
-				let (our_state_watermark, our_shared_watermark) = peer_sync.get_watermarks().await;
-
-				// Determine if peer needs catch-up by comparing watermarks
-				let needs_state_catchup = match (peer_state_watermark, our_state_watermark) {
-					(Some(peer_ts), Some(our_ts)) => our_ts > peer_ts,
-					(None, Some(_)) => true,
-					_ => false,
-				};
-
-				let needs_shared_catchup = match (peer_shared_watermark, our_shared_watermark) {
-					(Some(peer_hlc), Some(our_hlc)) => our_hlc > peer_hlc,
-					(None, Some(_)) => true,
-					_ => false,
-				};
-
-				info!(
-					from_device = %from_device,
-					needs_state_catchup = needs_state_catchup,
-					needs_shared_catchup = needs_shared_catchup,
-					"Responding to watermark exchange request"
-				);
-
-				Ok(Some(SyncMessage::WatermarkExchangeResponse {
-					library_id: self.library_id,
-					device_id: peer_sync.device_id(),
-					state_watermark: our_state_watermark,
-					shared_watermark: our_shared_watermark,
-					needs_state_catchup,
-					needs_shared_catchup,
-				}))
-			}
-
-			SyncMessage::WatermarkExchangeResponse {
-				library_id,
-				device_id,
-				state_watermark: peer_state_watermark,
-				shared_watermark: peer_shared_watermark,
-				needs_state_catchup,
-				needs_shared_catchup,
-			} => {
-				debug!(
-					from_device = %from_device,
-					peer_state_watermark = ?peer_state_watermark,
-					peer_shared_watermark = ?peer_shared_watermark,
-					needs_state_catchup = needs_state_catchup,
-					needs_shared_catchup = needs_shared_catchup,
-					"Processing WatermarkExchangeResponse"
-				);
-
-				peer_sync
-					.on_watermark_exchange_response(
-						from_device,
-						peer_state_watermark,
-						peer_shared_watermark,
-						needs_state_catchup,
-						needs_shared_catchup,
-					)
-					.await
-					.map_err(|e| {
-						NetworkingError::Protocol(format!(
-							"Failed to handle watermark exchange response: {}",
-							e
-						))
-					})?;
-
-				Ok(None)
-			}
+			// 3.20 and older send it and do not read an answer.
+			SyncMessage::WatermarkExchangeRequest { .. } => Ok(None),
 
 			SyncMessage::EventLogRequest {
 				library_id,

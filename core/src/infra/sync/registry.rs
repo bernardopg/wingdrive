@@ -7,7 +7,7 @@
 //! Models self-register using the `register_syncable!` macro, which uses
 //! the `inventory` crate to collect registrations at link time.
 
-use super::{SharedChangeEntry, Syncable};
+use super::{SharedChangeEntry, SharedRows, SyncPage, Syncable};
 use sea_orm::DatabaseConnection;
 use std::collections::HashMap;
 use std::future::Future;
@@ -150,14 +150,17 @@ macro_rules! register_syncable_shared {
 		inventory::submit! {
 			$crate::infra::sync::SyncableInventoryEntry {
 				build: || {
-					$crate::infra::sync::SyncableModelRegistration::shared_with_query(
+					$crate::infra::sync::SyncableModelRegistration::shared_with_state(
 						$model_name,
 						$table_name,
 						|entry, db| Box::pin(async move {
 							<$model as $crate::infra::sync::Syncable>::apply_shared_change(entry, db.as_ref()).await
 						}),
-						|device_id, since, cursor, batch_size, db| Box::pin(async move {
-							<$model as $crate::infra::sync::Syncable>::query_for_sync(device_id, since, cursor, batch_size, db.as_ref()).await
+						|after, limit, db| Box::pin(async move {
+							$crate::infra::sync::pages::uuids_after::<$model>(after, limit, db.as_ref()).await
+						}),
+						|after, last, db| Box::pin(async move {
+							$crate::infra::sync::pages::rows_between::<$model>(after, last, db.as_ref()).await
 						}),
 					)
 					.with_fk_lookups(
@@ -178,14 +181,17 @@ macro_rules! register_syncable_shared {
 		inventory::submit! {
 			$crate::infra::sync::SyncableInventoryEntry {
 				build: || {
-					$crate::infra::sync::SyncableModelRegistration::shared_with_query(
+					$crate::infra::sync::SyncableModelRegistration::shared_with_state(
 						$model_name,
 						$table_name,
 						|entry, db| Box::pin(async move {
 							<$model as $crate::infra::sync::Syncable>::apply_shared_change(entry, db.as_ref()).await
 						}),
-						|device_id, since, cursor, batch_size, db| Box::pin(async move {
-							<$model as $crate::infra::sync::Syncable>::query_for_sync(device_id, since, cursor, batch_size, db.as_ref()).await
+						|after, limit, db| Box::pin(async move {
+							$crate::infra::sync::pages::uuids_after::<$model>(after, limit, db.as_ref()).await
+						}),
+						|after, last, db| Box::pin(async move {
+							$crate::infra::sync::pages::rows_between::<$model>(after, last, db.as_ref()).await
 						}),
 					)
 					.with_fk_lookups(
@@ -219,25 +225,30 @@ pub type SharedApplyFn = fn(
 ) -> Pin<Box<dyn Future<Output = Result<(), sea_orm::DbErr>> + Send>>;
 
 /// Type alias for state query function (device-owned models)
-///
-/// Parameters: device_id, since, batch_size, db
-/// Returns: Vec of (uuid, data, timestamp)
-pub type StateQueryFn = fn(
-	Option<uuid::Uuid>,                                // device_id filter
-	Option<crate::timestamp::Timestamp>,               // since watermark
-	Option<(crate::timestamp::Timestamp, uuid::Uuid)>, // cursor for pagination
-	usize,                                             // batch_size
-	Arc<DatabaseConnection>,
-) -> Pin<
-	Box<
-		dyn Future<
-				Output = Result<
-					Vec<(uuid::Uuid, serde_json::Value, crate::timestamp::Timestamp)>,
-					sea_orm::DbErr,
-				>,
-			> + Send,
-	>,
->;
+pub type StateQueryFn =
+	fn(
+		Option<uuid::Uuid>,                                // device_id filter
+		Option<crate::timestamp::Timestamp>,               // since watermark
+		Option<(crate::timestamp::Timestamp, uuid::Uuid)>, // cursor for pagination
+		usize,                                             // batch_size
+		Arc<DatabaseConnection>,
+	) -> Pin<Box<dyn Future<Output = Result<SyncPage, sea_orm::DbErr>> + Send>>;
+
+/// The UUIDs of the next records of a shared model: after which one, and how many
+pub type SharedUuidsFn =
+	fn(
+		Option<uuid::Uuid>,
+		usize,
+		Arc<DatabaseConnection>,
+	) -> Pin<Box<dyn Future<Output = Result<Vec<uuid::Uuid>, sea_orm::DbErr>> + Send>>;
+
+/// The records of a shared model after the first UUID, up to the second
+pub type SharedRowsFn =
+	fn(
+		Option<uuid::Uuid>,
+		uuid::Uuid,
+		Arc<DatabaseConnection>,
+	) -> Pin<Box<dyn Future<Output = Result<SharedRows, sea_orm::DbErr>> + Send>>;
 
 /// Type alias for deletion apply function (device-owned models)
 ///
@@ -320,8 +331,11 @@ pub struct SyncableModelRegistration {
 	/// Apply function for log-based sync (shared models)
 	pub shared_apply_fn: Option<SharedApplyFn>,
 
-	/// Query function for backfill (both device-owned and shared models)
+	/// Query function for backfill (device-owned models)
 	pub state_query_fn: Option<StateQueryFn>,
+
+	/// How the full state reads a shared model in pages
+	pub shared_state_fns: Option<(SharedUuidsFn, SharedRowsFn)>,
 
 	/// Deletion apply function for device-owned models
 	pub state_delete_fn: Option<StateDeleteFn>,
@@ -363,6 +377,7 @@ impl SyncableModelRegistration {
 			state_apply_fn: Some(apply_fn),
 			shared_apply_fn: None,
 			state_query_fn: Some(query_fn),
+			shared_state_fns: None,
 			state_delete_fn: delete_fn,
 			fk_lookup_id_fn: None,
 			fk_lookup_uuid_fn: None,
@@ -388,6 +403,7 @@ impl SyncableModelRegistration {
 			state_apply_fn: None,
 			shared_apply_fn: Some(apply_fn),
 			state_query_fn: None,
+			shared_state_fns: None,
 			state_delete_fn: None,
 			fk_lookup_id_fn: None,
 			fk_lookup_uuid_fn: None,
@@ -400,29 +416,17 @@ impl SyncableModelRegistration {
 		}
 	}
 
-	/// Create a new registration for shared model with query function (for backfill)
-	pub fn shared_with_query(
+	/// Create a new registration for a shared model that is in the full state
+	pub fn shared_with_state(
 		model_type: &'static str,
 		table_name: &'static str,
 		apply_fn: SharedApplyFn,
-		query_fn: StateQueryFn,
+		uuids_fn: SharedUuidsFn,
+		rows_fn: SharedRowsFn,
 	) -> Self {
 		Self {
-			model_type,
-			table_name,
-			is_device_owned: false,
-			state_apply_fn: None,
-			shared_apply_fn: Some(apply_fn),
-			state_query_fn: Some(query_fn),
-			state_delete_fn: None,
-			fk_lookup_id_fn: None,
-			fk_lookup_uuid_fn: None,
-			fk_batch_lookup_ids_fn: None,
-			fk_batch_lookup_uuids_fn: None,
-			fk_mappings_fn: None,
-			sync_depends_on_fn: None,
-			post_backfill_rebuild_fn: None,
-			joins: false,
+			shared_state_fns: Some((uuids_fn, rows_fn)),
+			..Self::shared(model_type, table_name, apply_fn)
 		}
 	}
 
@@ -721,7 +725,7 @@ pub async fn query_device_state(
 	cursor: Option<(crate::timestamp::Timestamp, uuid::Uuid)>,
 	batch_size: usize,
 	db: Arc<DatabaseConnection>,
-) -> Result<Vec<(uuid::Uuid, serde_json::Value, crate::timestamp::Timestamp)>, ApplyError> {
+) -> Result<SyncPage, ApplyError> {
 	let query_fn = {
 		let registry = SYNCABLE_REGISTRY.read().await;
 		let registration = registry
@@ -747,63 +751,53 @@ pub async fn query_device_state(
 		.map_err(|e| ApplyError::DatabaseError(e.to_string()))
 }
 
-/// Query all shared models for backfill (generic registry-based approach)
+/// The shared models of the full state, parents before children.
 ///
-/// This discovers and queries ALL shared models registered in the system,
-/// making it completely generic - no need to modify this when adding new shared models.
-///
-/// # Parameters
-/// - `since`: Optional timestamp filter
-/// - `batch_size`: Max records per model type
-/// - `db`: Database connection
-///
-/// # Returns
-/// HashMap mapping model_type -> Vec of (uuid, data, timestamp) tuples
-pub async fn query_all_shared_models(
-	since: Option<crate::timestamp::Timestamp>,
-	batch_size: usize,
-	db: Arc<DatabaseConnection>,
-) -> Result<
-	HashMap<String, Vec<(uuid::Uuid, serde_json::Value, crate::timestamp::Timestamp)>>,
-	ApplyError,
-> {
-	// Collect all shared models with query functions
-	let shared_models: Vec<(String, StateQueryFn)> = {
-		let registry = SYNCABLE_REGISTRY.read().await;
+/// Generic over the registry, so a new shared model needs no change here.
+pub async fn state_models() -> Result<Vec<String>, super::DependencyError> {
+	let mut models = compute_registry_sync_order().await?;
+	let registry = SYNCABLE_REGISTRY.read().await;
+	models.retain(|model| {
 		registry
-			.iter()
-			.filter(|(_, reg)| !reg.is_device_owned && reg.state_query_fn.is_some())
-			.map(|(model_type, reg)| (model_type.clone(), reg.state_query_fn.unwrap()))
-			.collect()
-	}; // Lock dropped
+			.get(model)
+			.is_some_and(|registration| registration.shared_state_fns.is_some())
+	});
+	Ok(models)
+}
 
-	// Query all models concurrently
-	let mut results = HashMap::new();
+async fn shared_state_fns(model_type: &str) -> Result<(SharedUuidsFn, SharedRowsFn), ApplyError> {
+	let registry = SYNCABLE_REGISTRY.read().await;
+	registry
+		.get(model_type)
+		.ok_or_else(|| ApplyError::UnknownModel(model_type.to_string()))?
+		.shared_state_fns
+		.ok_or_else(|| ApplyError::MissingQueryFunction(model_type.to_string()))
+}
 
-	for (model_type, query_fn) in shared_models {
-		match query_fn(None, since, None, batch_size, db.clone()).await {
-			Ok(records) => {
-				if !records.is_empty() {
-					tracing::info!(
-						model_type = %model_type,
-						count = records.len(),
-						"Queried shared model for backfill"
-					);
-					results.insert(model_type, records);
-				}
-			}
-			Err(e) => {
-				// Log error but continue - table might not exist yet (e.g., in tests)
-				tracing::warn!(
-					model_type = %model_type,
-					error = %e,
-					"Failed to query shared model, skipping (table may not exist)"
-				);
-			}
-		}
-	}
+/// The UUIDs of the next `limit` records of a shared model, for a page of the full state.
+pub async fn shared_uuids(
+	model_type: &str,
+	after: Option<uuid::Uuid>,
+	limit: usize,
+	db: Arc<DatabaseConnection>,
+) -> Result<Vec<uuid::Uuid>, ApplyError> {
+	let (uuids_fn, _) = shared_state_fns(model_type).await?;
+	uuids_fn(after, limit, db)
+		.await
+		.map_err(|e| ApplyError::DatabaseError(e.to_string()))
+}
 
-	Ok(results)
+/// The records of a shared model after `after`, up to `last`.
+pub async fn shared_rows(
+	model_type: &str,
+	after: Option<uuid::Uuid>,
+	last: uuid::Uuid,
+	db: Arc<DatabaseConnection>,
+) -> Result<SharedRows, ApplyError> {
+	let (_, rows_fn) = shared_state_fns(model_type).await?;
+	rows_fn(after, last, db)
+		.await
+		.map_err(|e| ApplyError::DatabaseError(e.to_string()))
 }
 
 // =============================================================================
@@ -1062,17 +1056,8 @@ mod tests {
 		_cursor: Option<(crate::timestamp::Timestamp, uuid::Uuid)>,
 		_batch: usize,
 		_db: Arc<DatabaseConnection>,
-	) -> Pin<
-		Box<
-			dyn Future<
-					Output = Result<
-						Vec<(uuid::Uuid, serde_json::Value, crate::timestamp::Timestamp)>,
-						sea_orm::DbErr,
-					>,
-				> + Send,
-		>,
-	> {
-		Box::pin(async { Ok(Vec::new()) })
+	) -> Pin<Box<dyn Future<Output = Result<SyncPage, sea_orm::DbErr>> + Send>> {
+		Box::pin(async { Ok(SyncPage::default()) })
 	}
 
 	fn failing_delete(
@@ -1141,10 +1126,10 @@ mod tests {
 		apply_state_change("test_registry_owned", serde_json::json!({}), disconnected())
 			.await
 			.unwrap();
-		let rows = query_device_state("test_registry_owned", None, None, None, 5, disconnected())
+		let page = query_device_state("test_registry_owned", None, None, None, 5, disconnected())
 			.await
 			.unwrap();
-		assert!(rows.is_empty());
+		assert_eq!(page, SyncPage::default());
 		let uuid = uuid::Uuid::new_v4();
 		assert!(matches!(
 			apply_deletion("test_registry_owned", uuid, disconnected()).await,
@@ -1320,11 +1305,19 @@ mod tests {
 		db.migrate().await.unwrap();
 		let conn = Arc::new(db.conn().clone());
 
-		// Every shared model can be queried on an empty library.
-		let shared = query_all_shared_models(None, 10, conn.clone())
-			.await
-			.unwrap();
-		assert!(shared.values().all(|rows| !rows.is_empty()));
+		// Every shared model of the full state can be read on an empty library.
+		let models = state_models().await.unwrap();
+		assert!(models.len() >= 17, "{models:?}");
+		for model in models {
+			let last = uuid::Uuid::max();
+			shared_uuids(&model, None, 10, conn.clone())
+				.await
+				.unwrap_or_else(|e| panic!("{model}: {e}"));
+			let rows = shared_rows(&model, None, last, conn.clone())
+				.await
+				.unwrap_or_else(|e| panic!("{model}: {e}"));
+			assert_eq!(rows.left_out, [], "{model}");
+		}
 
 		// FK targets resolve through the registry and find nothing yet.
 		assert!(has_fk_lookups("device").await);

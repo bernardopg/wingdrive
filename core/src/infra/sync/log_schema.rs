@@ -35,6 +35,7 @@ const TABLES: &[&str] = &[
 		epoch TEXT NOT NULL,
 		seq INTEGER NOT NULL,
 		state_seq INTEGER NOT NULL,
+		state TEXT,
 		deletions_after TEXT,
 		updated_at TEXT NOT NULL,
 		PRIMARY KEY (device_uuid, peer_device_uuid)
@@ -54,6 +55,7 @@ const TABLES: &[&str] = &[
 		bytes INTEGER NOT NULL DEFAULT 0,
 		incomplete INTEGER NOT NULL DEFAULT 0
 	)",
+	super::waiting::TABLE,
 ];
 
 const INDEXES_AND_TRIGGERS: &[&str] = &[
@@ -110,6 +112,10 @@ pub(super) async fn prepare<C: ConnectionTrait>(conn: &C, device_id: Uuid) -> Re
 	}
 	if !has_column(conn, "shared_changes", "seq").await? {
 		number_existing_log(conn, device_id).await?;
+	}
+	// The table is older than the pages of the full state.
+	if !has_column(conn, "peer_log_cursors", "state").await? {
+		run(conn, "ALTER TABLE peer_log_cursors ADD COLUMN state TEXT").await?;
 	}
 	for sql in INDEXES_AND_TRIGGERS {
 		run(conn, sql).await?;

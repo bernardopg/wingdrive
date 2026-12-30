@@ -159,36 +159,27 @@ pub trait Syncable: Serialize + Clone {
 
 	/// Query instances of this model for sync backfill (device-owned models only)
 	///
-	/// This is an associated function that queries the database for all instances
-	/// of this model that match the given criteria. Used for backfill operations.
+	/// The page has at most `batch_size` records in the order of their time, after `cursor`.
+	/// It counts what it read, also the records that cannot be sent. Shared models are read
+	/// through [`super::pages`] and do not need this.
 	///
 	/// # Parameters
-	/// - `device_id`: Optional device filter (for multi-device filtering)
-	/// - `since`: Optional timestamp to only get records modified after this time
-	/// - `batch_size`: Maximum number of records to return
-	/// - `db`: Database connection
-	///
-	/// # Returns
-	/// Vector of (uuid, json_data, timestamp) tuples
+	/// - `device_id`: Only records that this device owns
+	/// - `since`: Only records changed at or after this time
 	fn query_for_sync(
 		device_id: Option<Uuid>,
 		since: Option<crate::timestamp::Timestamp>,
 		cursor: Option<(crate::timestamp::Timestamp, Uuid)>,
 		batch_size: usize,
 		db: &DatabaseConnection,
-	) -> impl std::future::Future<
-		Output = Result<
-			Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)>,
-			sea_orm::DbErr,
-		>,
-	> + Send
+	) -> impl std::future::Future<Output = Result<super::SyncPage, sea_orm::DbErr>> + Send
 	where
 		Self: Sized,
 	{
 		async move {
-			// Default implementation returns empty - models must override
+			// Default implementation finds nothing - models must override
 			let _ = (device_id, since, cursor, batch_size, db);
-			Ok(Vec::new())
+			Ok(super::SyncPage::default())
 		}
 	}
 
@@ -558,7 +549,7 @@ mod tests {
 		let conn = db.conn();
 		let uuid = Uuid::new_v4();
 
-		let rows = PlainModel::query_for_sync(
+		let page = PlainModel::query_for_sync(
 			Some(uuid),
 			Some(crate::timestamp::Timestamp::now()),
 			Some((crate::timestamp::Timestamp::now(), uuid)),
@@ -567,7 +558,7 @@ mod tests {
 		)
 		.await
 		.unwrap();
-		assert!(rows.is_empty());
+		assert_eq!(page, crate::infra::sync::SyncPage::default());
 
 		PlainModel::apply_state_change(serde_json::json!({"uuid": uuid}), conn)
 			.await

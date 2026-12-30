@@ -166,41 +166,6 @@ impl Syncable for Model {
 		Ok(records.into_iter().map(|r| (r.id, r.uuid)).collect())
 	}
 
-	async fn query_for_sync(
-		_device_id: Option<Uuid>,
-		since: Option<crate::timestamp::Timestamp>,
-		_cursor: Option<(crate::timestamp::Timestamp, Uuid)>,
-		batch_size: usize,
-		db: &DatabaseConnection,
-	) -> Result<Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)>, sea_orm::DbErr> {
-		use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
-
-		let mut query = Entity::find();
-
-		if let Some(since_time) = since {
-			query = query.filter(Column::UpdatedAt.gte(since_time));
-		}
-
-		query = query.limit(batch_size as u64);
-
-		let results = query.all(db).await?;
-
-		let mut sync_results = Vec::new();
-		for metadata in results {
-			let json = match metadata.to_sync_json() {
-				Ok(j) => j,
-				Err(e) => {
-					tracing::warn!(error = %e, uuid = %metadata.uuid, "Failed to serialize user_metadata for sync");
-					continue;
-				}
-			};
-
-			sync_results.push((metadata.uuid, json, metadata.updated_at));
-		}
-
-		Ok(sync_results)
-	}
-
 	async fn apply_shared_change(
 		entry: SharedChangeEntry,
 		db: &DatabaseConnection,

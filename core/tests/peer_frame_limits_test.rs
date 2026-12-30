@@ -375,6 +375,7 @@ async fn a_sync_answer_is_limited_and_the_largest_page_arrives() -> Result<()> {
 		deleted_uuids: vec![],
 		checkpoint: None,
 		has_more: false,
+		left_out: vec![],
 	};
 	let page = framed(&serde_json::to_vec(&page)?);
 	assert!(page.len() > 16 * MIB, "larger than an unasked message");

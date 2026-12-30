@@ -65,55 +65,6 @@ impl Syncable for Model {
 		&[]
 	}
 
-	async fn query_for_sync(
-		_device_id: Option<Uuid>,
-		since: Option<crate::timestamp::Timestamp>,
-		cursor: Option<(crate::timestamp::Timestamp, Uuid)>,
-		batch_size: usize,
-		db: &DatabaseConnection,
-	) -> Result<Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)>, sea_orm::DbErr> {
-		use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
-
-		let mut query = Entity::find();
-
-		if let Some(since_time) = since {
-			query = query.filter(Column::UpdatedAt.gte(since_time));
-		}
-
-		if let Some((cursor_ts, cursor_uuid)) = cursor {
-			query = query.filter(
-				Condition::any().add(Column::UpdatedAt.gt(cursor_ts)).add(
-					Condition::all()
-						.add(Column::UpdatedAt.eq(cursor_ts))
-						.add(Column::Uuid.gt(cursor_uuid)),
-				),
-			);
-		}
-
-		query = query
-			.order_by_asc(Column::UpdatedAt)
-			.order_by_asc(Column::Uuid);
-
-		query = query.limit(batch_size as u64);
-
-		let results = query.all(db).await?;
-
-		let mut sync_results = Vec::new();
-		for record in results {
-			let json = match record.to_sync_json() {
-				Ok(j) => j,
-				Err(e) => {
-					tracing::warn!(error = %e, uuid = %record.uuid, "Failed to serialize audio_media_data for sync");
-					continue;
-				}
-			};
-
-			sync_results.push((record.uuid, json, record.updated_at));
-		}
-
-		Ok(sync_results)
-	}
-
 	fn foreign_key_mappings() -> Vec<crate::infra::sync::FKMapping> {
 		vec![]
 	}
