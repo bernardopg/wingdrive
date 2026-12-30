@@ -51,12 +51,18 @@ A crash can cut a creation or a deletion. The next daemon that finds the folder 
 | `.winglibrary.creating` | A library that was never finished | Removes the folder |
 | `.winglibrary.deleting` | A library that you deleted | Finishes the deletion |
 | Only `.winglibrary.lock` | The first or the last moment of the two above | Removes the folder |
-| Nothing | The same, or the mount point of a disk that is not there | Leaves it alone |
+| Nothing | The mount point of a disk that is not there | Leaves it alone, says so in the log, and waits for the disk |
 | Other files, but no `library.json` and no marker | A damaged library | Reports it and changes nothing |
 
-It removes a folder only when it can take the lock, so never one that another process still works on.
+It removes a folder only when it can take the lock, so never one that another process still works on. A new library is empty for a moment before it gets its marker. The daemon first writes a note about it into its data folder, so its next start knows that this empty folder is no disk.
+
+If a library is on a disk that is not connected when the daemon starts, its folder is empty, or its link leads nowhere. The daemon then does not create a new default library in its place. The log says that the folder is empty and may belong to a disk, and clients get a `LibraryLoadFailed` event with the type `EmptyFolder`. Connect the disk, and the library opens within half a minute. The daemon looks for it every 30 seconds, which reads one folder.
 
 If the library folder is a symbolic link, a deletion removes the link and leaves the files behind it where they are. If a disk is mounted on the library folder, a deletion removes the files on that disk and leaves the empty folder.
+
+You can also put a library into the libraries folder yourself while the daemon runs. It opens when nothing in its folder changed for two seconds, so a copy that takes a while is not opened halfway. A folder in it that this user may not read does not keep the library closed, and the log names it. If the copy stops for longer than that, the daemon can still try too early. Then open the library yourself, or restart the daemon.
+
+**Reset All Data** in the settings and `wing stop --reset` delete the data of this computer. In a shared libraries folder they delete only the libraries that nobody else has open. The answer names the ones that stay. If something cannot be deleted, such as a file of another user, the rest still goes, and the answer names what is left. If the libraries folder itself is a link, or a library whose disk is not there, only the link goes. A file or folder in the libraries folder that WingDrive did not create stays.
 
 ### Libraries on Network Folders and Other Filesystems
 
@@ -294,7 +300,7 @@ Mirror schedules stay out so that a restored copy never writes to folders the or
 
 ### When a Restore Is Refused
 
-WingDrive copies the backup to a hidden `.wing-restore-` folder beside your libraries. There it checks each digest, opens every database with the password, reads every page and upgrades the schema. Only then does it rename the folder into place. The rename fails if something has that name.
+WingDrive copies the backup to the new folder of the library, which does not count as one yet. See [Creating and Deleting](#creating-and-deleting). There it checks each digest, opens every database with the password, reads every page and upgrades the schema. Only then does the folder become a library.
 
 | Problem | Result |
 | --- | --- |
@@ -304,7 +310,7 @@ WingDrive copies the backup to a hidden `.wing-restore-` folder beside your libr
 | This profile already has the library, open or closed | Refused |
 | Another library has the same name | Restored under the next free name |
 
-A refused restore does not change the backup, the original library or any library in the profile. If the computer loses power, a `.wing-restore-` or `.wing-backup-` folder can stay behind. WingDrive never opens it, and you can delete it when no backup or restore is running.
+A refused restore does not change the backup, the original library or any library in the profile. If the daemon crashes or the computer loses power, the next start of the daemon removes the half restored library, and the hidden `.wing-backup-` folder of a half written backup. If the disk of the backup is not connected then, a later start removes it. Up to 3.20.0 these folders stayed, and a restore used a hidden `.wing-restore-` folder. WingDrive does not remove those old ones, because it cannot know whether another computer still writes them. You can delete them when no backup or restore is running.
 
 The digests detect damage. They do not prove who wrote a backup without a password. SQLCipher also authenticates each page of a protected database.
 

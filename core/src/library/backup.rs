@@ -5,12 +5,15 @@
 //! Databases are written by SQLite itself, so a backup of an open library is
 //! consistent per database and a protected one keeps its password.
 //!
-//! Both directions build the result in a hidden folder beside the destination.
-//! A backup is renamed into place at the end. A restored library moves into a
-//! new folder that is locked, as `folder` describes, so another daemon never
-//! opens half of it. A wrong password, a damaged backup or a crash therefore
-//! never leaves a half-written library or backup that looks whole, and nothing
-//! that exists is ever overwritten.
+//! A backup is built in a hidden folder beside the destination and renamed into
+//! place at the end. A library is restored in its own new folder, which stays
+//! locked and marked as unfinished until everything is checked, as `folder`
+//! describes. A wrong password, a damaged backup or a crash therefore never
+//! leaves a half-written library or backup that looks whole, and nothing that
+//! exists is ever overwritten.
+//!
+//! A crash leaves the hidden folder or the marked one behind. The lock tells
+//! about the second. The first can be anywhere, so a [`Note`] names it.
 
 use std::{
 	collections::HashSet,
@@ -24,6 +27,7 @@ use uuid::Uuid;
 use super::{
 	config::LibraryConfig,
 	error::{LibraryError, Result},
+	note::Note,
 	Library, LIBRARY_CONFIG_VERSION, LIBRARY_DB_FILENAME,
 };
 use crate::{
@@ -37,6 +41,9 @@ const FORMAT_VERSION: u32 = 1;
 pub(super) const CONFIG_FILENAME: &str = "library.json";
 const JOBS_DB_FILENAME: &str = "jobs.db";
 const SYNC_DB_FILENAME: &str = "sync.db";
+/// The `library.json` of a restored library until everything else is checked.
+pub(super) const RESTORED_CONFIG_FILENAME: &str = "restored.json";
+pub(super) const STAGING_PREFIX: &str = ".wing-backup-";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BackupFile {
@@ -283,8 +290,13 @@ impl Library {
 			Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
 			Err(e) => return Err(e.into()),
 		}
+		let name = format!("{STAGING_PREFIX}{}", Uuid::new_v4().simple());
+		let hidden = std::path::absolute(parent)?.join(&name);
+		// Before the folder, and dropped after it.
+		let _note = Note::write(&self.core_context.data_dir, &hidden).await;
 		let staging = tempfile::Builder::new()
-			.prefix(".wing-backup-")
+			.prefix(&name)
+			.rand_bytes(0)
 			.tempdir_in(parent)?;
 		let root = staging.path();
 		let password = self.db().password.as_ref();
@@ -352,7 +364,10 @@ pub(super) async fn read_manifest(backup: &Path) -> Result<BackupManifest> {
 	};
 	let manifest: BackupManifest = serde_json::from_slice(&bytes)
 		.map_err(|e| invalid(format!("{MANIFEST_FILENAME} is damaged: {e}")))?;
-	if manifest.format != FORMAT || manifest.library_id.is_nil() {
+	if manifest.format != FORMAT
+		|| manifest.library_id.is_nil()
+		|| manifest.library_name.trim().is_empty()
+	{
 		return Err(invalid(format!("{MANIFEST_FILENAME} is damaged")));
 	}
 	if manifest.version != FORMAT_VERSION {
@@ -380,16 +395,19 @@ pub(super) async fn read_manifest(backup: &Path) -> Result<BackupManifest> {
 	Ok(manifest)
 }
 
-/// Copies a backup into `staging` and proves that the copy opens.
+/// Copies a backup into the new folder of a library and proves that the copy opens.
+///
+/// The config gets the name `RESTORED_CONFIG_FILENAME`, because its own would make the
+/// folder a library.
 ///
 /// The backup itself is only read. Opening its databases in place would write
 /// to them, so every check that needs SQLite runs on the copy.
 pub(super) async fn stage(
 	backup: &Path,
 	manifest: &BackupManifest,
-	staging: &Path,
+	folder: &Path,
 	password: Option<&LibraryPassword>,
-) -> Result<LibraryConfig> {
+) -> Result<()> {
 	match (manifest.protected, password) {
 		(true, None) => return Err(invalid("Library password required")),
 		(false, Some(_)) => return Err(invalid("This backup has no password")),
@@ -407,13 +425,17 @@ pub(super) async fn stage(
 			}
 			Err(e) => return Err(e.into()),
 		}
-		let (size, digest) = copy_hashed(&source, &staging.join(&file.path)).await?;
+		let name = match file.path.as_str() {
+			CONFIG_FILENAME => RESTORED_CONFIG_FILENAME,
+			path => path,
+		};
+		let (size, digest) = copy_hashed(&source, &folder.join(name)).await?;
 		if size != file.size || digest != file.blake3 {
 			return Err(damaged("does not match the digest the backup recorded"));
 		}
 	}
 
-	let config = LibraryConfig::load(&staging.join(CONFIG_FILENAME)).await?;
+	let config = LibraryConfig::load(&folder.join(RESTORED_CONFIG_FILENAME)).await?;
 	if config.id != manifest.library_id {
 		return Err(invalid("library.json belongs to another library"));
 	}
@@ -421,20 +443,20 @@ pub(super) async fn stage(
 		return Err(invalid("The backup comes from a newer WingDrive"));
 	}
 	for file in manifest.files.iter().filter(|f| is_database(&f.path)) {
-		check_database(&staging.join(&file.path), &file.path, password).await?;
+		check_database(&folder.join(&file.path), &file.path, password).await?;
 	}
 	// Migrating here keeps a schema this version cannot upgrade out of the
 	// libraries folder.
-	let db = Database::open_with_password(&staging.join(LIBRARY_DB_FILENAME), password).await?;
+	let db = Database::open_with_password(&folder.join(LIBRARY_DB_FILENAME), password).await?;
 	let migrated = db.migrate().await;
 	let closed = close_with_timeout(db.conn().clone()).await;
 	migrated?;
 	closed?;
-	for folder in ["previews", "exports", "sidecars"] {
-		tokio::fs::create_dir_all(staging.join(folder)).await?;
+	for name in ["previews", "exports", "sidecars"] {
+		tokio::fs::create_dir_all(folder.join(name)).await?;
 	}
-	sync_dir(staging).await;
-	Ok(config)
+	sync_dir(folder).await;
+	Ok(())
 }
 
 /// Reads every page, which also makes SQLCipher authenticate every page.

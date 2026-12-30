@@ -215,6 +215,52 @@ impl PathResolver {
 		Ok(result.rows_affected())
 	}
 
+	/// Reads `path` as an address when it is one, and as a path of this device otherwise.
+	///
+	/// For operations that take a path. Lists show a location as `local://<device>/<path>`, and
+	/// people hand that back.
+	pub async fn address<C: ConnectionTrait>(db: &C, path: &Path) -> Result<WingPath, DbErr> {
+		let parsed = path
+			.to_str()
+			.filter(|path| path.contains("://"))
+			.and_then(|path| WingPath::from_uri(path).ok());
+		Ok(match parsed {
+			Some(WingPath::Physical { device_slug, path })
+				if Self::is_slug_of_this_device(db, &device_slug).await? =>
+			{
+				WingPath::local(path)
+			}
+			Some(address) => address,
+			None => WingPath::local(path),
+		})
+	}
+
+	/// The path on this device that `path` names, or the reason why there is none.
+	pub async fn local_path<C: ConnectionTrait>(db: &C, path: &Path) -> Result<PathBuf, String> {
+		let address = Self::address(db, path).await.map_err(|e| e.to_string())?;
+		let local = address.as_local_path().map(Path::to_path_buf);
+		local.ok_or_else(|| format!("{address} is not on this device"))
+	}
+
+	/// Whether `slug` means this device in the library of `db`.
+	///
+	/// A library can know this device by a slug of its own, when another member already had the
+	/// same one. `WingPath::is_local` has no library to ask, so it does not know that slug.
+	pub async fn is_slug_of_this_device<C: ConnectionTrait>(
+		db: &C,
+		slug: &str,
+	) -> Result<bool, DbErr> {
+		if WingPath::physical(slug.to_string(), "").is_local() {
+			return Ok(true);
+		}
+		let named_so = device::Entity::find()
+			.filter(device::Column::Uuid.eq(crate::device::get_current_device_id()))
+			.filter(device::Column::Slug.eq(slug))
+			.count(db)
+			.await?;
+		Ok(named_so > 0)
+	}
+
 	/// Resolve an WingPath to its entry in the database (reverse lookup)
 	/// Returns the entry with full metadata (size, file_count, aggregate_size, etc.)
 	pub async fn resolve_to_entry<C: ConnectionTrait>(

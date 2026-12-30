@@ -9,21 +9,22 @@ use crate::{
 		action::{error::ActionError, LibraryAction},
 		job::handle::JobHandle,
 	},
+	ops::indexing::PathResolver,
 };
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DuplicateDetectionAction {
-	pub paths: WingPathBatch,
+	pub paths: Vec<PathBuf>,
 	pub algorithm: String,
 	pub threshold: f64,
 }
 
 impl DuplicateDetectionAction {
 	/// Create a new duplicate detection action
-	pub fn new(paths: WingPathBatch, algorithm: String, threshold: f64) -> Self {
+	pub fn new(paths: Vec<PathBuf>, algorithm: String, threshold: f64) -> Self {
 		Self {
 			paths,
 			algorithm,
@@ -46,13 +47,8 @@ impl LibraryAction for DuplicateDetectionAction {
 	type Output = crate::infra::job::handle::JobReceipt;
 
 	fn from_input(i: Self::Input) -> Result<Self, String> {
-		let wing_paths = i
-			.paths
-			.into_iter()
-			.map(|p| WingPath::local(p))
-			.collect::<Vec<_>>();
 		Ok(DuplicateDetectionAction {
-			paths: WingPathBatch { paths: wing_paths },
+			paths: i.paths,
 			algorithm: i.algorithm,
 			threshold: i.threshold,
 		})
@@ -73,7 +69,17 @@ impl LibraryAction for DuplicateDetectionAction {
 			_ => DetectionMode::ContentHash,
 		};
 
-		let job = DuplicateDetectionJob::new(self.paths, mode);
+		let mut paths = Vec::new();
+		for path in &self.paths {
+			let local = PathResolver::local_path(library.db().conn(), path)
+				.await
+				.map_err(|message| ActionError::Validation {
+					field: "paths".to_string(),
+					message,
+				})?;
+			paths.push(WingPath::local(local));
+		}
+		let job = DuplicateDetectionJob::new(WingPathBatch::new(paths), mode);
 
 		// Dispatch job and return handle directly
 		let job_handle = library
@@ -94,7 +100,7 @@ impl LibraryAction for DuplicateDetectionAction {
 		_library: &std::sync::Arc<crate::library::Library>,
 		_context: std::sync::Arc<crate::context::CoreContext>,
 	) -> Result<crate::infra::action::ValidationResult, ActionError> {
-		if self.paths.paths.is_empty() {
+		if self.paths.is_empty() {
 			return Err(ActionError::Validation {
 				field: "paths".to_string(),
 				message: "At least one path must be specified".to_string(),
@@ -113,7 +119,7 @@ mod tests {
 	use crate::ops::files::duplicate_detection::input::DuplicateDetectionInput;
 
 	#[test]
-	fn local_input_paths_become_a_batch_with_the_same_settings() {
+	fn the_input_keeps_its_paths_and_settings() {
 		let action = DuplicateDetectionAction::from_input(DuplicateDetectionInput {
 			paths: vec!["/photos".into(), "/backup".into()],
 			algorithm: "size_only".into(),
@@ -121,8 +127,8 @@ mod tests {
 		})
 		.unwrap();
 		assert_eq!(
-			action.paths.paths,
-			vec![WingPath::local("/photos"), WingPath::local("/backup")]
+			action.paths,
+			vec![PathBuf::from("/photos"), PathBuf::from("/backup")]
 		);
 		assert_eq!(action.algorithm, "size_only");
 		assert_eq!(action.threshold, 0.5);

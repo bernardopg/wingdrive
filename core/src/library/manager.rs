@@ -348,7 +348,7 @@ impl LibraryManager {
 	}
 
 	/// Where a library goes when the caller names no folder.
-	fn default_location(&self) -> PathBuf {
+	pub(crate) fn default_location(&self) -> PathBuf {
 		self.search_paths.first().cloned().unwrap_or_else(|| {
 			crate::branding::libraries_dir().unwrap_or_else(|| PathBuf::from("."))
 		})
@@ -449,7 +449,8 @@ impl LibraryManager {
 			)
 		})?;
 		let password = new.password;
-		let (path, lock) = folder::create(&base_path, &sanitize_filename(&new.name)).await?;
+		let (path, lock) =
+			folder::create(&base_path, &sanitize_filename(&new.name), &context.data_dir).await?;
 		let _changing = self.mark_changing(&path).await;
 
 		if let Err(e) = Self::build(&path, new, &context).await {
@@ -523,7 +524,7 @@ impl LibraryManager {
 		password: Option<&crate::infra::db::cipher::LibraryPassword>,
 	) -> Result<Arc<Library>> {
 		// Under the lock, so that it cannot open once more after somebody closes it.
-		self.waiting.remove(&waiting::key(path).await);
+		self.waiting.forget(&waiting::key(path).await, path);
 
 		// Load config
 		let config_path = path.join("library.json");
@@ -787,9 +788,10 @@ impl LibraryManager {
 
 	/// Restores a backup written by [`Library::export_backup`] as a new library.
 	///
-	/// The backup is copied and checked in a hidden folder first. The library
-	/// gets a free name and is refused when this profile already has one with
-	/// the same ID, so a failed or repeated restore changes nothing on disk.
+	/// The backup is copied and checked in the new folder of the library, which does
+	/// not count as one until then. The library gets a free name and is refused
+	/// when this profile already has one with the same ID, so a failed or repeated
+	/// restore changes nothing on disk.
 	pub async fn restore_library(
 		&self,
 		backup: &Path,
@@ -811,15 +813,19 @@ impl LibraryManager {
 			.or_else(crate::branding::libraries_dir)
 			.ok_or_else(|| LibraryError::Other("No libraries folder".to_string()))?;
 		tokio::fs::create_dir_all(&base_path).await?;
-		let staging = tempfile::Builder::new()
-			.prefix(".wing-restore-")
-			.tempdir_in(&base_path)?;
-		let config = super::backup::stage(backup, &manifest, staging.path(), password).await?;
-
-		let (library_path, lock) =
-			folder::create(&base_path, &sanitize_filename(&config.name)).await?;
+		let (library_path, lock) = folder::create(
+			&base_path,
+			&sanitize_filename(&manifest.library_name),
+			&context.data_dir,
+		)
+		.await?;
 		let _changing = self.mark_changing(&library_path).await;
-		if let Err(e) = folder::move_in(&library_path, staging.path()).await {
+		let restored = async {
+			super::backup::stage(backup, &manifest, &library_path, password).await?;
+			folder::publish_file(&library_path, super::backup::RESTORED_CONFIG_FILENAME).await
+		}
+		.await;
+		if let Err(e) = restored {
 			if let Err(e) = folder::remove(&library_path, lock).await {
 				warn!(
 					"Failed to remove the unfinished library {:?}: {}",
@@ -1004,15 +1010,19 @@ impl LibraryManager {
 						if is_library_directory(&path) {
 							info!("Entry is a library directory: {:?}", path);
 							match folder::state(&path).await {
-								Ok(State::Missing) => continue,
+								Ok(State::Nothing) => {
+									info!("Nothing in {:?}", path);
+									continue;
+								}
 								Ok(State::Empty) => {
-									info!("Nothing in {:?} yet, looking again later", path);
-									self.waiting.add(waiting::key(&path).await, &path);
+									let key = waiting::key(&path).await;
+									self.waiting.add_arriving(key, &path);
+									let error = LibraryError::EmptyFolder(path.clone());
+									self.report_load_failure(&path, &error).await;
 									continue;
 								}
 								Ok(State::Unfinished) => {
-									self.waiting.add(waiting::key(&path).await, &path);
-									self.open_if_free(&path, &context).await;
+									self.open_or_wait(&path, &context).await;
 									continue;
 								}
 								Ok(State::Library) | Err(_) => {}
@@ -1060,19 +1070,20 @@ impl LibraryManager {
 			LibraryError::ConfigError(_) | LibraryError::JsonError(_) => "ConfigError",
 			LibraryError::NotALibrary(_) => "NotALibrary",
 			LibraryError::AlreadyInUse => "AlreadyInUse",
+			LibraryError::EmptyFolder(_) => "EmptyFolder",
 			_ => "Unknown",
 		};
-		if matches!(error, LibraryError::AlreadyInUse) {
-			warn!(
+		match error {
+			LibraryError::AlreadyInUse => warn!(
 				"The library at {:?} is in use by another process. It opens here when that one ends.",
 				path
-			);
-		} else {
-			error!(
+			),
+			LibraryError::EmptyFolder(_) => warn!("{}. The library then opens by itself.", error),
+			_ => error!(
 				"Failed to load library from {:?}: {}. It stays closed until you open it or \
 				 the next start.",
 				path, error
-			);
+			),
 		}
 		self.event_bus.emit(Event::LibraryLoadFailed {
 			id,
@@ -1113,7 +1124,7 @@ impl LibraryManager {
 					// Another daemon is creating or deleting it, or is about to.
 					if matches!(
 						folder::state(&path).await,
-						Ok(State::Missing | State::Empty | State::Unfinished)
+						Ok(State::Nothing | State::Empty | State::Unfinished)
 					) {
 						continue;
 					}
@@ -1130,10 +1141,41 @@ impl LibraryManager {
 		Ok(discovered)
 	}
 
+	/// Closes all libraries and deletes the libraries folder in `data_dir`. Goes on after
+	/// one that cannot be deleted, and says what stays.
+	pub async fn delete_everything(&self, data_dir: &Path) -> super::reset::Remaining {
+		let folder = self.default_location();
+		let is_ours = folder.starts_with(data_dir);
+		// What is behind a link stays, see `delete_libraries`.
+		let is_folder = is_ours
+			&& tokio::fs::symlink_metadata(&folder)
+				.await
+				.is_ok_and(|metadata| metadata.is_dir());
+		for library in self.list().await {
+			// One that the user opened from another place only closes.
+			let gone = if is_folder && library.path().parent() == Some(folder.as_path()) {
+				self.delete_library(library.id(), true).await
+			} else {
+				self.close_library(library.id()).await
+			};
+			// It is closed in any case, and what is left of its folder gets another try below.
+			if let Err(e) = gone {
+				warn!("Failed to delete {:?}: {}", library.path(), e);
+			}
+		}
+		if is_ours {
+			super::reset::delete_libraries(&folder).await
+		} else {
+			Default::default()
+		}
+	}
+
 	/// Count .winglibrary directories in search paths without attempting to load them
 	///
-	/// An empty one does not count: a crash right at the start of a creation leaves
-	/// it, and the first start would never make its default library.
+	/// An empty one counts, because it can belong to a disk that is not there. The
+	/// first library would otherwise be replaced by a new, empty default one. What a
+	/// crash of the first start leaves of the default library does not get here: the
+	/// start removes it before, through its [`super::note::Note`].
 	pub async fn count_library_directories(&self) -> usize {
 		let mut count = 0;
 
@@ -1147,7 +1189,7 @@ impl LibraryManager {
 					while let Some(entry) = entries.next_entry().await.ok().flatten() {
 						let path = entry.path();
 						if is_library_directory(&path)
-							&& !matches!(folder::state(&path).await, Ok(State::Empty))
+							&& !matches!(folder::state(&path).await, Ok(State::Nothing))
 						{
 							count += 1;
 						}
@@ -2012,8 +2054,8 @@ impl LibraryManager {
 							}
 
 							match event.kind {
-								notify::EventKind::Create(_) | notify::EventKind::Modify(_) => {
-									debug!("Library create/modify event: {:?}", path);
+								kind if is_arrival(&kind) => {
+									debug!("Library create event: {:?}", path);
 									pending_creates.insert(path.clone(), now);
 									pending_removes.remove(path);
 								}
@@ -2058,7 +2100,7 @@ impl LibraryManager {
 								}
 							};
 							let manager = ctx.libraries().await;
-							manager.open_from_event(&path, event_time, &ctx).await;
+							manager.wait_from_event(&path, event_time).await;
 						}
 
 						// Process removes that have been stable for debounce duration
@@ -2116,13 +2158,8 @@ impl LibraryManager {
 		Ok(())
 	}
 
-	/// Opens a library that appeared in the libraries folder.
-	async fn open_from_event(
-		&self,
-		path: &Path,
-		event_time: std::time::Instant,
-		context: &Arc<CoreContext>,
-	) {
+	/// Puts a library that appeared in the libraries folder on the waiting list.
+	async fn wait_from_event(&self, path: &Path, event_time: std::time::Instant) {
 		// In progress, or finished after this event: either way the event is
 		// about a change of this process, not about a library dropped in.
 		if self.changed_here(path, event_time).await {
@@ -2134,65 +2171,28 @@ impl LibraryManager {
 			return;
 		}
 		match folder::state(path).await {
-			Ok(State::Missing) => return,
-			// Another daemon is at work on it.
-			Ok(State::Empty | State::Unfinished) => {
+			Ok(State::Nothing) => return,
+			Ok(State::Unfinished) => {
 				debug!("Library {:?} is not complete, looking again later", path);
 				self.waiting.add(key, path);
 				return;
 			}
-			Ok(State::Library) | Err(_) => {}
+			Ok(State::Empty | State::Library) | Err(_) => {}
 		}
-		debug!("Processing library create: {:?}", path);
-
-		// Load library config to get ID
-		let config = match LibraryConfig::load(&path.join("library.json")).await {
-			Ok(config) => config,
-			Err(e) => {
-				warn!("Failed to load library config from {:?}: {}", path, e);
+		if let Ok(config) = LibraryConfig::load(&path.join("library.json")).await {
+			if self.libraries.read().await.contains_key(&config.id) {
+				debug!("Library {} already open, skipping", config.id);
 				return;
 			}
-		};
-		// Check if already open
-		if self.libraries.read().await.contains_key(&config.id) {
-			debug!("Library {} already open, skipping", config.id);
-			return;
 		}
 
-		let lock = folder::lock(path).await;
-		// Once more, because the lock can take a while. The user may have closed the library
-		// meanwhile, or this process itself has the lock and is opening it.
+		debug!("Library {:?} appeared, looking again later", path);
+		self.waiting.add_arriving(key.clone(), path);
+		// Whoever opens or closes it here says so first and takes it off the list then, so one
+		// of the two sees the other.
 		if self.changed_here(path, event_time).await {
 			debug!("Library {:?} was changed here meanwhile", path);
-			return;
-		}
-		let lock = match lock {
-			Ok(lock) => lock,
-			Err(LibraryError::AlreadyInUse) => {
-				info!("{:?} opens here when no other process uses it", path);
-				self.waiting.add(key, path);
-				return;
-			}
-			Err(e) => {
-				warn!("Failed to auto-open library from {:?}: {}", path, e);
-				return;
-			}
-		};
-		match self.open_locked(path, lock, context.clone(), None).await {
-			Ok(library) => {
-				self.attach(&library, context).await;
-				info!(
-					"Auto-opened library from filesystem: {} at {:?}",
-					library.id(),
-					path
-				);
-			}
-			Err(LibraryError::AlreadyOpen(id)) => {
-				debug!("Library {} already open", id);
-			}
-			Err(e) => {
-				warn!("Failed to auto-open library from {:?}: {}", path, e);
-			}
+			self.waiting.remove(&key);
 		}
 	}
 
@@ -2247,6 +2247,18 @@ pub(crate) async fn remove_plain_copies(folder: &Path) {
 	}
 }
 
+/// Whether an event of the libraries folder can mean that a folder appeared in it.
+///
+/// One that only changed did not. A system may report that when something in the folder
+/// changes, as with every library that is closed, and it must not open again because of it.
+fn is_arrival(kind: &notify::EventKind) -> bool {
+	matches!(
+		kind,
+		notify::EventKind::Create(_)
+			| notify::EventKind::Modify(notify::event::ModifyKind::Name(_))
+	)
+}
+
 /// Check if a path is a library directory
 fn is_library_directory(path: &Path) -> bool {
 	crate::branding::is_library_dir_name(path)
@@ -2292,6 +2304,52 @@ mod tests {
 		assert_eq!(sanitize_filename("My\\Library"), "My-Library");
 		assert_eq!(sanitize_filename("My:Library"), "My-Library");
 		assert_eq!(sanitize_filename("My*Library?"), "My-Library-");
+	}
+
+	/// What the watcher of the libraries folder hears while a library in it closes.
+	///
+	/// macOS reports the creation of the folder once more, which happened before.
+	#[cfg(not(target_os = "macos"))]
+	#[test]
+	fn closing_a_library_is_no_arrival() {
+		let dir = TempDir::new().unwrap();
+		let closing = dir.path().join("Closing.winglibrary");
+		std::fs::create_dir(&closing).unwrap();
+		let lock = LibraryLock::acquire(&closing).unwrap();
+		let (sender, events) = std::sync::mpsc::channel();
+		let mut watcher = notify::recommended_watcher(move |event| {
+			let _ = sender.send(event);
+		})
+		.unwrap();
+		watcher
+			.watch(dir.path(), RecursiveMode::NonRecursive)
+			.unwrap();
+
+		// Its file goes with it.
+		drop(lock);
+		let created = dir.path().join("Created.winglibrary");
+		std::fs::create_dir(&created).unwrap();
+		let from = dir.path().join("elsewhere");
+		std::fs::create_dir(&from).unwrap();
+		let moved = dir.path().join("Moved.winglibrary");
+		std::fs::rename(&from, &moved).unwrap();
+
+		let mut arrived = std::collections::HashSet::new();
+		let mut changes = 0;
+		while arrived.len() < 2 {
+			let event = events
+				.recv_timeout(Duration::from_secs(30))
+				.unwrap_or_else(|_| panic!("arrived: {arrived:?}, changes: {changes}"))
+				.unwrap();
+			for path in &event.paths {
+				if path.file_name() == closing.file_name() {
+					assert!(!is_arrival(&event.kind), "{event:?}");
+					changes += 1;
+				} else if is_library_directory(path) && is_arrival(&event.kind) {
+					arrived.insert(path.file_name().unwrap().to_owned());
+				}
+			}
+		}
 	}
 
 	#[tokio::test]

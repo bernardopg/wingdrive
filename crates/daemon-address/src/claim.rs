@@ -14,7 +14,9 @@ use thiserror::Error;
 use tracing::info;
 
 use crate::{
+	check_instance_name,
 	find::{answer_of, own_device_id, Answer},
+	hold::{process, Hold},
 	loopback, preferred_port,
 	record::{self, Lock, LockError},
 	reserve::{reserve, Reserved},
@@ -45,6 +47,8 @@ impl From<String> for Listen {
 
 #[derive(Debug, Error)]
 pub enum ClaimError {
+	#[error("{0}")]
+	Name(String),
 	#[error("Another WingDrive daemon{} already uses {}", process(.process_id), .data_dir.display())]
 	DataDirInUse {
 		data_dir: PathBuf,
@@ -63,10 +67,6 @@ pub enum ClaimError {
 	},
 }
 
-fn process(id: &Option<u32>) -> String {
-	id.map(|id| format!(" (process {id})")).unwrap_or_default()
-}
-
 fn in_use_or(error: &io::Error) -> String {
 	if error.kind() == io::ErrorKind::AddrInUse {
 		format!("another daemon or program uses it ({error})")
@@ -82,16 +82,16 @@ pub struct Claim {
 	lock: Lock,
 }
 
-/// Keeps other daemons away from the data folder until it is dropped.
-pub struct Running(#[allow(dead_code)] Lock);
-
 impl Claim {
 	/// Claims `data_dir`, which is the folder of the instance itself, and an address.
 	pub async fn take(data_dir: &Path, listen: impl Into<Listen>) -> Result<Self, ClaimError> {
 		let listen = listen.into();
 		let instance = match &listen {
 			Listen::At(_) => None,
-			Listen::Instance(name) => Some(name.clone()),
+			Listen::Instance(name) => {
+				check_instance_name(name).map_err(ClaimError::Name)?;
+				Some(name.clone())
+			}
 		};
 		let mut lock = tokio::task::spawn_blocking({
 			let (data_dir, instance) = (data_dir.to_path_buf(), instance.clone());
@@ -138,8 +138,13 @@ impl Claim {
 	}
 
 	/// The address to listen on, and what to keep until the libraries are closed again.
-	pub fn split(self) -> (Reserved, Running) {
-		(self.reserved, Running(self.lock))
+	pub fn split(self) -> (Reserved, Hold) {
+		(self.reserved, Hold(self.lock))
+	}
+
+	/// The name of the instance, unless it is the default one.
+	pub fn instance(&self) -> Option<&str> {
+		self.lock.instance()
 	}
 }
 
