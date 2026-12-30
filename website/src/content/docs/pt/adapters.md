@@ -78,7 +78,9 @@ Abaixo do texto, um item lista os registros relacionados a ele: os comentários 
 <figcaption>Um item aberto pela busca.</figcaption>
 </figure>
 
-Todas as palavras digitadas precisam aparecer, e o começo de uma palavra basta: `tomat` encontra *tomatoes*. Itens que a verificação de segurança pôs em quarentena nunca aparecem. Na lista da fonte, eles levam a marca *Em quarentena*.
+Todas as palavras digitadas precisam aparecer, e o começo de uma palavra basta: `tomat` encontra *tomatoes*.
+
+Um texto vindo de um serviço pode esconder instruções para um assistente de IA. O WingDrive está preparado para manter esses itens fora da busca e marcá-los como *Em quarentena* na lista da fonte, mas **nada é posto em quarentena ainda**: a verificação que lê os textos é provisória e deixa passar todos os itens.
 
 ## O que os adaptadores podem acessar
 
