@@ -112,16 +112,25 @@ fn text(report: &Report) -> String {
 		};
 		lines.push(format!("  {what:<10}  {}", difference.path.display()));
 	}
-	lines.push(match &report.accepted {
-		Some(accepted) => format!(
-			"The new disk has {} locations now. {} scans started; missing files leave the index.",
-			accepted.locations.len(),
-			accepted.jobs.len()
+	match &report.accepted {
+		Some(accepted) => {
+			lines.push(format!(
+				"The new disk has {} locations now. {} scans started; missing files leave the index.",
+				accepted.locations.len(),
+				accepted.jobs.len()
+			));
+			for id in &accepted.unscanned {
+				lines.push(format!(
+					"The scan of {id} did not start. Run: wing location rescan {id}"
+				));
+			}
+		}
+		None => lines.push(
+			"Nothing was changed. Run the command again with --apply to keep the locations on the \
+			new disk. Missing files then leave the index with their tags."
+				.into(),
 		),
-		None => "Nothing was changed. Run the command again with --apply to keep the locations on \
-			the new disk. Missing files then leave the index with their tags."
-			.into(),
-	});
+	}
 	lines.join("\n") + "\n"
 }
 
@@ -179,9 +188,12 @@ Missing files then leave the index with their tags.
 	fn the_end_says_what_happened() {
 		let accepted = json!({
 			"locations": ["550e8400-e29b-41d4-a716-446655440000"],
-			"jobs": ["550e8400-e29b-41d4-a716-446655440000"],
+			"jobs": [],
+			"unscanned": ["550e8400-e29b-41d4-a716-446655440000"],
 		});
 		let text = report(json!([]), accepted);
+		let rescan = "Run: wing location rescan 550e8400-e29b-41d4-a716-446655440000\n";
+		assert!(text.contains(rescan), "{text}");
 		assert!(text.contains("0 files and folders differ.\n"), "{text}");
 		assert!(text.contains("The new disk has 1 locations now."), "{text}");
 		assert!(!text.contains("--apply"), "{text}");

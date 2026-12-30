@@ -74,7 +74,7 @@ test('the disks are compared in parts, and only the confirmation changes somethi
 			await second;
 			return {entries: 3, same_files: 1200, differences: [cut], next: null};
 		},
-		'action:locations.accept_disk.input': {locations: ['docs', 'photos'], jobs: ['j1', 'j2']}
+		'action:locations.accept_disk.input': {locations: ['docs', 'photos'], jobs: ['j1', 'j2'], unscanned: []}
 	});
 	await compare();
 	await waitForText('Compared 6 of 9…');
@@ -100,6 +100,19 @@ test('the disks are compared in parts, and only the confirmation changes somethi
 	await waitForText('The new disk was accepted');
 	expect(daemon.callsTo('action:locations.accept_disk.input')).toEqual([asked]);
 	await waitFor(() => !text().includes('1,204 files are the same.'));
+});
+
+test('a scan that did not start is named, and the disk is accepted all the same', async () => {
+	await show({
+		'query:locations.compare_disk': {entries: 9, same_files: 9, differences: [], next: null},
+		'action:locations.accept_disk.input': {locations: ['docs', 'photos'], jobs: ['j1'], unscanned: ['photos']}
+	});
+	await compare();
+	await waitForText('9 files are the same.');
+	await click(button('Use the new disk'));
+	await waitForText('but the scan of Photos did not start');
+	expect(text()).not.toContain('Nothing was changed');
+	await waitFor(() => !text().includes('9 files are the same.'));
 });
 
 test('a disk without any of the files says so, and a refusal keeps the dialog open', async () => {

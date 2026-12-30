@@ -187,6 +187,9 @@ pub struct AcceptDiskOutput {
 	pub locations: Vec<Uuid>,
 	/// The scans that compare the index with the new disk.
 	pub jobs: Vec<Uuid>,
+	/// Locations that are on the new disk, but whose scan did not start. Somebody has to rescan
+	/// them: the automatic check trusts the dates of the folders, which a copy keeps.
+	pub unscanned: Vec<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -219,17 +222,20 @@ impl LibraryAction for AcceptDiskAction {
 		let mut output = AcceptDiskOutput {
 			locations: accepted.iter().map(|location| location.uuid).collect(),
 			jobs: Vec::new(),
+			unscanned: Vec::new(),
 		};
 		for location in accepted.iter().filter(|row| row.index_mode != "none") {
 			let scan = LocationRescanAction::new(LocationRescanInput {
 				location_id: location.uuid,
 				full_rescan: false,
 			});
-			// Acceptance already committed. A failed scan must not invite a second acceptance.
+			// The locations have changed disks already, so this is no failure of the action.
 			match scan.execute(library.clone(), context.clone()).await {
 				Ok(started) => output.jobs.push(started.job_id),
-				Err(error) => tracing::warn!(location = %location.uuid, %error,
-					"Accepted the replacement disk but could not start its scan"),
+				Err(error) => {
+					tracing::warn!(%error, id = %location.uuid, "The scan of a new disk did not start");
+					output.unscanned.push(location.uuid);
+				}
 			}
 		}
 		Ok(output)

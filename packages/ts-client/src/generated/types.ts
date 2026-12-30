@@ -16,6 +16,11 @@ export type AcceptDiskOutput = {
 	locations: string[],
 	/**  The scans that compare the index with the new disk. */
 	jobs: string[],
+	/**
+	 *  Locations that are on the new disk, but whose scan did not start. Somebody has to rescan
+	 *  them: the automatic check trusts the dates of the folders, which a copy keeps.
+	 */
+	unscanned: string[],
 };
 
 export type AccessQuestion = 

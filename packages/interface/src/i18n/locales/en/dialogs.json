@@ -724,6 +724,7 @@
 		"effect": "Tags, collections and settings stay with every file that the new disk has. A full scan follows, and missing files leave the index with their tags. WingDrive changes nothing on the disks.",
 		"confirm": "Use the new disk",
 		"done": "The new disk was accepted. The scan started.",
+		"unscanned": "The new disk was accepted, but the scan of {{names}} did not start. Reindex it by hand.",
 		"failed": "Nothing was changed: {{error}}"
 	},
 	"ui": {

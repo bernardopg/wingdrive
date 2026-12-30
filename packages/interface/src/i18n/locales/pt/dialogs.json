@@ -724,6 +724,7 @@
 		"effect": "Tags, coleções e configurações continuam em todos os arquivos que o disco novo tem. Em seguida há uma varredura completa, e os arquivos ausentes saem do índice com as tags. O WingDrive não altera nada nos discos.",
 		"confirm": "Usar o disco novo",
 		"done": "O disco novo foi aceito. A varredura começou.",
+		"unscanned": "O disco novo foi aceito, mas a varredura de {{names}} não começou. Reindexe manualmente.",
 		"failed": "Nada foi alterado: {{error}}"
 	},
 	"ui": {

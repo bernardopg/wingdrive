@@ -31,6 +31,8 @@ wing location rescan <location>
 wing location remove <location>
 ```
 
+In builds after 3.20.0, use `wing location accept-disk <location-id>` to compare the index with a replacement disk. This checks paths and sizes only. Review the differences before adding `--apply`. Files missing from the new disk leave the index along with their tags. If a scan fails to start, WingDrive has already accepted the disk. Run `wing location rescan <location-id>` for each location in the warning.
+
 Use `wing library create Archive --password` for a new library with encrypted databases.
 After the daemon restarts, run `wing library open /path/to/Archive.winglibrary --password`.
 Enter the password at the hidden prompt. WingDrive cannot recover it.
