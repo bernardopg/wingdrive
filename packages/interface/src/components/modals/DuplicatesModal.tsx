@@ -81,7 +81,13 @@ function DuplicatesDialog(props: DuplicatesDialogProps) {
 					setError(
 						result.status === "failed"
 							? result.error
-							: t(result.status === "timeout" ? "duplicates.scanTimedOut" : "duplicates.scanCancelled"),
+							: t(
+									result.status === "resultLost"
+										? "duplicates.scanResultLost"
+										: result.status === "timeout"
+											? "duplicates.scanTimedOut"
+											: "duplicates.scanCancelled",
+								),
 					);
 				}
 			})
@@ -130,7 +136,13 @@ function DuplicatesDialog(props: DuplicatesDialogProps) {
 				throw new Error(
 					result.status === "failed"
 						? result.error
-						: t(result.status === "timeout" ? "duplicates.removeTimedOut" : "duplicates.removeCancelled"),
+						: t(
+								result.status === "resultLost"
+									? "duplicates.removeResultLost"
+									: result.status === "timeout"
+										? "duplicates.removeTimedOut"
+										: "duplicates.removeCancelled",
+							),
 				);
 			}
 			undo.recordJournaled("remove duplicates", receipt.id);

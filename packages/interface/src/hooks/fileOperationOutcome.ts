@@ -9,10 +9,11 @@ export type FileOperationKind = 'copy' | 'move' | 'duplicate' | 'delete';
  * A job that completes can still have failed or skipped items, so "completed"
  * alone never means every item arrived. `partial` covers those runs, and
  * `running` covers a job that outlived the wait: it was not lost, it is still
- * working in the background.
+ * working in the background. `resultLost` covers a job that ended without
+ * telling which of its items arrived.
  */
 export type FileOperationStatus =
-	'success' | 'partial' | 'failed' | 'cancelled' | 'running';
+	'success' | 'partial' | 'failed' | 'cancelled' | 'running' | 'resultLost';
 
 export interface FileOperationOutcome {
 	status: FileOperationStatus;
@@ -108,6 +109,14 @@ export function summarizeFileOperation(
 					operation: i18n.t(`common:${NOUN[kind]}`)
 				})
 			};
+		case 'resultLost':
+			return {
+				...empty,
+				status: 'resultLost',
+				message: i18n.t('common:fileOperation.resultLost', {
+					operation: i18n.t(`common:${NOUN[kind]}`)
+				})
+			};
 		case 'completed':
 			break;
 	}
@@ -167,6 +176,7 @@ export function combineFileOperations(
 	);
 	const running = outcomes.some((o) => o.status === 'running');
 	const cancelled = outcomes.some((o) => o.status === 'cancelled');
+	const resultLost = outcomes.some((o) => o.status === 'resultLost');
 
 	const parts = [i18n.t('common:fileOperation.completed', {
 		operation: pastTense(kind),
@@ -176,12 +186,13 @@ export function combineFileOperations(
 	if (skipped > 0) parts.push(i18n.t('common:fileOperation.skippedCount', {count: skipped}));
 	if (running) parts.push(i18n.t('common:fileOperation.someRunning'));
 	if (cancelled) parts.push(i18n.t('common:fileOperation.someCancelled'));
+	if (resultLost) parts.push(i18n.t('common:fileOperation.someResultLost'));
 
-	const clean = failed === 0 && skipped === 0 && !running && !cancelled;
+	const clean = failed === 0 && skipped === 0 && !running && !cancelled && !resultLost;
 	return {
 		status: clean
 			? 'success'
-			: done === 0 && failed > 0 && !running
+			: done === 0 && failed > 0 && !running && !resultLost
 				? 'failed'
 				: 'partial',
 		message: parts.join(', '),

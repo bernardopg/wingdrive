@@ -679,6 +679,7 @@
 		"uploading_one": "Enviando {{count}} item para o Google Fotos ({{email}})",
 		"uploading_other": "Enviando {{count}} itens para o Google Fotos ({{email}})",
 		"uploaded": "Enviado para o Google Fotos ({{email}})",
+		"resultLost": "O envio para o Google Fotos ({{email}}) terminou, mas o resultado não chegou. Alguns itens podem ter falhado, então confira o Google Fotos.",
 		"failed": "O envio para o Google Fotos falhou: {{error}}"
 	},
 	"cloudEdit": {

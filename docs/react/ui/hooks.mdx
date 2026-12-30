@@ -281,8 +281,7 @@ function JobProgress() {
   const [progress, setProgress] = useState(0);
 
   useEvent('JobProgress', (event) => {
-    const jobProgress = event.JobProgress;
-    setProgress(jobProgress.progress_percentage);
+    setProgress(event.JobProgress.progress ?? 0);
   });
 
   return <ProgressBar value={progress} />;
@@ -290,35 +289,38 @@ function JobProgress() {
 ```
 
 **Features:**
-- **Event filtering** - Only receives events of specified type
+- **Event filtering** - The handler gets only the events that you name. Pass an array for more than one
 - **Automatic cleanup** - Unsubscribes on unmount
-- **Type-safe** - Event type is checked at compile time
+- **Type-safe** - A name that is not an event, or a field that the event does not have, is a compile error
 
 **Examples:**
 
 ```tsx
-// Listen for file creation
-useEvent('FileCreated', (event) => {
-  console.log('New file:', event.FileCreated.path);
-});
-
-// Listen for indexing progress
-useEvent('IndexingProgress', (event) => {
-  const { location_id, progress } = event.IndexingProgress;
-  updateProgress(location_id, progress);
-});
-
-// Listen for library sync events
-useEvent('LibrarySynced', (event) => {
-  console.log('Library synced:', event.LibrarySynced.library_id);
+// Listen for a new library
+useEvent('LibraryCreated', (event) => {
+  console.log('New library:', event.LibraryCreated.name);
 });
 
 // Listen for job completion
 useEvent('JobCompleted', (event) => {
-  const job = event.JobCompleted;
-  toast.success(`Job ${job.name} completed!`);
+  console.log('Finished:', event.JobCompleted.job_type);
 });
 ```
+
+#### Lost events
+
+An event is an object with one key, except for the ones without data, which are strings: `"Refresh"`, `"CoreStarted"` and `"CoreShutdown"`. The daemon sends `"Refresh"` when it lost events or changed many things at once. Everything that you know from an event can be out of date then.
+
+`WingDriveProvider` reads every query again after a `"Refresh"`. A component that shows only query data needs nothing more. A component that keeps state from events has to ask for the string too, and read that state again:
+
+```tsx
+useEvent(['JobProgress', 'Refresh'], (event) => {
+  if (event === 'Refresh') return void readTheJobAgain();
+  setProgress(event.JobProgress.progress ?? 0);
+});
+```
+
+Outside of React, use `eventName(event)` from `@wingdrive/ts-client`. `'JobProgress' in event` throws when the event is a string.
 
 ### useAllEvents
 

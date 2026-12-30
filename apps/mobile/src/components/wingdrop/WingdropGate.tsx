@@ -5,7 +5,7 @@ import { useRouter } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { categoryAlert, type WingdropIncoming } from "@wingdrive/ts-client";
-import type { Event } from "@wingdrive/ts-client/generated/types";
+import type { EventOf, EventVariant } from "@wingdrive/ts-client";
 import { WingMobileCore } from "wing-mobile-core";
 import { useCoreAction, useCoreQuery, useWingDriveClient } from "../../client";
 import { useJobs } from "../../hooks/useJobs";
@@ -49,7 +49,7 @@ const EVENT_TYPES = [
 	"JobCompleted",
 	"JobFailed",
 	"JobCancelled",
-];
+] as const satisfies readonly EventVariant[];
 
 /**
  * Receives Wingdrop on every screen: asks about offers, says how drops ended and removes the copies
@@ -106,8 +106,7 @@ export function WingdropGate() {
 	useEffect(() => {
 		let unsubscribe: (() => void) | undefined;
 		let cancelled = false;
-		const handle = (event: Event) => {
-			if (typeof event !== "object") return;
+		const handle = (event: EventOf<(typeof EVENT_TYPES)[number]>) => {
 			const { endSend } = useWingdropStore.getState();
 			if ("WingdropOffered" in event || "WingdropUpdated" in event) {
 				void refreshOffers();

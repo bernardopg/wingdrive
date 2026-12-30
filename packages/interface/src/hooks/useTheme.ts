@@ -1,15 +1,15 @@
 import { createContext, useContext, useEffect, useSyncExternalStore } from 'react';
 import { toLightIcon } from '@wingdrive/assets/util';
-import { useCoreQuery, useWingDriveClient } from '../contexts/WingDriveContext';
+import { useCoreQuery } from '../contexts/WingDriveContext';
 import { applyLanguage } from '../i18n';
 import { applyTheme, readColors } from '../theme/apply';
 import { type IconColors, subscribeTints, tintedIcon, tintVersion } from '../theme/iconTint';
 import { DEFAULT_THEME } from '../theme/themes';
+import { useEvent } from './useEvent';
 
 export { applyTheme, themePreviewClass } from '../theme/apply';
 
 export function useTheme() {
-	const client = useWingDriveClient();
 	const { data: config, refetch } = useCoreQuery({ type: 'config.app.get', input: null as any });
 
 	// Apply theme on mount and when config changes
@@ -22,45 +22,10 @@ export function useTheme() {
 		applyLanguage(config?.preferences?.language || 'en');
 	}, [config?.preferences?.language]);
 
-	// Listen for config change events from Rust (following useJobs pattern)
-	useEffect(() => {
-		if (!client) return;
-
-		console.log('[useTheme] Setting up ConfigChanged subscription');
-		let unsubscribe: (() => void) | undefined;
-		let isCancelled = false;
-
-		const handleEvent = (event: any) => {
-			if ('ConfigChanged' in event) {
-				console.log('[useTheme] Received ConfigChanged event:', event.ConfigChanged);
-				const configEvent = event.ConfigChanged;
-				if (['theme', 'custom_themes', 'language'].includes(configEvent?.field)) {
-					// Refetch config; the effects above apply the new theme and language
-					refetch();
-				}
-			}
-		};
-
-		const filter = {
-			event_types: ['ConfigChanged']
-		};
-
-		client.subscribeFiltered(filter, handleEvent).then((unsub) => {
-			console.log('[useTheme] ConfigChanged subscription created');
-			if (isCancelled) {
-				console.log('[useTheme] Subscription was cancelled during setup, cleaning up');
-				unsub();
-			} else {
-				unsubscribe = unsub;
-			}
-		});
-
-		return () => {
-			console.log('[useTheme] Cleaning up ConfigChanged subscription');
-			isCancelled = true;
-			unsubscribe?.();
-		};
-	}, [client]);
+	// Refetch the config; the effects above apply the new theme and language
+	useEvent('ConfigChanged', ({ ConfigChanged: { field } }) => {
+		if (['theme', 'custom_themes', 'language'].includes(field)) void refetch();
+	});
 
 	// Listen for system theme changes when theme is set to "system"
 	useEffect(() => {

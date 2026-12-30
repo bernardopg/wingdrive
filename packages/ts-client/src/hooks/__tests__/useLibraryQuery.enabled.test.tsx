@@ -128,12 +128,13 @@ describe('useNormalizedQuery', () => {
 			initialProps: {direction: 'Asc' as SortDirection}
 		});
 		await waitFor(() => expect(result.current.isSuccess).toBe(true));
-		expect(transport.listeners.size).toBe(1);
-		const [subscribed] = transport.listeners;
+		// One for the listing, and the one of the provider for lost events.
+		expect(transport.listeners.size).toBe(2);
+		const subscribed = [...transport.listeners];
 		rerender({direction: 'Desc'});
 		await waitFor(() => expect(transport.requests).toHaveLength(2));
 		await waitFor(() => expect(result.current.isSuccess).toBe(true));
-		expect([...transport.listeners]).toEqual([subscribed!]);
+		expect([...transport.listeners]).toEqual(subscribed);
 		expect(result.current.data?.files).toEqual([]);
 
 		await act(async () => transport.emit({

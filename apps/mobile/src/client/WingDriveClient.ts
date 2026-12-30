@@ -1,6 +1,6 @@
 import { WingMobileCore } from "wing-mobile-core";
 import { ReactNativeTransport } from "./transport";
-import { WIRE_METHODS } from "@wingdrive/ts-client";
+import { WIRE_METHODS, type EventOf, type EventVariant, type RESOURCE_EVENTS } from "@wingdrive/ts-client";
 import type { Event } from "@wingdrive/ts-client/generated/types";
 import { SubscriptionManager } from "./subscriptionManager";
 
@@ -203,18 +203,21 @@ export class WingDriveClient extends SimpleEventEmitter {
   /**
    * Subscribe to filtered events from the daemon
    * Uses subscription manager to multiplex connections
+   *
+   * The callback gets only the events that the filter names, as in the shared client.
    */
-  async subscribeFiltered(
+  async subscribeFiltered<V extends EventVariant = (typeof RESOURCE_EVENTS)[number]>(
     filter: {
       resource_type?: string;
       path_scope?: any;
       library_id?: string;
       include_descendants?: boolean;
-      event_types?: string[];
+      event_types?: readonly V[];
     },
-    callback: (event: Event) => void,
+    callback: (event: EventOf<V>) => void,
   ): Promise<() => void> {
-    return this.subscriptionManager.subscribe(filter, callback);
+    // The manager drops every event that the filter does not name.
+    return this.subscriptionManager.subscribe(filter, callback as (event: Event) => void);
   }
 
   /**

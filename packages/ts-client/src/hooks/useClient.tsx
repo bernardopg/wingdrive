@@ -1,6 +1,7 @@
-import { createContext, useContext, type ReactNode } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createContext, useContext, useEffect, type ReactNode } from "react";
+import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import type { WingDriveClient } from "../client";
+import { refetchAfterLostEvents } from "./useNormalizedQuery";
 
 // Export context so platforms can provide their own wrappers
 export const WingDriveClientContext = createContext<WingDriveClient | null>(null);
@@ -31,10 +32,38 @@ export function WingDriveProvider({ client, children }: WingDriveProviderProps) 
 	return (
 		<QueryClientProvider client={queryClient}>
 			<WingDriveClientContext.Provider value={client}>
+				<LostEvents />
 				{children}
 			</WingDriveClientContext.Provider>
 		</QueryClientProvider>
 	);
+}
+
+/**
+ * Reads every query again when the daemon says that events were lost. One subscription for the
+ * whole app, without a resource type: the daemon gives `"Refresh"` to no subscription that has one.
+ */
+export function LostEvents() {
+	const client = useWingDriveClient();
+	const queryClient = useQueryClient();
+	useEffect(() => {
+		let stopped = false;
+		let unsubscribe: (() => void) | undefined;
+		client
+			.subscribeFiltered({ event_types: ["Refresh"] }, () => refetchAfterLostEvents(queryClient))
+			.then((stop) => {
+				if (stopped) stop();
+				else unsubscribe = stop;
+			})
+			.catch((error: unknown) => {
+				console.error("Failed to subscribe to lost events", error);
+			});
+		return () => {
+			stopped = true;
+			unsubscribe?.();
+		};
+	}, [client, queryClient]);
+	return null;
 }
 
 /**

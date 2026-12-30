@@ -9,6 +9,7 @@ import {
 	click,
 	fakeDaemon,
 	run,
+	settle,
 	waitFor,
 	waitForText,
 	type Answer
@@ -17,6 +18,7 @@ import {mountExplorer} from '../../__tests__/explorerHarness';
 import {deviceFixture, libraryFixture, locationFixture, volumeFixture} from '../../__tests__/fixtures';
 
 const {Overview} = await import('./index');
+const {useVolumeIndexingStore} = await import('../../stores/volumeIndexingStore');
 
 afterEach(cleanup);
 
@@ -54,6 +56,51 @@ function overview(answers: Record<string, Answer> = {}) {
 	});
 	return mountExplorer(<Overview />, {daemon, path: null}).then(view => ({view, daemon}));
 }
+
+describe('the index bar of a volume', () => {
+	const fingerprint = volumeFixture().fingerprint;
+	const runs = {id: 'index-1', name: 'Job index-1', status: 'running', progress: 0.4, created_at: ''};
+	afterEach(() => useVolumeIndexingStore.getState().clearVolumeJob(fingerprint));
+
+	/** `job` is what the core says about the job when the app asks. */
+	async function indexing(job: Answer) {
+		const {daemon} = await overview({'query:jobs.info': job});
+		await waitForText('System');
+		useVolumeIndexingStore.getState().setVolumeJob(fingerprint, 'index-1');
+		const progress = (job_id: string) => ({
+			JobProgress: {job_id, generic_progress: {percentage: 0.4, completion: {completed: 8, bytes_completed: 1024}, performance: {rate: 2}}}
+		});
+		await run(() => daemon.emit(progress('another')));
+		expect(document.body.textContent).not.toContain('Indexing: ');
+		await run(() => daemon.emit(progress('index-1')));
+		await waitForText('Indexing: 40.0%');
+		return daemon;
+	}
+
+	test('goes away with the job', async () => {
+		const daemon = await indexing(runs);
+		await run(() => daemon.emit({JobCompleted: {job_id: 'index-1', output: {type: 'Success'}}}));
+		await waitFor(() => !document.body.textContent?.includes('Indexing: '), 'the bar to go');
+	});
+
+	// The core does not store the index job of a volume, so it answers null once the job ended.
+	test('goes away when the event about the end was lost', async () => {
+		const daemon = await indexing(null);
+		await run(() => daemon.emit('Refresh'));
+		await waitFor(() => !document.body.textContent?.includes('Indexing: '), 'the bar to go');
+	});
+
+	test('stays while the job runs, and when the core gives no answer', async () => {
+		for (const answer of [runs, () => { throw new Error('connection lost'); }]) {
+			const daemon = await indexing(answer);
+			await run(() => daemon.emit('Refresh'));
+			await waitFor(() => daemon.callsTo('query:jobs.info').length > 0, 'the question to the core');
+			await settle();
+			expect(document.body.textContent).toContain('Indexing: 40.0%');
+			cleanup();
+		}
+	});
+});
 
 describe('statistics', () => {
 	test('shows a loading state until the library statistics arrive', async () => {

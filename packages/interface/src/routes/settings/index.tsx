@@ -43,7 +43,7 @@ const sections = {
   about: { icon: Info, Page: AboutSettings },
 } satisfies Record<string, { icon: Icon; Page: React.ComponentType }>;
 
-type SettingsPage = keyof typeof sections;
+export type SettingsPage = keyof typeof sections;
 const pageIds = Object.keys(sections) as SettingsPage[];
 
 function pageFromUrl(): SettingsPage {

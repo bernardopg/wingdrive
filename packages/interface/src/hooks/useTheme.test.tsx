@@ -133,7 +133,6 @@ describe('useTheme', () => {
 			handler!({ConfigChanged: {field: 'theme'}});
 			handler!({ConfigChanged: {field: 'language'}});
 			handler!({ConfigChanged: {field: 'other'}});
-			handler!({JobStarted: {}});
 		});
 		expect(refetches).toBe(2);
 		// A fixed theme does not follow the system.

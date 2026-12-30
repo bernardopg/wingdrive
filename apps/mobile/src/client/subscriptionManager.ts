@@ -13,6 +13,7 @@
  */
 
 import type { ReactNativeTransport } from "./transport";
+import { isWantedEvent } from "@wingdrive/ts-client";
 import type { Event } from "@wingdrive/ts-client/src/generated/types";
 
 interface EventFilter {
@@ -20,7 +21,7 @@ interface EventFilter {
 	resource_type?: string;
 	path_scope?: any;
 	include_descendants?: boolean;
-	event_types?: string[];
+	event_types?: readonly string[];
 }
 
 interface SubscriptionEntry {
@@ -52,22 +53,6 @@ export class SubscriptionManager {
 			include_descendants: filter.include_descendants ?? false,
 			event_types: filter.event_types ?? [],
 		});
-	}
-
-	/**
-	 * Check if an event matches the filter
-	 * Since mobile transport doesn't support server-side filtering,
-	 * we filter events client-side
-	 */
-	private matchesFilter(event: Event, filter: EventFilter): boolean {
-		if (filter.event_types && filter.event_types.length > 0) {
-			const eventType = typeof event === "string" ? event : Object.keys(event)[0];
-			if (!filter.event_types.includes(eventType)) {
-				return false;
-			}
-		}
-
-		return true;
 	}
 
 	/**
@@ -110,7 +95,8 @@ export class SubscriptionManager {
 		const generation = this.generation;
 		const unsubscribe = await this.transport.subscribe((event) => {
 			const currentEntry = this.subscriptions.get(key);
-			if (currentEntry && this.matchesFilter(event, filter)) {
+			// The embedded core sends every event, so this is the only filter.
+			if (currentEntry && isWantedEvent(event, filter)) {
 				currentEntry.listeners.forEach((listener) => listener(event));
 			}
 		});

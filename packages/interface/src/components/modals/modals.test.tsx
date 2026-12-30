@@ -9,6 +9,7 @@ import {
 	fakePlatform,
 	mount,
 	openDialog,
+	run,
 	type,
 	waitFor,
 	waitForText,
@@ -113,6 +114,26 @@ describe('create library', () => {
 		expect(created.mock.calls).toEqual([['library-2']]);
 	});
 
+	test('closes also when the news about the new library was lost, before or after the answer', async () => {
+		const closed = () => waitFor(() => !document.body.querySelector('[role=dialog]'), 'the dialog to close');
+		const daemon = await open({'action:libraries.create.input': {library_id: 'library-2'}});
+		await type(input('name'), 'Archive');
+		await click(button('Create Library'));
+		await waitForText('Library created');
+		await run(() => daemon.emit('Refresh'));
+		await closed();
+		cleanup();
+		const early = await open({
+			'action:libraries.create.input': () => {
+				early.emit('Refresh');
+				return {library_id: 'library-2'};
+			}
+		});
+		await type(input('name'), 'Archive');
+		await click(button('Create Library'));
+		await closed();
+	});
+
 	test('without a host method the client itself switches library', async () => {
 		const daemon = await open({'action:libraries.create.input': {library_id: 'library-2'}});
 		await type(input('name'), 'Archive');
@@ -150,8 +171,9 @@ describe('create library', () => {
 		await type(input('name'), 'Archive');
 		await click(button('Create Library'));
 		await waitFor(() => daemon.callsTo('action:libraries.create.input').length === 1, 'the create request');
-		daemon.emit({LibraryCreated: {id: 'library-2', name: 'Archive', path: '/x'}});
-		await waitFor(() => !document.body.textContent?.includes('Library Name'), 'the dialog to close');
+		await waitForText('Library created');
+		await run(() => daemon.emit({LibraryCreated: {id: 'library-2', name: 'Archive', path: '/x'}}));
+		await waitFor(() => !document.body.querySelector('[role=dialog]'), 'the dialog to close');
 	});
 });
 

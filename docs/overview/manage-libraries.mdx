@@ -1,194 +1,125 @@
 ---
-title: Manage Your Libraries  
+title: Manage Your Libraries
 sidebarTitle: Manage Libraries
 ---
 
-Libraries in WingDrive organize your digital life into separate, manageable collections. Create libraries for different purposes, sync settings between devices, and maintain clean separation between personal and work files.
+A library is WingDrive's database about a set of folders. Most people need one. Create more when two sets of files should not share an index, tags or sync, such as work and personal files.
 
-This guide explains library management from basic operations to advanced multi-library workflows.
+This page covers creating, switching, syncing, backing up and deleting libraries.
 
 ## Understand Libraries
 
-A library is your personal file database containing:
-- Indexed file metadata and thumbnails
-- Tags, comments, and custom organization  
-- Location mappings and folder relationships
-- Device pairings and sync settings
-- Job history and statistics
+A library holds:
+- The index: names, sizes, dates and content identity of the files in its locations
+- Tags, favorites, collections and other metadata
+- Its locations and the volumes it tracks
+- Thumbnails and other generated data
+- The jobs it ran, and the changes to sync with your other devices
 
-<Info>
-Libraries exist independently. Files in one library remain completely separate from others, ensuring privacy and organization.
-</Info>
+Your files stay in their folders. A library never moves them into itself, and deleting a library does not delete them.
 
-## Create Additional Libraries
+Two libraries do not share anything: a tag, a search or a sync belongs to one library. The devices you paired belong to WingDrive on this computer, so every library can use them.
 
-Beyond your first library, create specialized collections:
+## Create a Library
 
 <Steps>
-<Step title="Open Library Switcher">
-Click the library name in the top bar or press `⌘L` (Mac) / `Ctrl+L` (Windows/Linux).
+<Step title="Open the Library Menu">
+On the Overview, click the library name next to the page title.
 </Step>
-<Step title="Select Create Library">
-Choose "Create New Library" from the dropdown menu.
+<Step title="Choose New Library">
+**Settings → Library → Create or open an encrypted library** opens the same dialog.
 </Step>
-<Step title="Configure Library">
-Name your library and optionally:
-- Set custom storage location
-- Choose encryption settings
-- Configure default indexing rules
+<Step title="Name It">
+**Location** is optional. Leave it empty to use the default folder.
+
+In the desktop app you can also check **Encrypt library databases** and enter a password. You need it after each restart, and nobody can recover it. See [Password-protected libraries](/core/library#password-protected-libraries).
 </Step>
-<Step title="Initialize Library">
-Click "Create" to build the database structure. WingDrive switches to the new library automatically.
+<Step title="Click Create Library">
+WingDrive switches to the new library. [Add locations](/overview/add-index-locations) to it next.
 </Step>
 </Steps>
 
+From the terminal:
+
+```bash
+wing library create Work
+```
+
 <Note>
-Each library maintains its own database file. Default location: `~/Library/Application Support/wingdrive/libraries/` on macOS.
+Each library is one folder that ends in `.winglibrary`. The default place is `.wingdrive/libraries` in your home folder, on Linux, macOS and Windows.
+
+WingDrive opens the libraries in that folder when it starts, except those with a password. Open a library that is somewhere else with `wing library open <folder>` after each restart.
 </Note>
 
 ## Switch Between Libraries
 
-Navigate multiple libraries efficiently:
+Click the library name on the Overview and choose another one. The list appears when more than one library is open. Every window of the desktop app follows, and the app opens with the same library the next time.
 
-### Quick Switch
-Press `⌘L` / `Ctrl+L` to open the library switcher. Recent libraries appear at top.
+The terminal keeps a current library of its own:
 
-### Keyboard Navigation  
-Use number keys `1-9` to switch to libraries by position in the list.
-
-### Set Default Library
-Right-click a library in the switcher and select "Set as Default". This library opens on app launch.
-
-<Tip>
-Pin frequently used libraries to the top of the switcher for faster access.
-</Tip>
+```bash
+wing library list
+wing library switch --name Work
+```
 
 ## Library Settings
 
-Customize each library independently:
+Click the library name on the Overview and choose **Library Settings**, or open **Settings → Library**. The page is about the library that you have open:
 
-<Steps>
-<Step title="Open Library Settings">
-Navigate to Settings → Library or press `⌘,` / `Ctrl+,` then select Library tab.
-</Step>
-<Step title="General Settings">
-Configure basic options:
-- **Name**: Update library display name
-- **Description**: Add notes about library purpose
-- **Storage Path**: View database location
-- **Statistics**: See total files, size, and devices
-</Step>
-<Step title="Privacy Settings">
-Control library privacy:
+- **Libraries on this device**: Create or open an encrypted library, set up sync, and delete another library
 - **Sharing**: Choose where the library may send its content: nowhere, to paired devices, or anywhere. A library with a password shares nothing until you choose
 - **Protection**: See whether the databases are encrypted on disk, and lock an open library
-</Step>
-<Step title="Advanced Options">
-Fine-tune behavior:
-- **Indexing Rules**: Default settings for new locations
-- **Thumbnail Quality**: Balance quality vs storage
-- **Job Concurrency**: Parallel processing limits
-</Step>
-</Steps>
+- **Auto-Tracking**: Choose whether the library tracks internal drives when it opens, and external drives when you connect them
 
-## Common Library Patterns
+**Settings → Indexer** has the rules for the locations you add to this library: whether to skip system files, Git folders, build folders and hidden files, and whether to follow `.gitignore`. A location that you already added keeps its index.
 
-### Work/Personal Separation
-
-Create distinct libraries for different aspects of life:
-
-**Work Library**
-- Project files and documents
-- Client assets  
-- Meeting recordings
-- Professional photos
-
-**Personal Library**  
-- Family photos and videos
-- Personal documents
-- Entertainment media
-- Hobby projects
-
-<Warning>
-Libraries cannot share files directly. Use separate locations if you need files accessible from multiple libraries.
-</Warning>
-
-### Project-Based Libraries
-
-Organize major projects independently:
-
-```
-Film Project Library
-├── Raw Footage (Location)
-├── Audio Files (Location)  
-├── Project Files (Location)
-└── Exports (Location)
-```
-
-Benefits:
-- Archive entire project when complete
-- Share library with collaborators
-- Prevent accidental cross-contamination
-
-### Device-Specific Libraries
-
-Optimize for different device types:
-
-**Mobile Library** - Lightweight for phones/tablets
-- Photos and screenshots only
-- Minimal processing rules
-- Reduced thumbnail sizes
-
-**Desktop Library** - Full features for computers
-- All file types indexed
-- Maximum quality thumbnails  
-- Advanced processing enabled
+The Overview shows the number of files, the size of the library and its devices. To rename the library, use the phone app or run `wing library rename "New name"`. Run `wing library config show` to see every setting.
 
 ## Sync Libraries Between Devices
 
-Share organizational data across your devices:
+Sync keeps one library on several devices. Each device has a full copy of the index, so you can browse and search the files of the others, also while they are offline.
 
 <Steps>
-<Step title="Enable Library Sync">
-In Library Settings, toggle "Enable Sync" and note the Library ID displayed.
+<Step title="Pair the Devices">
+On the first device, open the Overview and click **Pair → Generate Pairing Code**. On the second one, click **Pair → Join with Code** and scan the QR code or type the 12 words. See [Pairing](/core/pairing).
 </Step>
-<Step title="Add Library on Second Device">
-On another device, choose "Join Existing Library" and enter the Library ID.
+<Step title="Open the Library You Want to Sync">
+Then click **Setup Sync** on the Overview, or **Set up sync** in **Settings → Library**. Both devices must be online.
 </Step>
-<Step title="Verify Connection">
-Confirm device pairing using the security code shown on both screens.
+<Step title="Choose the Other Device">
+WingDrive asks it which libraries it has.
 </Step>
-<Step title="Configure Sync Options">
-Choose what syncs:
-- **Metadata Only**: Tags, comments (default)
-- **Organization**: Folder structures  
-- **Settings**: Library preferences
-- **Locations**: Folder mappings (advanced)
+<Step title="Share or Join">
+- **Share my library to this device** creates your open library on the other device, with the same name
+- **Or join a library** lists the libraries of the other device. Choose one to get it on this device
+</Step>
+<Step title="Click Confirm & Setup Sync">
+The first copy of a large index takes a while. The desktop and phone apps switch to a library that arrives from another device.
 </Step>
 </Steps>
 
+There is no step to repeat afterwards. The libraries sync whenever both devices are online. The sync button at the bottom of the sidebar opens the **Sync Monitor**, which lists the devices and whether they are online.
+
 <Info>
-Sync only shares organizational data. Actual files remain on their original devices unless explicitly transferred.
+Sync does not copy your files. To open a file that is on another device, that device has to be online.
 </Info>
 
-### Sync Behavior
+### What Syncs
 
-Understanding sync helps avoid confusion:
+| | |
+| --- | --- |
+| **Syncs** | Locations, volumes, files and folders of the index, tags, collections, favorites, sidebar wings, details of photos, videos and music |
+| **Stays on each device** | The files, thumbnails, settings, the sharing policy, job history |
 
-**Immediate Sync**
-- Tags and labels
-- File relationships
-- Custom metadata
+A device only changes its own locations. Every device can change tags and other shared data. If two of them change the same tag, the later change wins. See [Library Sync](/core/library-sync).
 
-**Device-Specific**  
-- Location paths
-- Indexing progress
-- Local preferences
+A library with a password shares nothing until you choose a policy under **Sharing**. The copy on the other device has no password.
 
-**Never Synced**
-- Actual file contents
-- Temporary data
-- Job history
+### Stop Syncing
+
+To stop one library, set **Sharing** to **Off** in **Settings → Library**.
+
+To stop a device, right-click it in the sidebar and choose **Remove Device Completely**. This ends the pairing and removes the device, with its locations, from every library that is open. It deletes no files, and the device keeps its own copy of the libraries.
 
 ## Back Up Libraries
 
@@ -227,107 +158,39 @@ See [Backup and Restore](/core/library#backup-and-restore) for what a backup hol
 
 ## Delete Libraries
 
-Remove unwanted libraries cleanly:
+You can delete a library that is not the one you have open.
 
 <Steps>
-<Step title="Switch to Different Library">
-Ensure you're not currently using the library to delete.
+<Step title="Switch to Another Library">
+Click the library name on the Overview and choose the library that you want to keep.
 </Step>
-<Step title="Open Library Manager">
-Access via Settings → Libraries → Manage.
+<Step title="Open Library Settings">
+Under **Libraries on this device**, expand **Delete another library** and choose the library.
 </Step>
-<Step title="Select Library">
-Choose the library and click "Delete Library".
-</Step>
-<Step title="Confirm Deletion">
-Type the library name to confirm. This permanently removes:
-- Database files
-- Thumbnails
-- Organizational data
-- Sync relationships
+<Step title="Confirm">
+Type the exact name and click **Delete another library**. WingDrive deletes the library folder and everything in it: the databases, thumbnails and settings.
 </Step>
 </Steps>
 
+Your files stay where they are. Another device that has the library keeps its copy.
+
 <Danger>
-Library deletion cannot be undone. Back up important libraries before deleting.
+You cannot undo this. The folder does not go to the trash. [Back up the library](#back-up-libraries) first if you may need it again.
 </Danger>
 
 ## Troubleshooting
 
-### Library won't open
-- Check disk space for database
-- Verify file permissions
-- Try recovery mode (hold Shift on launch)
-- Restore from a backup if corrupted. Delete the damaged library first, or restore in another profile
+### A library is not in the menu
+- A library with a password is locked after each restart. In the desktop app, choose **New Library → Open encrypted library**, or run `wing library open --password <folder>`
+- WingDrive does not open a library outside its default folder by itself. Run `wing library open <folder>`
+- Only one process can have a library open. See [One Process at a Time](/core/library#one-process-at-a-time)
+- If the library is damaged, restore a backup. Delete the damaged library first, or restore in another profile
 
-### Sync not working
-- Confirm both devices online
-- Check Library IDs match
-- Verify network connectivity
-- Re-pair devices if needed
+### Changes do not arrive on another device
+- Check in the **Sync Monitor** that the other device is online
+- Check **Settings → Library → Sharing** on both devices. **Off** stops sync
+- Run `wing sync activity` to see the state and the errors, and `wing sync partners` to see which devices the library syncs with
+- See [Library Sync](/core/library-sync#troubleshooting)
 
-### Performance issues
-- Reduce thumbnail quality
-- Limit concurrent jobs
-- Archive old data
-- Split large libraries
-
-### Missing locations
-- Locations are device-specific
-- Re-add locations after sync
-- Check paths still exist
-- Verify permissions
-
-## Advanced Library Management
-
-### Library Templates
-
-Create template libraries for repeated setups:
-
-```
-Photo Workshop Template
-├── RAW Import (Location preset)
-├── Working Files (Location preset)
-├── Client Delivery (Location preset)
-└── Archive (Location preset)
-```
-
-Export and import library configurations without data.
-
-### Multi-User Libraries
-
-Share libraries safely:
-
-**Read-Only Access** - Others can view but not modify
-**Contributor Access** - Add files and tags
-**Admin Access** - Full control including settings
-
-<Note>
-Multi-user features require WingDrive Cloud (coming soon) or self-hosted server.
-</Note>
-
-### Library Analytics
-
-Monitor library usage:
-
-- File type distribution
-- Growth over time
-- Most active locations
-- Tag usage patterns
-- Device contribution
-
-Access analytics in Settings → Library → Statistics.
-
-## Best Practices
-
-**Name Clearly**: Use descriptive names indicating purpose or content type.
-
-**Regular Backups**: Automate weekly backups of important libraries.
-
-**Prune Regularly**: Remove unused locations and clean up old jobs.
-
-**Document Purpose**: Add descriptions explaining library organization.
-
-**Test Sync**: Verify sync works before relying on it.
-
-Your libraries now provide organized, separate spaces for different aspects of your digital life. Each library maintains its independence while enabling powerful organization features.
+### The files of another device do not open
+The index is on every device, but the files are not. Turn that device on and connect it.

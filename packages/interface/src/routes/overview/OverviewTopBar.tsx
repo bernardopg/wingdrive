@@ -10,7 +10,7 @@ import {
 import {useLibraryMutation} from '@wingdrive/ts-client';
 import {CircleButton, Popover, usePopover} from '@wingdrive/primitives';
 import clsx from 'clsx';
-import {useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useState} from 'react';
 import {useNavigate} from 'react-router';
 import {useCreateLibraryDialog} from '../../components/modals/CreateLibraryModal';
 import {PairingModal} from '../../components/modals/PairingModal';
@@ -19,6 +19,7 @@ import {usePlatform} from '../../contexts/PlatformContext';
 import {useWingDriveClient} from '../../contexts/WingDriveContext';
 import {useLibraries} from '../../hooks/useLibraries';
 import {TopBarItem, TopBarPortal} from '../../TopBar';
+import {openSettings} from '../../util/openSettings';
 import {useAddStorageDialog} from '../explorer/components/AddStorageModal';
 import {useTranslation} from '../../i18n';
 
@@ -182,7 +183,12 @@ const {t} = useTranslation('navigation');
 								<span>{t('overview.newLibrary')}</span>
 							</button>
 							<button
-								onClick={() => librarySwitcher.setOpen(false)}
+								onClick={() => {
+									librarySwitcher.setOpen(false);
+									openSettings(platform, 'library').catch((err) =>
+										console.error('Failed to open settings:', err)
+									);
+								}}
 								className="hover:bg-app-selected text-ink flex w-full cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm font-medium"
 							>
 								<GearSix size={16} weight="bold" />
@@ -200,13 +206,22 @@ const {t} = useTranslation('navigation');
 			currentLibraryId,
 			librarySwitcher,
 handleLibrarySwitch,
+platform,
 t
 		]
 	);
 
+	const handleSearch = useCallback(() => void navigate('/search'), [navigate]);
+
 	const searchButton = useMemo(
-		() => <CircleButton icon={MagnifyingGlass} title={t('common.search')} />,
-		[t]
+		() => (
+			<CircleButton
+				icon={MagnifyingGlass}
+				title={t('common.search')}
+				onClick={handleSearch}
+			/>
+		),
+		[handleSearch, t]
 	);
 
 	const pairButton = useMemo(
@@ -279,7 +294,12 @@ t
 				}
 				right={
 					<>
-						<TopBarItem id="search" label={t('common.search')} priority="high">
+						<TopBarItem
+							id="search"
+							label={t('common.search')}
+							priority="high"
+							onClick={handleSearch}
+						>
 							{searchButton}
 						</TopBarItem>
 						<TopBarItem

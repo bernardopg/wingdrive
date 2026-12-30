@@ -18,7 +18,7 @@ import type {
 	Location,
 	Volume,
 } from "@wingdrive/ts-client";
-import { getDeviceIcon } from "@wingdrive/ts-client";
+import { getDeviceIcon, readJobEnd, type EventVariant } from "@wingdrive/ts-client";
 import { useNormalizedQuery, useLibraryAction, useWingDriveClient } from "../../../client";
 import { Backdrop } from "../../../components/Backdrop";
 import { StatusIndicator } from "../../../components/StatusIndicator";
@@ -543,16 +543,24 @@ function VolumeBar({ volume }: VolumeBarProps) {
 
 		const handleEvent = (event: Event) => {
 			const currentJobId = useVolumeIndexingStore.getState().getJobId(volume.fingerprint);
+			if (event === "Refresh" && currentJobId) {
+				// The end of the job can be among the lost events, and the bar would stay forever.
+				void readJobEnd(client, currentJobId).then((end) => {
+					const isSameJob = useVolumeIndexingStore.getState().getJobId(volume.fingerprint) === currentJobId;
+					if (end && isSameJob && !isCancelled) setIndexingProgress(null);
+				});
+			}
 			const update = volumeIndexingUpdate(event, currentJobId);
 			if (update !== undefined) setIndexingProgress(update);
 		};
 
-		const filter = {
+		const filter: { event_types: EventVariant[]; resource_type: undefined; path_scope: undefined; library_id: undefined } = {
 			event_types: [
 				'JobProgress',
 				'JobCompleted',
 				'JobFailed',
-				'JobCancelled'
+				'JobCancelled',
+				'Refresh'
 			],
 			resource_type: undefined,
 			path_scope: undefined,

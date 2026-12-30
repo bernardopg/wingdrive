@@ -30,6 +30,7 @@ delete (Element.prototype as {animate?: unknown}).animate;
 
 const {act} = await import('react');
 const {createRoot} = await import('react-dom/client');
+const {SubscriptionManager} = await import('@wingdrive/ts-client');
 const {WingDriveProvider, queryClient} = await import('@wingdrive/ts-client/hooks');
 const {PlatformProvider} = await import('../contexts/PlatformContext');
 const {ServerContext} = await import('../contexts/ServerContext');
@@ -54,7 +55,7 @@ export interface FakeDaemon {
 	callsTo(method: string): unknown[];
 	/** Replace or add an answer after creation. */
 	answer(method: string, answer: Answer): void;
-	/** Deliver an event to every `subscribeFiltered` listener. */
+	/** Deliver an event as the browser gets it: the real filter decides which listeners see it. */
 	emit(event: unknown): void;
 	/** Fire a client event such as `library-changed`. */
 	fire(name: string, ...args: unknown[]): void;
@@ -70,6 +71,11 @@ export function fakeDaemon(answers: Record<string, Answer> = {}, libraryId: stri
 	const calls: Call[] = [];
 	const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
 	const subscribers = new Set<(event: unknown) => void>();
+	const subscribe = async (callback: (event: any) => void) => {
+		subscribers.add(callback);
+		return () => void subscribers.delete(callback);
+	};
+	const subscriptions = new SubscriptionManager({sendRequest: async () => ({}), subscribe});
 	let currentLibrary = libraryId;
 
 	const client = {
@@ -97,14 +103,8 @@ export function fakeDaemon(answers: Record<string, Answer> = {}, libraryId: stri
 		off: (name: string, listener: (...args: unknown[]) => void) => {
 			listeners.get(name)?.delete(listener);
 		},
-		subscribe: async (callback: (event: unknown) => void) => {
-			subscribers.add(callback);
-			return () => subscribers.delete(callback);
-		},
-		subscribeFiltered: async (_filter: unknown, callback: (event: unknown) => void) => {
-			subscribers.add(callback);
-			return () => subscribers.delete(callback);
-		}
+		subscribe,
+		subscribeFiltered: subscriptions.subscribe.bind(subscriptions)
 	};
 
 	return {

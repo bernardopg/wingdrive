@@ -1,15 +1,16 @@
-import {afterEach, describe, expect, mock, test} from 'bun:test';
+import {afterEach, describe, expect, mock, spyOn, test} from 'bun:test';
 import type {
 	FileSearchInput,
 	RedundancySummaryOutput,
 	SearchFilters,
 	SearchSourcesOutput,
+	SearchStartInput,
 	SourceInfo,
 	SourceItem,
 	SourceSearchHit,
 	VolumeRedundancySummary
 } from '@wingdrive/ts-client';
-import {allByRole, button, byText, cleanup, click, fileFixture, run, waitFor, waitForText} from './__tests__/harness';
+import {allByRole, button, byText, cleanup, click, fileFixture, run, type, waitFor, waitForText} from './__tests__/harness';
 import {mountApp, wingLayoutFixture} from './__tests__/appHarness';
 import {deviceFixture, locationFixture} from './__tests__/fixtures';
 import {deriveTitleFromPath} from './components/TabManager/deriveTitle';
@@ -70,6 +71,98 @@ describe('sidebar', () => {
 		await waitFor(() => app.url().startsWith('/explorer'), 'the explorer route');
 		await waitForText('budget.pdf');
 		expect(decodeURIComponent(app.url())).toContain('/home/user/Documents');
+	});
+});
+
+describe('the overview top bar', () => {
+	test('Library Settings opens the page of the library: a window on the desktop, a tab in the browser', async () => {
+		const showWindow = mock(async (_window: unknown) => {});
+		await mountApp({platform: {showWindow} as unknown as Partial<Platform>});
+		const openMenu = async () => {
+			await waitFor(() => allByRole('button', 'Home').length > 0, 'the library switcher');
+			await click(button('Home'));
+			await click(button('Library Settings'));
+		};
+		await openMenu();
+		expect(showWindow.mock.calls).toEqual([[{type: 'Settings', page: 'library'}]]);
+		await waitFor(() => allByRole('button', 'Library Settings').length === 0, 'the menu to close');
+		cleanup();
+
+		const open = spyOn(window, 'open').mockImplementation(() => null);
+		await mountApp();
+		await openMenu();
+		expect(open.mock.calls).toEqual([['/settings/library', '_blank']]);
+		open.mockRestore();
+	});
+
+	test('the magnifier searches the whole library, and a folder ends the search', async () => {
+		const app = await mountApp({
+			answers: {
+				'action:search.start.input': {query_id: 'search-1', job_id: 'job-1'},
+				'query:search.results': {phase: 'Complete', revision: 1, output: searchResult([fileFixture({name: 'beach', extension: 'jpg'})])},
+				'query:files.directory_listing': {files: [fileFixture({name: 'budget', extension: 'pdf'})], total_count: 1, has_more: false}
+			}
+		});
+		const field = () => document.querySelector<HTMLInputElement>('[data-search-open] input');
+		const searches = () => (app.daemon.callsTo('action:search.start.input') as SearchStartInput[]).map(({search}) => [search.query, search.scope]);
+		await click(button('Search'));
+		await waitFor(() => app.url() === '/search', 'the search page');
+		await waitFor(() => field() !== null && document.activeElement === field(), 'the cursor in the field');
+		await waitForText('Type at least 2 characters');
+
+		// One letter is no search yet, and it must stay in the field.
+		await type(field()!, 'b');
+		expect(field()!.value).toBe('b');
+		await type(field()!, 'beach');
+		await waitForText('beach.jpg');
+		expect(searches()).toEqual([['beach', 'Library']]);
+
+		await click(button('Clear Search'));
+		await waitForText('Type at least 2 characters');
+		expect(app.url()).toBe('/search');
+
+		await click(allByRole('button').find((element) => element.textContent?.trim() === 'Documents')!);
+		await waitForText('budget.pdf');
+		expect(field()).toBeNull();
+		expect(app.text()).not.toContain('Type at least 2 characters');
+	});
+});
+
+describe('the sync monitor', () => {
+	test('has one button in its header, which changes what the monitor lists', async () => {
+		await mountApp({
+			answers: {
+				'query:sync.activity': {
+					currentState: 'Ready',
+					peers: [{
+						deviceId: 'device-homelab', deviceName: 'Homelab', isOnline: true, lastSeen: '2026-01-01T00:00:00Z',
+						entriesReceived: 3, bytesReceived: 0, bytesSent: 0, watermarkLagMs: null
+					}],
+					errorCount: 0
+				}
+			}
+		});
+		await click(button('Sync Monitor'));
+		await waitForText('Homelab');
+		const header = byText('1 peer online').parentElement!;
+		expect([...header.querySelectorAll('button')].map((element) => element.title)).toEqual(['Show activity feed']);
+		await click(button('Show activity feed'));
+		await waitForText('No recent activity');
+	});
+});
+
+describe('lost events', () => {
+	// The daemon sends "Refresh" when it lost some. It is a string, and handlers threw on it.
+	test('every query on the screen is read again, and no handler fails', async () => {
+		const app = await mountApp();
+		await waitForText('Locations');
+		await waitFor(() => app.daemon.callsTo('query:jobs.list').length > 0, 'the first reads');
+		const reads = ['query:config.app.get', 'query:sync.activity', 'query:jobs.list', 'query:locations.list', 'query:libraries.list'];
+		const before = new Map(reads.map((method) => [method, app.daemon.callsTo(method).length]));
+		await run(() => app.daemon.emit('Refresh'));
+		for (const method of reads) {
+			await waitFor(() => app.daemon.callsTo(method).length > before.get(method)!, `another read of ${method}`, 3000);
+		}
 	});
 });
 

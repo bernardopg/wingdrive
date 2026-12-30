@@ -16,7 +16,6 @@ import {
 } from '@wingdrive/primitives';
 import {
 	WIRE_METHODS,
-	type Event,
 	type LibraryCreateInput,
 	type LibraryCreateOutput,
 	type LibraryOpenInput,
@@ -85,10 +84,8 @@ function CreateLibraryDialog(props: CreateLibraryDialogProps) {
 	// Track unsubscribe function and pending library ID in refs
 	const unsubscribeRef = useRef<(() => void) | null>(null);
 	const pendingLibraryIdRef = useRef<string | null>(null);
-	// Buffer to store events received before we know the library ID
-	const receivedEventsRef = useRef<
-		Array<{id: string; name: string; path: string}>
-	>([]);
+	// IDs from events received before we know the library ID, or 'lost'
+	const receivedEventsRef = useRef<string[]>([]);
 
 	const form = useForm<CreateLibraryFormData>({
 		defaultValues: {
@@ -153,26 +150,26 @@ function CreateLibraryDialog(props: CreateLibraryDialogProps) {
 		// This ensures we don't miss the LibraryCreated event
 		try {
 			if (!opening) {
-				const unsubscribe = await client.subscribe((event: Event) => {
-					if (
-						typeof event === 'object' &&
-						'LibraryCreated' in event
-					) {
-						const libraryEvent = event.LibraryCreated;
-
-						// If we already know the library ID, check for match and close
-						if (pendingLibraryIdRef.current === libraryEvent.id) {
-							dialog.state.open = false;
+				const unsubscribe = await client.subscribeFiltered(
+					{event_types: ['LibraryCreated', 'Refresh']},
+					(event) => {
+						const id = event === 'Refresh' ? 'lost' : event.LibraryCreated.id;
+						// The action answers once the library exists. So with a known ID, lost
+						// events can only have hidden the news that this waits for.
+						const pending = pendingLibraryIdRef.current;
+						if (pending && (id === 'lost' || id === pending)) {
+							// Through the manager: nothing else renders this dialog again by now.
+							dialogManager.setState(props.id, {open: false});
 							if (unsubscribeRef.current) {
 								unsubscribeRef.current();
 								unsubscribeRef.current = null;
 							}
 						} else {
 							// Buffer the event in case it arrives before mutation resolves
-							receivedEventsRef.current.push(libraryEvent);
+							receivedEventsRef.current.push(id);
 						}
 					}
-				});
+				);
 				unsubscribeRef.current = unsubscribe;
 			}
 		} catch (err) {
@@ -200,7 +197,7 @@ function CreateLibraryDialog(props: CreateLibraryDialogProps) {
 
 			// Check if we already received the event (race condition handling)
 			const alreadyReceived = receivedEventsRef.current.some(
-				(e) => e.id === result.library_id
+				(id) => id === 'lost' || id === result.library_id
 			);
 
 			// Invalidate the libraries list query to refresh UI

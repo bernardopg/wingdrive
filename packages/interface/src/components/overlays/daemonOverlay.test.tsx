@@ -70,6 +70,13 @@ describe('connection state', () => {
 		expect(document.body.textContent).not.toContain('Daemon Disconnected');
 	});
 
+	test('a host that cannot open the logs offers only the restart', async () => {
+		await mount(<Screen />, {platform: host().platform});
+		await waitForText('Daemon Disconnected');
+		const row = button('Restart Daemon').parentElement!;
+		expect([...row.querySelectorAll('button')].map((element) => element.textContent)).toEqual(['Restart Daemon']);
+	});
+
 	test('a disconnect after a connection is not a new startup', async () => {
 		const desktop = host();
 		await mount(<Screen />, {platform: desktop.platform});

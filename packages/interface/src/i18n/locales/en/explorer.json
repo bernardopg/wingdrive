@@ -679,6 +679,7 @@
 		"uploading_one": "Uploading {{count}} item to Google Photos ({{email}})",
 		"uploading_other": "Uploading {{count}} items to Google Photos ({{email}})",
 		"uploaded": "Uploaded to Google Photos ({{email}})",
+		"resultLost": "The upload to Google Photos ({{email}}) ended, but its result did not arrive. Some items may have failed, so check Google Photos.",
 		"failed": "Google Photos upload failed: {{error}}"
 	},
 	"cloudEdit": {

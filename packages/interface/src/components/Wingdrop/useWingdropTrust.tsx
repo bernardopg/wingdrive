@@ -46,8 +46,8 @@ export function useWingdropTrust() {
 			'ResourceDeleted'
 		],
 		(event) => {
-			const resource = event.ResourceChanged ?? event.ResourceChangedBatch ?? event.ResourceDeleted;
-			if (!resource || resource.resource_type === 'device') void refetch();
+			const [data] = Object.values(event);
+			if (!('resource_type' in data) || data.resource_type === 'device') void refetch();
 		}
 	);
 

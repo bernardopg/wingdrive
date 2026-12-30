@@ -79,7 +79,7 @@ export function useDeleteFiles() {
 							const trashedLocal =
 								!permanent && files.some((f) => undo.isLocalPath(f.wing_path));
 							if (
-								(outcome.status === "success" || outcome.status === "partial") &&
+								["success", "partial", "resultLost"].includes(outcome.status) &&
 								trashedLocal
 							) {
 								undo.recordJournaled("delete", receipt.id);

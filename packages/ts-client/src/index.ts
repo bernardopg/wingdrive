@@ -55,6 +55,10 @@ export { SubscriptionManager } from "./subscriptionManager";
 export {
 	DEFAULT_EVENT_SUBSCRIPTION,
 	NOISY_EVENTS,
+	RESOURCE_EVENTS,
+	eventName,
+	isWantedEvent,
+	type EventOf,
 	type EventVariant,
 } from "./event-filter";
 
@@ -85,6 +89,9 @@ export * from "./deviceHealth";
 
 // Notification and sound rules for finished jobs
 export * from "./jobAlerts";
+
+// The end of a job whose event was lost
+export * from "./jobEnd";
 
 // Why a pairing failed
 export * from "./pairingProblem";
