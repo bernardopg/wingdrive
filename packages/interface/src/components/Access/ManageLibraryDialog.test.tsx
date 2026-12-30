@@ -1,13 +1,16 @@
 import {afterEach, describe, expect, test} from 'bun:test';
 import {allByRole, button, cleanup, click, fakeDaemon, mount, openDialog, run, waitFor, waitForText, type Answer} from '../../__tests__/harness';
 import {
+	accessRequest,
 	DEVICES,
 	libraryAccess,
 	libraryDevice,
 	LIBRARY,
 	MANAGE,
 	managedLibrary,
+	managerQuestion,
 	pick,
+	REQUESTS,
 	roleSelect,
 	thisDevice,
 	unknownMethod
@@ -28,6 +31,7 @@ async function open(library: Answer = waiting, answers: Record<string, Answer> =
 		[LIBRARY]: library,
 		'query:network.pair.status': {sessions: []},
 		[DEVICES]: [],
+		[REQUESTS]: [],
 		...answers
 	});
 	await mount(<Dialogs />, {daemon, language});
@@ -135,6 +139,23 @@ describe('the way through the update on the computer that will manage', () => {
 		await run(() => daemon.emit({AccessChanged: {library_id: 'library-1', device_id: null}}));
 		await waitForText('Server manages “Photos” now.');
 		expect(allByRole('button', 'Save')).toHaveLength(0);
+	});
+
+	test('gives way to a computer that asks to manage the library', async () => {
+		const daemon = await open();
+		await toDevices();
+		daemon.answer(REQUESTS, [accessRequest()]);
+		await run(() => daemon.emit({AccessRequested: {request: accessRequest()}}));
+		await waitForText('Server wants to manage “Photos”');
+		await waitFor(() => !page().includes('Which devices may use'), 'the list to close');
+		expect(document.querySelectorAll('[role=dialog]')).toHaveLength(1);
+		expect(daemon.callsTo(MANAGE)).toEqual([]);
+	});
+
+	test('a question about another library does not disturb', async () => {
+		await open(waiting, {[REQUESTS]: [accessRequest({question: managerQuestion({library_id: 'films', library_name: 'Films'})})]});
+		await toDevices();
+		expect(page()).not.toContain('wants to manage');
 	});
 
 	test('a device that joins or is paired meanwhile appears', async () => {

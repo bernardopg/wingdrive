@@ -826,6 +826,7 @@
 			"replaces": "Até agora outro computador gerencia esta biblioteca. Se você aceitar, {{name}} fica no lugar dele.",
 			"accept": "Mesmo número, aceitar",
 			"refuse": "Recusar",
+			"done": "Aceito",
 			"accepted": "{{name}} agora gerencia “{{library}}”. Os dispositivos sincronizam quando estiverem conectados.",
 			"refused": "Você recusou. Nada mudou. {{name}} pode perguntar de novo depois que o WingDrive reiniciar aqui."
 		},

@@ -42,6 +42,14 @@ function AccessRequestDialog(props: UseDialogProps & {request: AccessRequest; qu
 		dialogManager.setState(id, {open: false});
 	}, [isOpen, id, t]);
 
+	const content = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		// The question can come while somebody types, and "Refuse" would take their next Enter. After
+		// the answer the button that had the focus is gone.
+		const frame = requestAnimationFrame(() => content.current?.focus());
+		return () => cancelAnimationFrame(frame);
+	}, [isAccepted]);
+
 	const send = async (accept: boolean) => {
 		if (answer.isPending) return;
 		answered.current = true;
@@ -65,7 +73,11 @@ function AccessRequestDialog(props: UseDialogProps & {request: AccessRequest; qu
 		<Dialog
 			dialog={dialog}
 			form={form}
-			title={t(isManager ? 'access.manager.title' : 'access.copy.title', names)}
+			title={
+				isAccepted
+					? t('access.manager.done')
+					: t(isManager ? 'access.manager.title' : 'access.copy.title', names)
+			}
 			icon={<Icon size={20} weight="fill" className="text-symbol shrink-0" />}
 			ctaLabel={isAccepted ? undefined : t(isManager ? 'access.manager.accept' : 'access.copy.accept')}
 			closeLabel={t(isAccepted ? 'access.done' : 'access.notNow')}
@@ -79,7 +91,7 @@ function AccessRequestDialog(props: UseDialogProps & {request: AccessRequest; qu
 			onSubmit={form.handleSubmit(() => send(true))}
 			formClassName={DIALOG_CLASS}
 		>
-			<div className="text-ink space-y-3 text-sm">
+			<div ref={content} tabIndex={-1} className="text-ink space-y-3 text-sm outline-none">
 				{isAccepted ? (
 					isManager ? (
 						<Accepted libraryId={question.library_id} libraryName={question.library_name} />

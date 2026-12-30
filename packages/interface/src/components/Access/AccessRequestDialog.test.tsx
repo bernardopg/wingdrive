@@ -57,10 +57,19 @@ describe('another computer wants to manage a library', () => {
 		expect(page()).not.toContain('Another computer manages this library until now.');
 		await click(button('Same number, accept'));
 		await waitForText('Server manages “Photos” now.');
+		expect(page()).not.toContain('wants to manage');
 		expect(daemon.callsTo(ANSWER)).toEqual([{request_id: 'request-1', accept: true}]);
 		await click(button('Done'));
 		await waitFor(() => !dialog(), 'the dialog to close');
 		expect(page()).not.toContain('answered on another screen');
+	});
+
+	test('the next Enter of somebody who types answers nothing', async () => {
+		const daemon = await open(accessRequest());
+		await waitFor(dialog, 'the question');
+		await waitFor(() => document.activeElement?.closest('[role=dialog]') && document.activeElement.tagName === 'DIV', 'the focus on the text');
+		expect(document.activeElement!.textContent).toContain('Compare the two.');
+		expect(daemon.callsTo(ANSWER)).toEqual([]);
 	});
 
 	test('says when it takes the place of another computer', async () => {

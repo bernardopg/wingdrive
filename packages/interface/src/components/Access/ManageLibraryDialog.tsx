@@ -14,8 +14,10 @@ import {useForm} from 'react-hook-form';
 import {useCoreMutation} from '../../contexts/WingDriveContext';
 import {useTranslation} from '../../i18n';
 import {pairDevice} from '../Devices/pairAgain';
+import {openAccessRequest} from './AccessRequestDialog';
 import {CompareCode, dayText, DIALOG_CLASS, kindText, NotLoaded, Note, problemText, RoleSelect} from './parts';
-import {useLibraryAccess} from './useAccess';
+import {seenQuestions} from './questionQueue';
+import {useAccessRequests, useLibraryAccess} from './useAccess';
 
 /**
  * Opens the way through the update on the computer that will manage a library: what it means,
@@ -45,6 +47,19 @@ function ManageLibraryDialog(
 	const library = access?.library_name ?? props.libraryName;
 	const step = !access ? 'loading' : access.managed_here ? 'done' : access.manager_name ? 'elsewhere' : isChoosing ? 'devices' : 'why';
 	const others = access ? libraryDevices(access, []).filter((device) => !device.this_device) : [];
+
+	// Another computer was named meanwhile and asks here. Two managers of one library would not
+	// follow each other, so its question takes the place of this one.
+	const claim = useAccessRequests().data?.find(
+		({question}) => question.type === 'manager' && question.library_id === libraryId
+	);
+	const isUndecided = (step === 'why' || step === 'devices') && !manage.isPending;
+	useEffect(() => {
+		if (!isUndecided || claim?.question.type !== 'manager' || !dialogManager.getState(id)?.open) return;
+		seenQuestions.add(`request:${claim.id}`);
+		dialogManager.setState(id, {open: false});
+		void openAccessRequest(claim, claim.question);
+	}, [isUndecided, claim, id]);
 
 	// The next step replaces the button that had the focus.
 	const shown = useRef(step);
