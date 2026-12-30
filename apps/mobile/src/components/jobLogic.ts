@@ -11,6 +11,7 @@ const JOB_NAMES: Record<string, string> = {
 	source_sync: "Updating an adapter",
 	delete_files: "Deleting Files",
 	duplicate_detection: "Finding duplicates",
+	redundancy_protect: "Copying to another disk",
 	ocr: "Recognizing text",
 	speech_to_text: "Transcribing audio",
 };

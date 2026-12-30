@@ -273,6 +273,8 @@ fn command_tree_parses_core_domain_subcommands() {
 		vec!["wing", "index", "reset-cache"],
 		vec!["wing", "redundancy", "summary"],
 		vec!["wing", "redundancy", "at-risk"],
+		vec!["wing", "redundancy", "protect", "--to", "/mnt/backup"],
+		vec!["wing", "redundancy", "runs"],
 	];
 	for args in cases {
 		Cli::try_parse_from(&args).unwrap_or_else(|e| panic!("{args:?}: {e}"));
@@ -300,6 +302,7 @@ fn command_tree_rejects_missing_required_arguments() {
 		vec!["wing", "volume", "add-cloud"],
 		vec!["wing", "volume", "remove-cloud"],
 		vec!["wing", "redundancy", "compare"],
+		vec!["wing", "redundancy", "protect"],
 	];
 	for args in cases {
 		assert!(

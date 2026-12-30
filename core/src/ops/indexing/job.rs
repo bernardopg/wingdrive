@@ -672,7 +672,11 @@ async fn location_presence(ctx: &JobContext<'_>, id: Uuid) -> JobResult<super::p
 		.ok_or_else(|| JobError::execution("Location has no entry_id"))?;
 	let root = PathResolver::get_directory_path(ctx.library_db(), entry_id).await?;
 	match super::presence::Presence::check(ctx.library(), id, Path::new(&root)).await {
-		Ok(presence) => Ok(presence),
+		Ok(mut presence) => {
+			let unrecorded = presence.find_unrecorded(ctx.library_db()).await;
+			unrecorded.map_err(JobError::execution)?;
+			Ok(presence)
+		}
 		Err(error) => Err(disk_left(ctx, id, error).await),
 	}
 }

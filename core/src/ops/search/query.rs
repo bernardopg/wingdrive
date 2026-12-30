@@ -1667,10 +1667,7 @@ impl FileSearchQuery {
 				let path_str = path.to_string_lossy().to_string();
 
 				// Look up in directory_paths table
-				let dir_path = directory_paths::Entity::find()
-					.filter(directory_paths::Column::Path.eq(&path_str))
-					.one(db)
-					.await?;
+				let dir_path = directory_paths::Entity::at(&path_str).one(db).await?;
 
 				if let Some(dir_path) = dir_path {
 					// Get the entry

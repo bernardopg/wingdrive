@@ -338,6 +338,43 @@ mod tests {
 		}
 	}
 
+	/// The job that makes copies asks about one content at a time. It has to get the answer that
+	/// the lists and the summary give.
+	#[tokio::test]
+	async fn the_status_of_some_contents_is_the_one_in_the_lists() {
+		let (_dir, db) = library(400).await;
+		let copies = CopyIndex::load(db.conn()).await.unwrap();
+		let contents = async |condition: String| -> Vec<i32> {
+			let sql = format!(
+				"SELECT DISTINCT content_id FROM entries WHERE content_id IS NOT NULL \
+				 AND {condition} ORDER BY content_id"
+			);
+			let rows = db
+				.conn()
+				.query_all_raw(Statement::from_string(DbBackend::Sqlite, sql));
+			let rows = rows.await.unwrap();
+			rows.iter()
+				.map(|row| row.try_get("", "content_id").unwrap())
+				.collect()
+		};
+		let all = contents("1".into()).await;
+		let statuses = copies.statuses(db.conn(), &all).await.unwrap();
+		assert_eq!(statuses.len(), all.len());
+		for status in RedundancyStatus::ALL {
+			let mut asked: Vec<i32> = statuses
+				.iter()
+				.filter(|(_, found)| **found == status)
+				.map(|(content, _)| *content)
+				.collect();
+			asked.sort_unstable();
+			let listed = contents(copies.status_condition_sql(&[status])).await;
+			assert_eq!(asked, listed, "{status:?}");
+			assert_eq!(asked.is_empty(), status == RedundancyStatus::Unhashed);
+		}
+		let unknown = copies.statuses(db.conn(), &[9_999]).await.unwrap();
+		assert!(unknown.is_empty(), "nobody has this content");
+	}
+
 	/// The measurement in `docs/core/redundancy.mdx`.
 	///
 	/// ```bash

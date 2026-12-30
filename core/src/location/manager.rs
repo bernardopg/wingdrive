@@ -588,7 +588,7 @@ impl LocationManager {
 		};
 		// An outer location whose own disk is away does not scan at all.
 		if let Ok(presence) = Presence::check(library, outer.uuid, outer.path()).await {
-			if let Err(e) = presence.remember(db).await {
+			if let Err(e) = presence.remember_unread(db).await {
 				warn!("Failed to save the disks of location {}: {}", outer.uuid, e);
 			}
 		}

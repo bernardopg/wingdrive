@@ -684,6 +684,7 @@ fn read_commands_print_one_json_document() {
 		&["network", "status"],
 		&["network", "devices"],
 		&["redundancy", "summary"],
+		&["redundancy", "runs"],
 		&["integrations", "list"],
 		&["search", "files", "notes"],
 	] {

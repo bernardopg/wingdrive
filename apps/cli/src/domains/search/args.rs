@@ -135,6 +135,8 @@ pub enum SortFieldArg {
 	Size,
 	Modified,
 	Created,
+	/// By extension, with folders first
+	Type,
 }
 
 #[derive(clap::ValueEnum, Debug, Clone)]
@@ -230,6 +232,7 @@ impl From<FileSearchArgs> for FileSearchInput {
 				SortFieldArg::Size => SortField::Size,
 				SortFieldArg::Modified => SortField::ModifiedAt,
 				SortFieldArg::Created => SortField::CreatedAt,
+				SortFieldArg::Type => SortField::Type,
 			},
 			direction: match args.sort_direction {
 				SortDirectionArg::Asc => SortDirection::Asc,

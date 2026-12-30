@@ -1,6 +1,6 @@
 //! DirectoryPaths entity for caching directory paths
 
-use sea_orm::entity::prelude::*;
+use sea_orm::{entity::prelude::*, Order, QueryOrder, Select};
 
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel, Eq)]
 #[sea_orm(table_name = "directory_paths")]
@@ -29,3 +29,14 @@ impl Related<super::entry::Entity> for Entity {
 }
 
 impl ActiveModelBehavior for ActiveModel {}
+
+impl Entity {
+	/// The folder that has this path. A folder that a peer took out of its folder, until its owner
+	/// says more about it, can still have the path of the one that is there now, so it comes last.
+	pub fn at(path: &str) -> Select<Self> {
+		Self::find()
+			.inner_join(super::entry::Entity)
+			.filter(Column::Path.eq(path))
+			.order_by(super::entry::Column::ParentId.is_null(), Order::Asc)
+	}
+}

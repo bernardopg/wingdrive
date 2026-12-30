@@ -296,7 +296,10 @@ impl DirectoryListingQuery {
 					// Only add kind sorting if folders_first isn't already set
 					sql_query.push_str("(e.kind = 1) DESC, ");
 				}
-				sql_query.push_str(&format!("e.name COLLATE NOCASE {dir}"));
+				// As in a search: the extension without its case, and the names from A to Z.
+				sql_query.push_str(&format!(
+					"LOWER(COALESCE(e.extension, '')) {dir}, e.name COLLATE NOCASE"
+				));
 			}
 		}
 
@@ -1199,15 +1202,16 @@ impl DirectoryListingQuery {
 				DirectorySortBy::Modified => a.modified_at.cmp(&b.modified_at),
 				DirectorySortBy::Size => a.size.cmp(&b.size),
 				DirectorySortBy::Type => {
-					// Sort by kind (directories first), then name
-					if !folders_first {
-						let a_is_dir = matches!(a.kind, EntryKind::Directory);
-						let b_is_dir = matches!(b.kind, EntryKind::Directory);
-						if a_is_dir != b_is_dir {
-							return b_is_dir.cmp(&a_is_dir);
-						}
-					}
-					a.name.to_lowercase().cmp(&b.name.to_lowercase())
+					// As the query of an indexed folder: folders first in both directions, then
+					// the extension without its case, then the names from A to Z.
+					let is_file = |file: &File| !matches!(file.kind, EntryKind::Directory);
+					let extension =
+						|file: &File| file.extension.as_deref().unwrap_or("").to_lowercase();
+					let types = extension(a).cmp(&extension(b));
+					return is_file(a)
+						.cmp(&is_file(b))
+						.then(if descending { types.reverse() } else { types })
+						.then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
 				}
 			};
 			if descending {
@@ -1246,10 +1250,7 @@ impl DirectoryListingQuery {
 
 				// Find directory entry by path
 				tracing::debug!(" Querying directory_paths table...");
-				let directory_path = directory_paths::Entity::find()
-					.filter(directory_paths::Column::Path.eq(&path_str))
-					.one(db)
-					.await?;
+				let directory_path = directory_paths::Entity::at(&path_str).one(db).await?;
 				tracing::debug!(" Directory path query result: {:?}", directory_path);
 
 				match directory_path {
@@ -1295,10 +1296,7 @@ impl DirectoryListingQuery {
 				// Find directory entry by path in directory_paths table
 				// Cloud paths are stored the same way as physical paths
 				tracing::debug!(" Querying directory_paths table...");
-				let directory_path = directory_paths::Entity::find()
-					.filter(directory_paths::Column::Path.eq(path))
-					.one(db)
-					.await?;
+				let directory_path = directory_paths::Entity::at(path).one(db).await?;
 				tracing::debug!(" Directory path query result: {:?}", directory_path);
 
 				match directory_path {

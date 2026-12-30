@@ -342,7 +342,7 @@ A file that is missing because its disk left is not a deleted file. While the di
 away, WingDrive keeps the location, its entries, tags, class and policies, and publishes no deletion
 to your other devices.
 
-- **Before a change leaves the index**, WingDrive asks whether the disk is there. On Linux it reads
+- **Before a change leaves the index**, WingDrive asks whether the disk is there. On Linux and macOS it reads
   the mount table at that moment and compares it with the disks the index was read from
   (`location_watcher_state.mounts`). This covers an unmount, a lazy unmount that the watcher never
   hears about, a pulled disk whose mount fails to read, and a share that stops answering. An empty
@@ -350,13 +350,18 @@ to your other devices.
 - **An empty folder is not proof.** A location indexed before its disk was on record has nothing to
   compare. If its folder is empty and is not the one that was indexed, the scan fails with "is empty
   and may not be the folder that was indexed" and keeps the index. A folder that you deleted and
-  created again counts as another one, until a file is in it.
+  created again counts as another one, until a file is in it. When only the watch of such a location
+  starts, the disk goes on record if the folder is the one that was indexed. Otherwise the next scan
+  makes the first record.
 - **A rescan fails** with "is not available" and changes nothing. An unreadable folder keeps its
   entries, and the rest of the scan goes on.
 - **A location on a disk inside another location** has a check of its own. The outer location knows
   that disk too, and keeps the folder in its tree while the disk is away.
 - **A disk mounted inside a location** follows the same rule. Its entries stay, and the other
-  folders update as usual.
+  folders update as usual. This also holds for a disk that was never on record. On ext4, FAT, exFAT,
+  APFS, HFS+ and most FUSE programs the top folder of a disk has a number that no other folder has,
+  so its entry tells that a disk was mounted there. For a disk with another format, WingDrive keeps the entries
+  while the folder left behind is there and is empty.
 - **The watcher never deletes the root of a location.** If you delete or rename the folder itself,
   the location stays and shows as unavailable. Remove the location to drop its index.
 - **When the disk returns**, WingDrive watches the location again and starts the
@@ -371,8 +376,8 @@ disk under `/mnt`, are told apart by mount point only. If the files of a locatio
 another mount point or on an external disk with another identity, remove the location and add it
 again.
 
-macOS and Windows have no mount table to compare with. There WingDrive relies on the folder being
-missing when its volume is.
+macOS has a mount table too, and WingDrive compares it in the same way. Windows has none. There
+WingDrive relies on the folder being missing when its volume is.
 
 ### Automatic Filtering
 

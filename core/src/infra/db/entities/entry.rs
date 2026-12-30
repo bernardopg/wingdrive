@@ -304,19 +304,19 @@ impl crate::infra::sync::Syncable for Model {
 		Model::apply_state_change(data, db).await
 	}
 
-	/// Apply deletion by UUID (cascades to entry subtree)
+	/// Deletes the entry that its owner deleted, and only that one.
+	///
+	/// The owner sends a deletion for each entry. One without its own is still there: it was moved
+	/// out of the folder before, and the word about that can come later than this one.
 	async fn apply_deletion(uuid: Uuid, db: &DatabaseConnection) -> Result<(), sea_orm::DbErr> {
-		// Find entry by UUID
 		let entry = match Entity::find().filter(Column::Uuid.eq(uuid)).one(db).await? {
 			Some(e) => e,
 			None => return Ok(()), // Already deleted, idempotent
 		};
 
-		// Use delete_subtree_internal to cascade delete entire subtree
-		// This avoids creating tombstones (we're applying a tombstone)
-		crate::ops::indexing::DatabaseStorage::delete_subtree(entry.id, db).await?;
-
-		Ok(())
+		let txn = crate::infra::db::begin_write(db).await?;
+		crate::location::nesting::remove_entry(&txn, entry.id).await?;
+		txn.commit().await
 	}
 }
 
@@ -508,11 +508,13 @@ impl Model {
 			.one(&txn)
 			.await?;
 
-		// A row without a UUID is the file that the owner has under this name. Nothing else could
-		// ever name that row, so a file that is new here takes it over.
-		let holder = match (EntryKind::from(kind), parent_id) {
-			(EntryKind::File, Some(parent_id)) => {
-				Self::name_holder(entry_uuid, parent_id, &name, extension.as_deref())
+		// A row without a UUID is the entry that the owner has under this name. Nothing else could
+		// ever name that row, so an entry that is new here takes it over.
+		let entry_kind = EntryKind::from(kind);
+		let holder = match (&entry_kind, parent_id) {
+			(EntryKind::File | EntryKind::Directory, Some(parent_id)) => {
+				let extension = extension.as_deref();
+				Self::name_holder(entry_uuid, parent_id, &entry_kind, &name, extension)
 					.one(&txn)
 					.await?
 			}
@@ -582,7 +584,7 @@ impl Model {
 		txn.commit().await?;
 
 		// If this is a directory, create or update its entry in the directory_paths table
-		if EntryKind::from(kind) == EntryKind::Directory {
+		if entry_kind == EntryKind::Directory {
 			// Check if path was included in sync data (preferred - ensures identical paths)
 			let path_applied = if let Some(path_value) = data.get("directory_path") {
 				if let Some(path_str) = path_value.as_str() {
@@ -627,35 +629,49 @@ impl Model {
 		Ok(())
 	}
 
-	/// The row other than `uuid` that has this name in a folder. The unique indexes allow one.
+	/// The row other than `uuid` that has this name in a folder. The unique indexes allow one file
+	/// and one folder.
 	fn name_holder(
 		uuid: Uuid,
 		parent_id: i32,
+		kind: &EntryKind,
 		name: &str,
 		extension: Option<&str>,
 	) -> Select<Entity> {
-		let extension = match extension {
-			Some(extension) => Column::Extension.eq(extension),
-			None => Column::Extension.is_null(),
-		};
-		Entity::find()
+		let found = Entity::find()
 			.filter(Column::ParentId.eq(parent_id))
 			.filter(Column::Name.eq(name))
-			.filter(Column::Kind.eq(i32::from(EntryKind::File)))
-			.filter(extension)
+			.filter(Column::Kind.eq(i32::from(kind.clone())))
 			// `uuid <> ?` alone leaves out the rows without one.
 			.filter(
 				sea_orm::Condition::any()
 					.add(Column::Uuid.is_null())
 					.add(Column::Uuid.ne(uuid)),
-			)
+			);
+		match (kind, extension) {
+			// The name of a folder is whole, whatever dots are in it.
+			(EntryKind::Directory, _) => found,
+			(_, Some(extension)) => found.filter(Column::Extension.eq(extension)),
+			(_, None) => found.filter(Column::Extension.is_null()),
+		}
 	}
 
-	/// Moves what belongs to the row of a file to another row of the same file, and deletes it.
+	/// Moves what belongs to the row of a file or folder to another row of the same one, and
+	/// deletes it. What is in a folder moves too, except a name that the other row has already.
 	async fn absorb<C: ConnectionTrait>(from: i32, to: i32, db: &C) -> Result<(), sea_orm::DbErr> {
+		use sea_orm::QuerySelect;
+
+		let inside: Vec<i32> = Entity::find()
+			.select_only()
+			.column(Column::Id)
+			.filter(Column::ParentId.eq(from))
+			.into_tuple()
+			.all(db)
+			.await?;
 		for statement in [
 			"UPDATE OR IGNORE collection_entry SET entry_id = ? WHERE entry_id = ?",
 			"UPDATE sidecar SET source_entry_id = ? WHERE source_entry_id = ?",
+			"UPDATE OR IGNORE entries SET parent_id = ? WHERE parent_id = ?",
 		] {
 			db.execute_raw(Statement::from_sql_and_values(
 				DbBackend::Sqlite,
@@ -664,17 +680,29 @@ impl Model {
 			))
 			.await?;
 		}
+		for id in inside {
+			let moved = Entity::find_by_id(id)
+				.filter(Column::ParentId.eq(to))
+				.one(db)
+				.await?;
+			match moved {
+				Some(_) => crate::location::nesting::relink(db, id, Some(to)).await?,
+				None => Self::set_aside(id, db).await?,
+			}
+		}
 		crate::ops::indexing::DatabaseStorage::delete_entries_by_id(&[from], db).await
 	}
 
-	/// Takes a file out of its folder, so that another one can have its name.
+	/// Takes a file or a folder out of the folder it is in, so that another one can have its name.
 	///
-	/// The owner holds one file under a name, so this one was renamed, moved or deleted there,
-	/// and the word about it comes after the state of the other file. Deleting it here would take
-	/// its collections along, and giving its row to the other file would move them there. The row
+	/// The owner holds one of each under a name, so this one was renamed, moved or deleted there,
+	/// and the word about it comes after the state of the other one. Deleting it here would take
+	/// its collections along, and giving its row to the other one would move them there. The row
 	/// waits without a folder: its own state puts it in place, its deletion removes it, and the
 	/// next full comparison settles what neither of them did. `indexed_at` stays, because that
 	/// comparison leaves out what changed while it ran.
+	///
+	/// A folder keeps what is in it. After a rename the owner sends the folder alone.
 	async fn set_aside<C: ConnectionTrait>(id: i32, db: &C) -> Result<(), sea_orm::DbErr> {
 		ActiveModel {
 			id: sea_orm::Set(id),
@@ -880,7 +908,7 @@ mod tests {
 	use super::*;
 	use sea_orm::QueryTrait;
 
-	/// Every file that arrives from a peer asks for its name, also in a folder of a million files.
+	/// Every entry that arrives from a peer asks for its name, also in a folder of a million files.
 	#[tokio::test]
 	async fn the_holder_of_a_name_is_found_through_its_index() {
 		let dir = tempfile::tempdir().unwrap();
@@ -888,9 +916,13 @@ mod tests {
 			.await
 			.unwrap();
 		database.migrate().await.unwrap();
-		for extension in [Some("txt"), None] {
+		for (kind, extension) in [
+			(EntryKind::File, Some("txt")),
+			(EntryKind::File, None),
+			(EntryKind::Directory, None),
+		] {
 			let mut query =
-				Model::name_holder(Uuid::nil(), 1, "a", extension).build(DbBackend::Sqlite);
+				Model::name_holder(Uuid::nil(), 1, &kind, "a", extension).build(DbBackend::Sqlite);
 			query.sql = format!("EXPLAIN QUERY PLAN {}", query.sql);
 			let plan = database.conn().query_all_raw(query).await.unwrap();
 			let plan: Vec<String> = plan

@@ -53,6 +53,8 @@ function getJobFallbackName(name: string): string {
       return i18n.t("dialogs:jobs.cloudSync");
     case "delete_files":
       return i18n.t("dialogs:jobs.deletingFiles");
+    case "redundancy_protect":
+      return i18n.t("dialogs:jobs.protectingFiles");
     case WINGDROP_SEND:
       return i18n.t("dialogs:jobs.wingdropSend");
     default:
