@@ -107,7 +107,11 @@ function AccessRequestDialog(props: UseDialogProps & {request: AccessRequest; qu
 						<p className="text-ink-dull text-xs">{t('access.manager.where', names)}</p>
 					</>
 				) : (
-					<p>{t('access.copy.body', names)}</p>
+					<>
+						<p>{t('access.copy.body', names)}</p>
+						{/* A device that somebody paired here brings a copy without this question. */}
+						<Note tone="warning">{t('access.copy.introduced', names)}</Note>
+					</>
 				)}
 				{problem && !isAccepted && (
 					<Note tone="warning" role="alert">

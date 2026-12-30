@@ -833,6 +833,7 @@
 		"copy": {
 			"title": "{{name}} quer colocar uma cópia de “{{library}}” aqui",
 			"body": "Você passa a ter esta biblioteca neste computador também. Com isso, {{name}} não vê nenhuma outra biblioteca sua.",
+			"introduced": "Outro dispositivo apresentou {{name}} a este computador. Só aceite se você o conhece.",
 			"accept": "Aceitar a cópia",
 			"failed": "A cópia não chegou. Veja se {{name}} está ligado e conectado e tente de novo. A pergunta continua aberta.",
 			"accepted": "“{{library}}” agora está neste computador.",

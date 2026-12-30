@@ -833,6 +833,7 @@
 		"copy": {
 			"title": "{{name}} wants to put a copy of “{{library}}” here",
 			"body": "You then have this library on this computer too. {{name}} sees none of your other libraries through it.",
+			"introduced": "Another device introduced {{name}} to this computer. Accept only if you know it.",
 			"accept": "Accept the copy",
 			"failed": "The copy did not arrive. Check that {{name}} is on and connected, then try again. The question stays open.",
 			"accepted": "“{{library}}” is on this computer now.",

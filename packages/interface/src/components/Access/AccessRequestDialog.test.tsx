@@ -110,6 +110,7 @@ describe('another device wants to put a copy of its library here', () => {
 		const daemon = await open(copy);
 		await waitForText('Server wants to put a copy of “Music” here');
 		expect(page()).toContain('Server sees none of your other libraries through it.');
+		expect(page()).toContain('Another device introduced Server to this computer. Accept only if you know it.');
 		await click(button('Accept the copy'));
 		await waitForText('“Music” is on this computer now.');
 		expect(daemon.callsTo(ANSWER)).toEqual([{request_id: 'request-1', accept: true}]);

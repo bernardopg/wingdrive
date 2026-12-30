@@ -237,7 +237,13 @@ describe('what waits for an answer', () => {
 		];
 		expect(waitingAnswers({devices})).toEqual([]);
 		// Its question ended with the answer, also when the list of questions is older.
-		expect(waitingAnswers({devices, requests: [request('look', {type: 'look'})]})).toEqual([]);
+		expect(waitingAnswers({devices: [devices[0]!], requests: [request('look', {type: 'look'})]})).toEqual([]);
+	});
+
+	test('a device that asked waits also when it brought a library that it manages', () => {
+		const guest = device({libraries: [library(), library({library_id: 'music', given: 'manager', role: 'manager', can_change: false})]});
+		expect(waitingAnswers({devices: [guest]})).toEqual([]);
+		expect(waitingAnswers({devices: [guest], requests: [request('look', {type: 'look'})]}).map((item) => item.id)).toEqual(['request:look']);
 	});
 
 	test('the next question is one that was not shown, and a device interrupts only when it asked', () => {

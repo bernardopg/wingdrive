@@ -178,7 +178,7 @@ export type WaitingAnswer =
 	| {kind: 'request'; id: string; request: AccessRequest}
 	/** A library on several devices that nobody manages */
 	| {kind: 'setup'; id: string; libraryId: string; libraryName: string}
-	/** A paired device that nobody answered for, and that has no access */
+	/** A paired device that nobody answered for, and that has no access or asked for more */
 	| {kind: 'device'; id: string; deviceId: string; deviceName: string; asked: boolean};
 
 /**
@@ -222,23 +222,21 @@ export function waitingAnswers({
 
 	const looks = asks('look');
 	const listed = new Set(unmanaged.flatMap((library) => library.devices.map((device) => device.device_id)));
-	const undecided = devices
-		.filter(
-			(device) =>
-				!device.choice &&
-				!listed.has(device.device_id) &&
-				device.libraries.every((library) => !library.role)
-		)
-		.map((device): WaitingAnswer => {
-			const look = looks.find(({device_id}) => device_id === device.device_id);
-			return {
+	const undecided = devices.flatMap((device): WaitingAnswer[] => {
+		if (device.choice || listed.has(device.device_id)) return [];
+		const look = looks.find(({device_id}) => device_id === device.device_id);
+		// One that asked waits also with a role: it can manage a library that it brought here.
+		if (!look && device.libraries.some((library) => library.role)) return [];
+		return [
+			{
 				kind: 'device',
 				id: look ? `request:${look.id}` : `device:${device.device_id}`,
 				deviceId: device.device_id,
 				deviceName: device.device_name,
 				asked: !!look
-			};
-		});
+			}
+		];
+	});
 
 	return [...managers.map(request), ...setups, ...asks('library').map(request), ...undecided];
 }
