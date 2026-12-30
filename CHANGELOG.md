@@ -21,6 +21,7 @@ Choose which libraries each paired device can use, protect a file on a second di
 
 ### Fixed
 
+- On mobile, saving view access to all libraries again keeps the device read-only. Select “Can edit” to allow changes (#889).
 - Changing access to one library with `wing access grant` or `revoke` no longer reports unrelated viewer or editor roles managed on another computer as failed changes (#889).
 - A subscription to one library now receives its job updates. Cancelling thumbnail generation waits for the active decoders to release their files (#889).
 - When sync replaces a folder at the same address, the listing shows the folder in the current location. Repeated syncs keep a device name from gaining extra numeric suffixes (#889).

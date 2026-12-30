@@ -4,7 +4,7 @@ import en from "../../i18n/locales/en/common.json";
 import pt from "../../i18n/locales/pt/common.json";
 import { device, library, libraryAccess, member, phone, request, wantsToManage } from "../../__fixtures__/access";
 import {
-	ANSWER_TEXT, answerMessage, answerOf, choiceOf, describeProblem, libraryState, lockedMessage, lostAccess,
+	ANSWER_TEXT, ROLES, answerMessage, answerOf, choiceOf, describeProblem, libraryState, lockedMessage, lostAccess,
 	managedFromNow, needsUpdate, originMessage, roleText, rolesNow, unchangedMessage, waitingFor, waitingMessage, waitsHere,
 } from "./accessLogic";
 
@@ -94,6 +94,13 @@ describe("what the core is asked for", () => {
 			library("Work", { role: "manager", given: "manager", can_change: false, manager_name: "Desk" }),
 			library("Old", { can_change: false }),
 		],
+	});
+
+	test("saving everything keeps the role set on the command line", () => {
+		for (const role of ROLES) {
+			const current = device("Desk", { choice: { everything: role } });
+			expect(choiceOf("everything", {}, current)).toEqual({ type: "everything", role });
+		}
 	});
 
 	test("starts from the roles that this phone can change", () => {

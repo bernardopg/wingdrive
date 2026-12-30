@@ -603,6 +603,7 @@
 	"Refuse": "Recusar",
 	"Change": "Alterar",
 	"This phone": "Este celular",
+	"It can view all libraries on this phone, including ones you add later.": "Ele pode ver todas as bibliotecas deste celular, inclusive as que você adicionar depois.",
 	"Every library of this phone, also one that you add later. It can add, change and delete files.": "Todas as bibliotecas deste celular, também as que você adicionar depois. Ele pode adicionar, alterar e excluir arquivos.",
 	"You pick the libraries, and what it may do in each one.": "Você escolhe as bibliotecas e o que ele pode fazer em cada uma.",
 	"It sees no library. It can still offer you files, and you answer each time.": "Ele não vê nenhuma biblioteca. Ainda pode oferecer arquivos, e você responde a cada vez.",

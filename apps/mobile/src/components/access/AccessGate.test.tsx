@@ -12,6 +12,7 @@ import { useWingdropStore } from "../../stores/wingdrop";
 
 registerScreenTest();
 
+const { DeviceChoice } = await import("./DeviceChoice");
 const { AccessGate } = await import("./AccessGate");
 const { useLibrariesAccess } = await import("./useAccess");
 const { WingdropGate } = await import("../wingdrop/WingdropGate");
@@ -65,6 +66,35 @@ beforeEach(() => {
 	useAccessStore.setState({ told: true, quiet: [], asked: [], later: [] });
 	useQuestionStore.setState({ waiting: {}, current: null });
 	useWingdropStore.getState().reset();
+});
+
+describe("all libraries with view access", () => {
+	const access = device("Desk", { choice: { everything: "viewer" } });
+	const view = "Everything, but only to view. It can view all libraries on this phone, including ones you add later.";
+
+	test("selecting the same answer again keeps it read-only", async () => {
+		await screen.render(<DeviceChoice access={access} onClose={() => {}} />);
+		expect(screen.button(view).getAttribute("aria-checked")).toBe("true");
+		expect(screen.text()).not.toContain("delete files");
+		await screen.press(CHOOSE);
+		await screen.press(view);
+		answers({ access });
+		await screen.press("Save");
+		expect(mutateAsync).toHaveBeenCalledWith("access.set_device", {
+			device_id: "desk", choice: { type: "everything", role: "viewer" },
+		});
+	});
+
+	test("editing requires a separate choice and explains what it allows", async () => {
+		await screen.render(<DeviceChoice access={access} onClose={() => {}} />);
+		await screen.press("Desk: Can edit");
+		expect(screen.button(EVERYTHING).getAttribute("aria-checked")).toBe("true");
+		answers({ access: device("Desk", { choice: { everything: "editor" } }) });
+		await screen.press("Save");
+		expect(mutateAsync).toHaveBeenCalledWith("access.set_device", {
+			device_id: "desk", choice: { type: "everything", role: "editor" },
+		});
+	});
 });
 
 describe("the question about a new device", () => {

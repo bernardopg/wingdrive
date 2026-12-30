@@ -2,6 +2,7 @@ import { useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { FlatList, Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
+import { everythingRole } from "@wingdrive/ts-client";
 import type { DeviceAccess, DeviceLibrary, SetDeviceAccessOutput, UnchangedLibrary } from "@wingdrive/ts-client/generated/types";
 import { useCoreAction } from "../../client";
 import { displayName } from "../../utils/defaultNames";
@@ -56,6 +57,7 @@ export function DeviceChoice({
 	const { t } = useTranslation("common");
 	const queryClient = useQueryClient();
 	const { mutateAsync } = useCoreAction("access.set_device");
+	const [pickedRole, setPickedRole] = useState<GivenRole | null>(null);
 	const [picked, setPicked] = useState<Answer | null>(null);
 	const [changed, setChanged] = useState<Record<string, GivenRole | null>>({});
 	const [saving, setSaving] = useState(false);
@@ -68,13 +70,15 @@ export function DeviceChoice({
 	if (result) return <ChoiceResult result={result} onDone={onClose} />;
 
 	const answer = picked ?? answerOf(access);
+	const currentRole = everythingRole(access);
+	const allRole = pickedRole ?? currentRole ?? "editor";
 	const roles: Record<string, GivenRole> = rolesNow(access);
 	for (const [id, role] of Object.entries(changed)) {
 		if (role) roles[id] = role;
 		else delete roles[id];
 	}
 	// The answer of an earlier pairing counts for this one only when the person gives it again.
-	const touched = picked !== null || Object.keys(changed).length > 0 || access.choice == null;
+	const touched = pickedRole !== null || picked !== null || Object.keys(changed).length > 0 || access.choice == null;
 	const managed = managedFromNow(answer, roles, access).map((name) => displayName(name, t));
 	const open = access.libraries.filter((library) => library.role).map((library) => displayName(library.library_name, t));
 
@@ -89,7 +93,7 @@ export function DeviceChoice({
 		setError(null);
 		onAnswer?.();
 		try {
-			setResult(await mutateAsync({ device_id: access.device_id, choice: choiceOf(answer, roles, access) }));
+			setResult(await mutateAsync({ device_id: access.device_id, choice: choiceOf(answer, roles, access, allRole) }));
 		} catch (reason) {
 			setError(t(describeProblem(reason)));
 		} finally {
@@ -125,17 +129,23 @@ export function DeviceChoice({
 									)}
 						</Text>
 						<View accessibilityRole="radiogroup">
-							{ANSWERS.map(([value, description]) => (
-								<OptionRow
-									key={value}
-									label={t(ANSWER_TEXT[value])}
-									description={t(description)}
-									selected={answer === value}
-									disabled={saving}
-									onPress={() => pick(value)}
-								/>
-							))}
+							{ANSWERS.map(([value, description]) => {
+								const viewOnly = value === "everything" && allRole === "viewer";
+								return (
+									<OptionRow
+										key={value}
+										label={t(viewOnly ? "Everything, but only to view" : ANSWER_TEXT[value])}
+										description={t(viewOnly ? "It can view all libraries on this phone, including ones you add later." : description)}
+										selected={answer === value}
+										disabled={saving}
+										onPress={() => pick(value)}
+									/>
+								);
+							})}
 						</View>
+						{answer === "everything" && currentRole === "viewer" && (
+							<RolePicker of={access.device_name} value={allRole} options={ROLES} disabled={saving} onChange={setPickedRole} />
+						)}
 						{answer === "libraries" && access.libraries.length === 0 && (
 							<Text className="text-ink-dull py-3">{t("This phone has no open library.")}</Text>
 						)}

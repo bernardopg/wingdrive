@@ -1,3 +1,4 @@
+import { everythingRole } from "@wingdrive/ts-client";
 import type {
 	AccessRequest,
 	DeviceAccess,
@@ -47,8 +48,7 @@ export function answerOf({ choice, libraries }: Pick<DeviceAccess, "choice" | "l
 
 /** The answer in words. "Everything" says so when it is only for looking. */
 export function answerMessage(access: Pick<DeviceAccess, "choice" | "libraries">): string {
-	const { choice } = access;
-	if (choice && typeof choice === "object" && choice.everything === "viewer") return "Everything, but only to view";
+	if (everythingRole(access) === "viewer") return "Everything, but only to view";
 	const answer = answerOf(access);
 	return answer ? ANSWER_TEXT[answer] : "Waiting for your answer";
 }
@@ -118,13 +118,14 @@ export function rolesNow({ libraries }: Pick<DeviceAccess, "libraries">): Record
 export function choiceOf(
 	answer: Answer,
 	roles: Readonly<Record<string, GivenRole>>,
-	{ libraries }: Pick<DeviceAccess, "libraries">,
+	access: Pick<DeviceAccess, "choice" | "libraries">,
+	role: GivenRole = everythingRole(access) ?? "editor",
 ): DeviceChoice {
 	if (answer === "nothing") return { type: "nothing" };
-	if (answer === "everything") return { type: "everything", role: "editor" };
+	if (answer === "everything") return { type: "everything", role };
 	return {
 		type: "libraries",
-		libraries: libraries.flatMap(({ library_id, can_change, role }) => {
+		libraries: access.libraries.flatMap(({ library_id, can_change, role }) => {
 			const wanted = can_change ? roles[library_id] : role === "manager" ? null : role;
 			return wanted ? [{ library_id, role: wanted }] : [];
 		}),
