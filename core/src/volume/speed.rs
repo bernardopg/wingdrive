@@ -447,19 +447,24 @@ mod tests {
 		expected.sort();
 		assert_eq!(found, expected);
 
+		let content = || {
+			files
+				.clone()
+				.map(|file| blake3::hash(&std::fs::read(file).unwrap()))
+		};
 		let state = || {
 			files.clone().map(|file| {
 				let info = std::fs::metadata(&file).unwrap();
-				let times = (info.atime_nsec(), info.mtime_nsec(), info.ctime_nsec());
-				(times, blake3::hash(&std::fs::read(file).unwrap()))
+				(info.atime_nsec(), info.mtime_nsec(), info.ctime_nsec())
 			})
 		};
-		// The first look at the content sets the access times itself.
-		state();
+		// A look at the content can set the access times itself, so it stays outside.
+		let written = content();
 		let before = state();
 		let times = spread_reads(folder.path(), 2 * MIB as u64, deadline);
 		assert_eq!(times.len(), READ_SAMPLES);
 		assert_eq!(state(), before);
+		assert_eq!(content(), written);
 
 		// Too little to be spread over a disk: the memory of the disk can hold all of it.
 		assert!(spread_reads(folder.path(), SPREAD_BYTES, deadline).is_empty());

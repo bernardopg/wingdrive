@@ -1505,7 +1505,9 @@ short line
 	#[test]
 	fn mount_info_becomes_a_volume() {
 		let device_id = Uuid::new_v4();
-		let home = create_volume_from_mount(
+		// The mounts of the machine that runs this are not those of the test.
+		let mounts = MountTable::default();
+		let home = volume_of(
 			MountInfo {
 				device: "/dev/sda3".into(),
 				mount_point: "/home".into(),
@@ -1514,8 +1516,8 @@ short line
 				available_bytes: 40,
 			},
 			device_id,
-		)
-		.unwrap();
+			&mounts,
+		);
 		assert_eq!(home.name, "home");
 		assert_eq!(home.volume_type, VolumeType::UserData);
 		assert_eq!(home.total_capacity, 100);
@@ -1526,7 +1528,7 @@ short line
 			VolumeFingerprint::from_primary_volume(Path::new("/home"), device_id)
 		);
 
-		let root = create_volume_from_mount(
+		let root = volume_of(
 			MountInfo {
 				device: "/dev/sda2".into(),
 				mount_point: "/".into(),
@@ -1535,12 +1537,12 @@ short line
 				available_bytes: 1,
 			},
 			device_id,
-		)
-		.unwrap();
+			&mounts,
+		);
 		assert_eq!(root.name, "Root");
 		assert_eq!(root.file_system, FileSystem::Btrfs);
 
-		let share = create_volume_from_mount(
+		let share = volume_of(
 			MountInfo {
 				device: "//nas/share".into(),
 				mount_point: "/srv/share".into(),
@@ -1549,12 +1551,12 @@ short line
 				available_bytes: 1,
 			},
 			device_id,
-		)
-		.unwrap();
+			&mounts,
+		);
 		assert_eq!(share.volume_type, VolumeType::Network);
 		assert_eq!(share.mount_type, MountType::Network);
 
-		let usb = create_volume_from_mount(
+		let usb = volume_of(
 			MountInfo {
 				device: "/dev/sdb1".into(),
 				mount_point: "/media/wing-test-missing/usb".into(),
@@ -1563,8 +1565,8 @@ short line
 				available_bytes: 1,
 			},
 			device_id,
-		)
-		.unwrap();
+			&mounts,
+		);
 		assert_eq!(usb.volume_type, VolumeType::External);
 		assert_eq!(
 			usb.fingerprint,
