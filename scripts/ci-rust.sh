@@ -205,6 +205,8 @@ fi
 core_serial_tests=(
 	cloud_copy_test
 	content_change_test
+	copy_failure_test
+	directory_listing_first_response_test
 	file_move_test
 	file_queries_test
 	file_undo_test
@@ -241,6 +243,7 @@ core_serial_tests=(
 	source_related_test
 	source_search_test
 	storage_class_test
+	sync_backfill_race_test
 	sync_catch_up_test
 	sync_full_state_test
 	typescript_bridge_test

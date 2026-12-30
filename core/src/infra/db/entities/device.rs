@@ -186,10 +186,25 @@ impl crate::infra::sync::Syncable for Model {
 					.map(|d| d.slug.clone())
 					.collect();
 
-				let slug_to_use = crate::library::Library::ensure_unique_slug(
-					&slug_from_data,
-					&conflicting_slugs,
-				);
+				// A snapshot can echo the suffix a peer assigned to this device.
+				// Keep its address here if that alias is taken, or each round adds a suffix.
+				let slug_to_use = match &existing_device {
+					Some(device)
+						if entry.change_type == ChangeType::Insert
+							&& slug_from_data
+								.strip_prefix(device.slug.as_str())
+								.and_then(|suffix| suffix.strip_prefix('-'))
+								.and_then(|n| n.parse::<u32>().ok())
+								.is_some_and(|n| n >= 2)
+							&& conflicting_slugs.contains(&slug_from_data) =>
+					{
+						device.slug.clone()
+					}
+					_ => crate::library::Library::ensure_unique_slug(
+						&slug_from_data,
+						&conflicting_slugs,
+					),
+				};
 
 				if slug_to_use != slug_from_data {
 					tracing::debug!(
@@ -566,6 +581,27 @@ mod tests {
 
 		assert_eq!(slug_of(&db, local).await, "archlinux");
 		assert_eq!(slug_of(&db, remote).await, "archlinux-2");
+	}
+
+	#[tokio::test]
+	async fn a_snapshot_cannot_append_a_second_suffix_to_a_colliding_slug() {
+		let db = memory_db().await;
+		let local = Uuid::new_v4();
+		let remote = Uuid::new_v4();
+		insert_device(&db, local, "Local", "studio").await;
+		insert_device(&db, remote, "Remote", "studio-2").await;
+
+		for (id, slug) in [(local, "studio-2"), (remote, "studio"), (local, "studio-2")] {
+			Model::apply_shared_change(shared_change(id, "Updated", slug), &db)
+				.await
+				.unwrap();
+		}
+		assert_eq!(slug_of(&db, local).await, "studio");
+		assert_eq!(slug_of(&db, remote).await, "studio-2");
+		Model::apply_shared_change(shared_change(remote, "Updated", "desk"), &db)
+			.await
+			.unwrap();
+		assert_eq!(slug_of(&db, remote).await, "desk");
 	}
 
 	/// Re-applying the same record must not keep renaming it.

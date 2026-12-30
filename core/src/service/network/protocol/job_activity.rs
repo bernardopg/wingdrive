@@ -308,9 +308,14 @@ impl JobActivityProtocolHandler {
 								None => continue,
 							};
 
-						// Broadcast to all subscribed devices
+						// The daemon shares one handler across libraries. Filter the event by
+						// the same library whose access policy we check below.
+						let owner = match &gate {
+							Some(gate) => gate.library_id().await,
+							None => library_id.unwrap_or_default(),
+						};
 						let message = JobActivityMessage::JobEvent {
-							library_id: library_id.unwrap_or_default(),
+							library_id: owner,
 							device_id,
 							event: remote_event.clone(),
 						};
@@ -328,7 +333,7 @@ impl JobActivityProtocolHandler {
 							let may = match (&context, &gate, who) {
 								(None, ..) => true,
 								(Some(context), Some(gate), Some(who)) => {
-									let resource = Resource::Library(gate.library_id().await, gate);
+									let resource = Resource::Library(owner, gate);
 									authorize(context, &who, Action::Read, resource)
 										.await
 										.is_ok()

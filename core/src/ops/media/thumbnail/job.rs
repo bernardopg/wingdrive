@@ -190,7 +190,6 @@ impl<'de> Deserialize<'de> for ThumbnailJob {
 impl Job for ThumbnailJob {
 	const NAME: &'static str = "thumbnail_generation";
 	const RESUMABLE: bool = true;
-	const CANCEL_BY_DROP: bool = true;
 	const DESCRIPTION: Option<&'static str> = Some("Generate thumbnails for media files");
 
 	fn location_scope(&self) -> Option<Uuid> {
@@ -554,10 +553,21 @@ impl ThumbnailJob {
 				.iter()
 				.map(|entry| Self::generate_thumbnails_for_entry_static(entry, config, ctx))
 				.collect();
+			// Stop feeding the buffer first. Dropping a blocking decoder would detach it
+			// with the source still open, so let just the active workers finish.
+			let mut interrupted = false;
 			let results: Vec<_> = futures::stream::iter(tasks)
+				.take_until(async {
+					ctx.interrupted().await;
+					interrupted = true;
+				})
 				.buffered(workers)
 				.collect()
 				.await;
+			if interrupted {
+				return Err(JobError::Interrupted);
+			}
+			ctx.check_interrupt().await?;
 
 			// Process results
 			for (entry, result) in batch.iter().zip(results.iter()) {

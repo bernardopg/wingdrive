@@ -352,6 +352,9 @@ async fn no_ended_grant_comes_back_in_an_upgraded_library() {
 		for share in [&revoked, &expired, &kept] {
 			assert_eq!(carol.check(&share.token).await, Err(Refusal::Revoked));
 		}
+		carol.core.shutdown().await.unwrap();
+		bob.core.shutdown().await.unwrap();
+		alice.core.shutdown().await.unwrap();
 	})
 	.await;
 }
@@ -403,6 +406,8 @@ async fn a_device_that_missed_the_revocation_cannot_bring_the_grant_back() {
 		// What Alice remembers now ends the grant on Bob too.
 		bob.catch_up(&alice).await;
 		assert_eq!(bob.check(&share.token).await, Err(Refusal::Revoked));
+		bob.core.shutdown().await.unwrap();
+		alice.core.shutdown().await.unwrap();
 	})
 	.await;
 }
@@ -453,6 +458,8 @@ async fn a_revocation_that_only_this_device_remembers_reaches_the_log() {
 		for device in [&alice, &bob] {
 			assert!(device.events().await.iter().all(|e| e.hlc <= news.hlc));
 		}
+		bob.core.shutdown().await.unwrap();
+		alice.core.shutdown().await.unwrap();
 	})
 	.await;
 }
@@ -513,6 +520,8 @@ async fn a_revocation_counts_whatever_its_clock_and_route() {
 			.unwrap();
 		bob.catch_up(&alice).await;
 		assert_eq!(bob.check(&pruned.token).await, Err(Refusal::Revoked));
+		bob.core.shutdown().await.unwrap();
+		alice.core.shutdown().await.unwrap();
 	})
 	.await;
 }
@@ -566,6 +575,7 @@ async fn the_sharing_policy_decides_whether_a_grant_can_exist() {
 			.await
 			.unwrap();
 		assert!(stored.is_empty());
+		device.core.shutdown().await.unwrap();
 	})
 	.await;
 }
@@ -635,6 +645,7 @@ async fn an_expiry_only_moves_earlier_and_never_reopens_a_grant() {
 				Err(PublicShareError::Refused(Refusal::Unknown))
 			));
 		}
+		device.core.shutdown().await.unwrap();
 	})
 	.await;
 }
@@ -784,6 +795,8 @@ async fn secrets_stay_out_of_files_logs_events_and_messages() {
 		// Everything both profiles and the backup wrote, the key store included.
 		alice.close().await;
 		bob.close().await;
+		bob.core.shutdown().await.unwrap();
+		alice.core.shutdown().await.unwrap();
 		assert_eq!(find(dir.path(), &secrets), Vec::<PathBuf>::new());
 		let hash = alice_hash(&texts);
 		assert!(

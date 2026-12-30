@@ -408,6 +408,13 @@ impl PathResolver {
 			.column(entry::Column::VolumeId)
 			.join(JoinType::InnerJoin, directory_paths::Relation::Entry.def())
 			.filter(directory_paths::Column::Path.is_in(forms))
+			// A stale folder can keep its path while sync replaces it. Prefer the tree
+			// of a location, but keep the old folder visible until its replacement arrives.
+			.order_by_desc(Expr::cust(
+				"EXISTS (SELECT 1 FROM entry_closure c
+				 JOIN locations l ON l.entry_id = c.ancestor_id
+				 WHERE c.descendant_id = directory_paths.entry_id)",
+			))
 			.order_by_asc(directory_paths::Column::EntryId)
 			.into_tuple()
 			.all(db)

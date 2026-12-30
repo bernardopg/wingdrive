@@ -21,6 +21,8 @@ Choose which libraries each paired device can use, protect a file on a second di
 
 ### Fixed
 
+- A subscription to one library now receives its job updates. Cancelling thumbnail generation waits for the active decoders to release their files (#889).
+- When sync replaces a folder at the same address, the listing shows the folder in the current location. Repeated syncs keep a device name from gaining extra numeric suffixes (#889).
 - The Media view shows only the photos and videos of the open folder. A change in another folder used to add files and folders to it (#849).
 - A folder opens at the top, and Back and Forward return to where you left it, in the grid, list and Media view (#849).
 - Scrollbars and native controls follow a light or dark theme, custom themes included. The Media view no longer scrolls sideways where scrollbars take room (#849).

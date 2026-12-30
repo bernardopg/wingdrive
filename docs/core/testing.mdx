@@ -737,165 +737,44 @@ test_volumes::cleanup_test_volume(volume).await?;
 
 ## Core Integration Test Suite
 
-WingDrive maintains a curated suite of core integration tests that run in CI and during local development. These tests are defined in a single source of truth using the `xtask` pattern.
-
-### Running the Core Test Suite
-
-The `cargo xtask test-core` command runs all core integration tests with progress tracking:
+GitHub Actions and `just ci-local` both use `scripts/ci-rust.sh`. For a focused
+reproduction, run the failing binary from the repository root. For example,
 
 ```bash
-# Run all core tests (minimal output)
-cargo xtask test-core
-
-# Run with full test output
-cargo xtask test-core --verbose
+cargo test --locked -p wing-core --test file_queries_test -- --test-threads=1
+cargo test --locked -p wing-core --test library_access_entries_test jobs_of_a_library -- --nocapture
 ```
 
-**Example output:**
+On Linux, `scripts/ci-suites.py` runs up to two compiled integration binaries at
+once. Each binary has its own process. Tests inside it share the current device
+ID and slug. If several cases start a core, one can change the device while
+another resolves a local path. A copy may then reject its source or an unindexed
+folder may appear empty. Add the binary to `core_serial_tests` to run its cases
+one at a time. Other binaries can still run alongside it.
 
-```
-════════════════════════════════════════════════════════════════
-  WingDrive Core Tests Runner
-  Running 13 test suite(s)
-════════════════════════════════════════════════════════════════
+### Reading a failed run
 
-[1/13] Running: Library tests
-────────────────────────────────────────────────────────────────
-✓ PASSED (2s)
+In the Linux Rust verify log, find each `Running <suite> (exit <status>)` line
+with a nonzero status. The runner finishes the other binaries before it reports
+failure. Check the process status even when all assertions passed. The Rust
+Workspace job collects the Linux results, so its failure can point to the same
+run.
 
-[2/13] Running: Indexing test
-────────────────────────────────────────────────────────────────
-✓ PASSED (15s)
+### Adding a suite
 
-...
+1. Create `core/tests/<suite>.rs`. Keep files in a temporary directory and shut
+   down each core before the directory goes away.
+2. Add portable contracts to `core_contract_tests` and Linux filesystem tests to
+   `core_filesystem_tests` in `scripts/ci-rust.sh`. Use the binary name without
+   the extension.
+3. For RPC tests on the host, use the `local` address. A hostname copied from a
+   developer machine can name another device. For network tests, pair the peer
+   and grant exactly the access each case exercises.
+4. When you test job notifications, subscribe to the library and decode the job
+   ID and event kind. Indexing a fixture can emit its own progress reports.
 
-════════════════════════════════════════════════════════════════
-  Test Results Summary
-════════════════════════════════════════════════════════════════
-
-Total time: 7m 24s
-
-✓ Passed (11/13):
-  ✓ Library tests
-  ✓ Indexing test
-  ...
-
-✗ Failed (2/13):
-  ✗ Sync realtime test
-  ✗ File sync test
-```
-
-### Single Source of Truth
-
-All core integration tests are defined in `xtask/src/test_core.rs` in the `CORE_TESTS` constant:
-
-```rust
-pub const CORE_TESTS: &[TestSuite] = &[
-    TestSuite {
-        name: "Library tests",
-        args: &["test", "-p", "wing-core", "--lib", "--", "--test-threads=1"],
-    },
-    TestSuite {
-        name: "Indexing test",
-        args: &["test", "-p", "wing-core", "--test", "indexing_test", "--", "--test-threads=1"],
-    },
-    // ... more tests
-];
-```
-
-**Benefits:**
-
-- CI and local development use identical test definitions
-- Add or remove tests in one place
-- Automatic progress tracking and result summary
-- Continues running even if some tests fail
-
-### CI Integration
-
-The GitHub Actions workflow runs the core test suite on all platforms:
-
-```yaml
-# .github/workflows/core_tests.yml
-- name: Run all tests
-  run: cargo xtask test-core --verbose
-```
-
-Tests run in parallel on:
-
-- **macOS** (ARM64 self-hosted)
-- **Linux** (Ubuntu 22.04)
-- **Windows** (latest)
-
-With `fail-fast: false`, all platforms complete even if one fails.
-
-### Deterministic Test Data
-
-Core integration tests use the WingDrive source code itself as test data instead of user directories. This ensures:
-
-- **Consistent results** across all machines and CI
-- **No user data access** required
-- **Cross-platform compatibility** without setup
-- **Predictable file structure** for test assertions
-
-```rust
-// Tests index the WingDrive project root
-let test_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-    .parent()
-    .unwrap()
-    .to_path_buf();
-
-let location = harness
-    .add_and_index_location(test_path.to_str().unwrap(), "wingdrive")
-    .await?;
-```
-
-Tests that need multiple locations use different subdirectories:
-
-```rust
-let project_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-    .parent()
-    .unwrap()
-    .to_path_buf();
-let core_path = project_root.join("core");
-let apps_path = project_root.join("apps");
-```
-
-### Adding Tests to the Suite
-
-To add a new test to the core suite:
-
-1. Create your test in `core/tests/your_test.rs`
-2. Add it to `CORE_TESTS` in `xtask/src/test_core.rs`:
-
-```rust
-pub const CORE_TESTS: &[TestSuite] = &[
-    // ... existing tests
-    TestSuite {
-        name: "Your new test",
-        args: &[
-            "test",
-            "-p",
-            "wing-core",
-            "--test",
-            "your_test",
-            "--",
-            "--test-threads=1",
-            "--nocapture",
-        ],
-    },
-];
-```
-
-The test will automatically:
-
-- Run in CI on all platforms
-- Appear in `cargo xtask test-core` output
-- Show in progress tracking and summary
-
-<Note>
-	Core integration tests use `--test-threads=1` to avoid conflicts when
-	accessing the same locations or performing filesystem operations.
-</Note>
+`cargo xtask test-core` runs a separate selection from `xtask/src/test_core.rs`.
+Add a suite there as well if you want it in that local command.
 
 ## Running Tests
 
@@ -1020,13 +899,11 @@ Common debugging approaches:
 
 ### Core Integration Test Checklist
 
-When adding a test to the core suite (`cargo xtask test-core`):
-
-- [ ] Test uses deterministic data (WingDrive source code)
-- [ ] Test runs reliably on Linux, macOS, and Windows
-- [ ] Test includes `--test-threads=1` if accessing shared resources
-- [ ] Add test definition to `xtask/src/test_core.rs`
-- [ ] Verify test runs successfully in CI workflow
+- [ ] The test uses isolated data and closes the resources it opens.
+- [ ] The suite runs on each platform where CI selects it.
+- [ ] The suite runs serially if its cases change process-wide state.
+- [ ] The binary appears in the appropriate list in `scripts/ci-rust.sh`.
+- [ ] The CI log shows a successful exit for the binary.
 
 ## TypeScript Integration Testing
 
@@ -1406,8 +1283,8 @@ For complete examples, refer to:
 
 **Core Test Infrastructure:**
 
-- `xtask/src/test_core.rs` - Single source of truth for all core integration tests
-- `.github/workflows/core_tests.yml` - CI workflow using xtask test runner
+- `xtask/src/test_core.rs` - Local selection for `cargo xtask test-core`
+- `.github/workflows/ci.yml` - CI workflow that calls `scripts/ci-rust.sh`
 
 **Single Device Tests:**
 

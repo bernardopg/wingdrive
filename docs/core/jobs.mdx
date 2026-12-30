@@ -67,11 +67,16 @@ A shutdown pauses every job and waits 30 seconds for all of them together, becau
 
 ### How Fast a Cancel Is
 
-A job is interrupted where it calls `ctx.check_interrupt()`. A job that encodes a video would get there once per file, so the jobs that make thumbnails, thumbstrips, proxies, splats and transcripts set `CANCEL_BY_DROP`. A cancel drops them at once, wherever they are:
+Most jobs stop at `ctx.check_interrupt()`. Thumbnail generation stops scheduling
+new files and waits for active workers to release their sources. A slow disk can
+delay cancellation. You can request a pending thumbnail again once the job stops.
+
+Thumbstrips, proxies, splats and transcripts use `CANCEL_BY_DROP` to stop while
+waiting for an encoder.
 
 - **A program that the job started**, FFmpeg for proxies and SHARP for splats, is killed together with the programs that it started itself. It gets no request to stop first, because its unfinished file is deleted anyway.
-- **Work on a thread of the daemon** cannot be killed. The thread of a thumbstrip stops at its next frame and the thread of a transcript at the next step of the model. A thread that decodes one picture runs to its end. In each case its result is thrown away.
-- **What the job had already finished** stays. The thumbnails of its last batch are stored but not announced, so an open window shows them after its next refresh.
+- **Work on a thread of the daemon** cannot be killed. The thread of a thumbstrip stops at its next frame and the thread of a transcript at the next step of the model. In each case its result is thrown away.
+- **What the job had already finished** stays.
 - **The unfinished file** is in a scratch folder that goes away with the job. No reader ever sees it.
 
 A pause does not do this. It waits for the current file, which would otherwise be made again from the start.

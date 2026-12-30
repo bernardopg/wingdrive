@@ -386,31 +386,6 @@ impl MessagingProtocolHandler {
 						.one(db.conn())
 						.await;
 
-					// The device announces its own slug, also after the library gave it another
-					// one because a member had that slug already.
-					let others: Vec<String> = match entities::device::Entity::find()
-						.filter(entities::device::Column::Uuid.ne(device_id))
-						.all(db.conn())
-						.await
-					{
-						Ok(devices) => devices.into_iter().map(|d| d.slug).collect(),
-						Err(e) => {
-							success = false;
-							error_msg = Some(format!("Database error: {}", e));
-							break;
-						}
-					};
-					let unique_slug =
-						crate::library::Library::ensure_unique_slug(&device_slug, &others);
-					if unique_slug != device_slug {
-						tracing::info!(
-							"Device slug collision in library {}. Registering device as '{}' instead of '{}'",
-							library.id(),
-							unique_slug,
-							device_slug
-						);
-					}
-
 					match existing {
 						Ok(Some(existing_device)) => {
 							// Device exists (from pre-registration) - update with full hardware

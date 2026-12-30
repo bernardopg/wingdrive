@@ -40,7 +40,7 @@ use wing_core::{
 			messaging::Message,
 			sync::messages::SyncMessage,
 			AccessMessage, FileDeleteProtocolHandler, JobActivityMessage, LibraryMessage,
-			PairingMessage, ProtocolHandler,
+			PairingMessage, ProtocolHandler, RemoteJobEvent,
 		},
 		utils::identity::NetworkFingerprint,
 	},
@@ -90,7 +90,7 @@ async fn try_rpc(
 	tokio::time::timeout(LIMIT, call).await.unwrap()
 }
 
-async fn fixture() -> Fixture {
+async fn unindexed_fixture() -> Fixture {
 	let dir = TempDir::new().unwrap();
 	let core = open_core(dir.path().join("core")).await;
 	let library = core
@@ -101,25 +101,36 @@ async fn fixture() -> Fixture {
 	let folder = dir.path().join("private");
 	std::fs::create_dir(&folder).unwrap();
 	std::fs::write(folder.join("report.txt"), "the report").unwrap();
-	let payload = json!({
-		"path": WingPath::local(&folder),
-		"name": "Private",
-		"mode": "Shallow",
-		"job_policies": null,
-	});
-	rpc(
-		&core,
-		Some(library.id()),
-		"action:locations.add.input",
-		payload,
-	)
-	.await;
 	Fixture {
 		core,
 		library,
 		folder,
 		dir,
 	}
+}
+
+async fn fixture() -> Fixture {
+	let f = unindexed_fixture().await;
+	let Fixture {
+		core,
+		library,
+		folder,
+		..
+	} = &f;
+	let payload = json!({
+		"path": WingPath::local(folder),
+		"name": "Private",
+		"mode": "Shallow",
+		"job_policies": null,
+	});
+	rpc(
+		core,
+		Some(library.id()),
+		"action:locations.add.input",
+		payload,
+	)
+	.await;
+	f
 }
 
 impl Fixture {
@@ -1157,7 +1168,7 @@ async fn both_forms_of_the_messages_about_shared_changes_ask() {
 		start["cursor"] = json!("Start");
 		let mut after = old.clone();
 		after["cursor"] = json!({ "After": place });
-		// With a clock, the answer to a place that the log does not know is short.
+		// A clock cannot place the reader in a different epoch.
 		let mut over = after.clone();
 		over["since_hlc"] = real["hlc"].clone();
 		[old, start, after, over].map(|body| json!({ "SharedChangeRequest": body }))
@@ -1190,23 +1201,25 @@ async fn both_forms_of_the_messages_about_shared_changes_ask() {
 	let [old, start, after, over] = requests(id);
 	let (answer, _) = ask(stranger, &old).await;
 	assert!(answer.contains("deductible"), "{answer}");
-	let later = |answer: &str| {
+	let response = |answer: &str| {
 		let json = &answer[answer.find('{').unwrap()..];
-		let answer: Value = serde_json::from_str(json).unwrap();
-		let answer = answer["SharedChangeResponse"].as_object().unwrap().clone();
-		["position", "deleted", "start_over"]
-			.into_iter()
-			.filter(|field| answer.contains_key(*field))
-			.collect::<Vec<_>>()
+		let mut answer: Value = serde_json::from_str(json).unwrap();
+		answer["SharedChangeResponse"].take()
 	};
-	assert!(later(&answer).is_empty(), "an old one knows none of them");
-	for message in [start, after] {
-		let (answer, _) = ask(stranger, &message).await;
-		assert!(answer.contains("deductible"), "{answer}");
-		assert!(later(&answer).contains(&"position"), "{answer}");
+	let legacy = response(&answer);
+	for field in ["position", "state", "deleted", "left_out"] {
+		assert!(legacy.get(field).is_none(), "legacy response has {field}");
 	}
-	let (answer, _) = ask(stranger, &over).await;
-	assert_eq!(later(&answer), ["start_over"], "{answer}");
+	for message in [start, after, over] {
+		let (answer, _) = ask(stranger, &message).await;
+		let page = response(&answer);
+		let epoch: Uuid = serde_json::from_value(page["position"]["epoch"].clone()).unwrap();
+		assert_ne!(json!(epoch), place["epoch"]);
+		let tags = page["current_state"]["tag"].as_array().unwrap();
+		assert!(tags
+			.iter()
+			.any(|row| row["data"]["canonical_name"] == "deductible"));
+	}
 
 	// A viewer changes nothing, whatever form its change has.
 	let planted = |name: &str| {
@@ -1268,7 +1281,9 @@ async fn both_forms_of_the_messages_about_shared_changes_ask() {
 
 #[tokio::test]
 async fn jobs_of_a_library_are_told_only_to_devices_with_access() {
-	let f = fixture().await;
+	// Indexing a location would add unrelated job reports to both subscriptions.
+	let f = unindexed_fixture().await;
+	let library = f.library.id();
 	let friend = f.pair(PairingType::Direct).await;
 	let stranger = f.pair(PairingType::Direct).await;
 	f.give(friend, "viewer").await;
@@ -1284,7 +1299,9 @@ async fn jobs_of_a_library_are_told_only_to_devices_with_access() {
 					.handle_stream(Box::new(write), Box::new(read), peer.node)
 					.await
 			});
-			let message = JobActivityMessage::Subscribe { library_id: None };
+			let message = JobActivityMessage::Subscribe {
+				library_id: Some(library),
+			};
 			let frame = framed(rmp_serde::to_vec(&message).unwrap());
 			client.write_all(&frame).await.unwrap();
 			client
@@ -1298,7 +1315,21 @@ async fn jobs_of_a_library_are_told_only_to_devices_with_access() {
 			let mut size = [0; 4];
 			while stream.read_exact(&mut size).await.is_ok() {
 				let mut body = vec![0; u32::from_be_bytes(size) as usize];
-				if stream.read_exact(&mut body).await.is_err() || heard.send(body).is_err() {
+				if stream.read_exact(&mut body).await.is_err() {
+					return;
+				}
+				let message = rmp_serde::from_slice::<JobActivityMessage>(&body).unwrap();
+				let JobActivityMessage::JobEvent {
+					library_id,
+					event: RemoteJobEvent::JobQueued {
+						job_id, job_type, ..
+					},
+					..
+				} = message
+				else {
+					continue;
+				};
+				if job_id == "job" && heard.send((library_id, job_type)).is_err() {
 					return;
 				}
 			}
@@ -1325,7 +1356,7 @@ async fn jobs_of_a_library_are_told_only_to_devices_with_access() {
 			tell("indexer");
 			let wait = Duration::from_millis(200);
 			if let Ok(heard) = tokio::time::timeout(wait, friend_hears.recv()).await {
-				assert!(contains(&heard.unwrap(), b"indexer"));
+				assert_eq!(heard.unwrap(), (library, "indexer".into()));
 				break;
 			}
 		}
@@ -1335,7 +1366,7 @@ async fn jobs_of_a_library_are_told_only_to_devices_with_access() {
 	// Events keep their order, so nothing from before is on its way after this one.
 	tell("the last one");
 	tokio::time::timeout(LIMIT, async {
-		while !contains(&friend_hears.recv().await.unwrap(), b"the last one") {}
+		while friend_hears.recv().await.unwrap().1 != "the last one" {}
 	})
 	.await
 	.unwrap();
@@ -1353,7 +1384,7 @@ async fn jobs_of_a_library_are_told_only_to_devices_with_access() {
 	})
 	.await
 	.unwrap();
-	assert!(contains(&heard, b"later"));
+	assert_eq!(heard, (library, "later".into()));
 	f.core.shutdown().await.unwrap();
 }
 
@@ -1637,6 +1668,75 @@ async fn a_library_that_cannot_be_made_here_says_nothing_about_this_device() {
 		answer["message"], "The other device could not make the library",
 		"no path and no error of the system"
 	);
+	f.core.shutdown().await.unwrap();
+}
+
+/// A device announces the slug of its own `device.json` each time, also when the library gave it
+/// another one. The library refuses two devices with one slug, so the whole update was lost.
+#[tokio::test]
+async fn a_device_that_registers_again_keeps_the_slug_that_the_library_gave_it() {
+	use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
+	use wing_core::infra::db::entities::device;
+
+	let f = unindexed_fixture().await;
+	let db = f.library.db().conn();
+	let own = device::Entity::find().one(db).await.unwrap().unwrap();
+	let slug = own.slug.clone();
+	let own_slug = format!("{slug}-2");
+	let mut renamed = device::ActiveModel::from(own);
+	renamed.slug = Set(own_slug.clone());
+	renamed.update(db).await.unwrap();
+
+	let first = f.pair(PairingType::Direct).await;
+	let third = f.pair(PairingType::Direct).await;
+	for peer in [first, third] {
+		f.give(peer, "editor").await;
+	}
+	let register = async |peer: Peer, announced: &str, name: &str| {
+		let request = LibraryMessage::RegisterDeviceRequest {
+			request_id: Uuid::new_v4(),
+			library_id: Some(f.library.id()),
+			device_id: peer.id,
+			device_name: name.to_string(),
+			device_slug: announced.to_string(),
+			os_name: "Linux".to_string(),
+			os_version: None,
+			hardware_model: None,
+			cpu_model: None,
+			cpu_architecture: None,
+			cpu_cores_physical: None,
+			cpu_cores_logical: None,
+			cpu_frequency_mhz: None,
+			memory_total_bytes: None,
+			form_factor: None,
+			manufacturer: None,
+			gpu_models: None,
+			boot_disk_type: None,
+			boot_disk_capacity_bytes: None,
+			swap_total_bytes: None,
+		};
+		let answer = f
+			.send(peer, "messaging", vec![library_frame(request)])
+			.await;
+		assert!(contains(&answer, br#""success":true"#), "{announced}");
+	};
+	register(first, &slug, "First").await;
+	register(third, "laptop", "Laptop").await;
+	for (announced, name, expected) in [
+		(slug.as_str(), "Third", format!("{slug}-3")),
+		("desk", "Desk", "desk".to_string()),
+		(&own_slug, "Second", format!("{own_slug}-2")),
+	] {
+		register(third, announced, name).await;
+		let devices = device::Entity::find().all(db).await.unwrap();
+		let row = devices
+			.iter()
+			.find(|device| device.uuid == third.id)
+			.unwrap();
+		assert_eq!((&*row.name, &*row.slug), (name, &*expected));
+		let own = devices.iter().find(|d| d.slug == own_slug).unwrap();
+		assert_eq!(own.uuid, f.library.this_device());
+	}
 	f.core.shutdown().await.unwrap();
 }
 

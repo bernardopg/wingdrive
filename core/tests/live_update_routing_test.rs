@@ -545,16 +545,21 @@ async fn a_second_core_in_the_process_leaves_the_folders_of_the_first_in_place()
 	let (second, _library, _photos, _temp) = Shelf::open().await?;
 
 	for method in ["query:files.directory_listing", "query:files.media_listing"] {
-		for (device, name, place) in [
-			("local", "beach", shelf.on_this_device("beach.jpg")),
-			(SERVER, "dune", shelf.on_server("dune.jpg")),
-		] {
-			assert_eq!(
-				shelf.listed(method, device, false).await?,
-				[(name.to_string(), json!(place))],
-				"{method} on {device}"
-			);
-		}
+		// The first request discovers the name collision and switches local paths to IDs.
+		let local = shelf.listed(method, "local", false).await?;
+		assert_eq!(
+			local,
+			[(
+				"beach".to_string(),
+				json!(shelf.on_this_device("beach.jpg"))
+			)],
+			"{method} on local"
+		);
+		assert_eq!(
+			shelf.listed(method, SERVER, false).await?,
+			[("dune".to_string(), json!(shelf.on_server("dune.jpg")))],
+			"{method} on {SERVER}"
+		);
 	}
 	let file = shelf
 		.rpc("query:files.by_id", json!({ "file_id": beach.uuid }))
