@@ -2352,7 +2352,7 @@ pub(crate) async fn same_entry(a: &WingPath, b: &WingPath) -> bool {
 /// Whether both paths lead to one item, so that deleting the first deletes the second too.
 /// Two hard links to a file are two items. A folder that cannot be read counts as one item, as
 /// nothing is lost then.
-async fn is_one_item(a: &WingPath, b: &WingPath) -> bool {
+pub(super) async fn is_one_item(a: &WingPath, b: &WingPath) -> bool {
 	if !same_entry(a, b).await {
 		return false;
 	}

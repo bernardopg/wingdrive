@@ -95,6 +95,15 @@ pub trait VolumeBackend: Send + Sync + Debug {
 		))
 	}
 
+	/// What the service knows the item at `path` by, whatever path or account leads to it.
+	///
+	/// Two paths with one id are one item, which a copy would write over itself and a move
+	/// delete. `None` when the service does not say, or when nothing is there.
+	async fn item_id(&self, path: &Path) -> Result<Option<String>, VolumeError> {
+		let _ = path;
+		Ok(None)
+	}
+
 	/// Keeps the names of the items in the folder at `path` while the returned hold lives.
 	///
 	/// A service that lets several items share a name tells them apart by numbers, and those

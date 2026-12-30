@@ -122,7 +122,10 @@ impl LibraryAction for CreateFolderAction {
 					crate::ops::cloud_sync::resolve_remote(&context, &folder_path)
 						.await
 						.map_err(ActionError::InvalidInput)?;
-				if backend.exists(&remote_path).await.unwrap_or(false) {
+				let failed = |e: crate::volume::VolumeError| {
+					ActionError::Internal(format!("Failed to create folder: {e}"))
+				};
+				if backend.exists(&remote_path).await.map_err(failed)? {
 					return Err(ActionError::Validation {
 						field: "name".to_string(),
 						message: format!("An item named \"{}\" already exists", self.name),
@@ -131,7 +134,7 @@ impl LibraryAction for CreateFolderAction {
 				backend
 					.create_directory(&remote_path, false)
 					.await
-					.map_err(|e| ActionError::Internal(format!("Failed to create folder: {e}")))?;
+					.map_err(failed)?;
 			}
 			_ => {
 				return Err(ActionError::Internal(

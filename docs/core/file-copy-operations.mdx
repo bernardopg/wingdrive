@@ -208,6 +208,8 @@ A service only lists its names, so the rule goes by them. When something is in t
 
 When a service lists two items under one name, a path reaches only one of them. The other one is listed as failed, and a move keeps the source folder. Google Drive allows such names, and its backend shows them as `a.txt` and `a (2).txt`, so both are copied. The numbers follow the files that are left when one goes. The copy holds the names of its folders while it works (`VolumeBackend::hold_names`), so a move finds each of them.
 
+A name on Google Drive can hold a `/`, which shows as `_` in WingDrive. On Windows a `\` does too, because it separates the names of a path there. Elsewhere it is a character like any other.
+
 ### Replacing on a cloud volume
 
 The old item stays until the new one is complete, in every direction. How depends on the service:
@@ -222,6 +224,20 @@ The old item stays until the new one is complete, in every direction. How depend
 
 **Put aside** means that the old item gets another name in the same folder: `photos` becomes `photos (old)`, and `a.txt` becomes `a (old).txt`. A person who looks at the folder sees it. When the new item is complete, the old one goes to the trash of the service, or is deleted where there is none. When the new item fails or the job is cancelled, what arrived of it goes and the old item gets its name back. One case cannot go back: a move that already took files out of the source folder. The new folder and `photos (old)` then both stay, and the job log says so. The same holds for a job that is cancelled after it was paused, as nothing of it runs any more.
 
+### An item that is its own destination
+
+A copy that reads and writes one item writes over it, and a move then deletes the only one there is. So the copy checks each selected item before it starts, whatever the choice for conflicts is:
+
+- **A file that is already there** stays with Replace, and the job says so. With Keep Both, a copy gets another name as anywhere else.
+- **A folder that is already there, or that would go into itself,** is refused. So is a folder inside it that belongs where the selected folder is, such as `x/a/a/a` when `x/a/a` goes to `x`. Everything else in the folder is copied or moved, and the selected folder stays as it still holds something.
+- **A file never replaces the folder that it is in.**
+
+The same check covers items of this device in a selection that also holds items of a cloud volume, as those take the same way.
+
+Two paths can lead to one item. OneDrive and Dropbox ignore the case of a name. The copy finds out by asking for both spellings and listing the folder: it lists both only when they are two items. A folder on Google Drive that is shared can be in two connected accounts. There the id of the file decides (`VolumeBackend::item_id`). Other services do not say that two connections lead to one place, for example a Dropbox that is connected twice with different root folders.
+
+A rename that changes only the case of a name works on these services too. Dropbox does not do it in one step, so the item goes through a third name, `photos (old)`. A job that is killed in between finishes the rename when it goes on.
+
 ### Stopping and going on
 
 A pause and a cancel stop a cloud transfer within a file. The partial download is removed, and the upload session at Google Drive or OneDrive is closed. A copy or a rename inside one volume runs at the service and is waited for.
@@ -229,6 +245,8 @@ A pause and a cancel stop a cloud transfer within a file. The partial download i
 A copy works in a fixed order: the selected items one after the other, and the names in each folder sorted. The job saves its position with the counts so far before each step that changes the destination (`copy/cloud/journal.rs`). It also saves which item is aside, and the names that the service told apart by numbers. So a job that was paused, or killed at any point, ends with the same files and the same counts as one that never stopped. The file that was on its way starts again.
 
 A source that is gone when a job goes on proves nothing: its disk can be unplugged, or somebody renamed the folder. So a move also records that the new item is complete, right before it removes the source, and which of the folders around it are finished with it. Only with that record does the item count as moved, and only then does an old item that is aside go. Otherwise the missing item is a failure and the old one stays or gets its name back.
+
+The volume of a selected item can also be disconnected when a job goes on. An item that an earlier run got past keeps the result that it had. The item that the run stopped in is a failure, unless the record says that all of it arrived.
 
 A job that WingDrive 3.20 or older began has no position. It takes a file of the same size as finished. A move does not: it deletes each source that it finished, so a source that is still there was not copied. It also never replaces an item that has another spelling, since the first run may have moved that one there.
 

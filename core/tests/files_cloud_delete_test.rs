@@ -35,7 +35,8 @@ const BUCKET: &str = "memory-bucket";
 
 async fn cloud_volume(harness: &IndexingHarness) -> Result<Arc<CloudBackend>> {
 	let operator = opendal::Operator::new(opendal::services::Memory::default())?;
-	let backend = Arc::new(CloudBackend::from_operator(operator, CloudServiceType::S3));
+	let backend = CloudBackend::from_operator(operator, CloudServiceType::S3);
+	let backend = connect(harness, BUCKET, backend).await;
 	backend
 		.write(Path::new("docs/a.txt"), Bytes::from_static(b"alpha"))
 		.await?;
@@ -46,16 +47,24 @@ async fn cloud_volume(harness: &IndexingHarness) -> Result<Arc<CloudBackend>> {
 	backend
 		.write(Path::new("full/x.txt"), Bytes::from_static(b"x"))
 		.await?;
+	Ok(backend)
+}
 
+async fn connect(
+	harness: &IndexingHarness,
+	bucket: &str,
+	backend: CloudBackend,
+) -> Arc<CloudBackend> {
+	let backend = Arc::new(backend);
 	let mut volume = Volume::new(
 		harness.device_id,
-		VolumeFingerprint::from_network_volume("S3", BUCKET),
+		VolumeFingerprint::from_network_volume("S3", bucket),
 		"Memory".into(),
-		format!("s3://{BUCKET}").into(),
+		format!("s3://{bucket}").into(),
 	);
 	volume.volume_type = VolumeType::Cloud;
 	volume.mount_type = MountType::Network;
-	volume.cloud_identifier = Some(BUCKET.into());
+	volume.cloud_identifier = Some(bucket.into());
 	volume.backend = Some(backend.clone());
 	harness
 		.core
@@ -63,7 +72,7 @@ async fn cloud_volume(harness: &IndexingHarness) -> Result<Arc<CloudBackend>> {
 		.volume_manager
 		.register_cloud_volume(volume)
 		.await;
-	Ok(backend)
+	backend
 }
 
 fn cloud(path: &str) -> WingPath {
@@ -373,5 +382,105 @@ async fn cloud_folders_with_contents_need_recursive() -> Result<()> {
 	assert_eq!((deleted, failed), (1, 0));
 	assert!(!backend.exists(Path::new("full/x.txt")).await?);
 
+	harness.shutdown().await
+}
+
+/// Asks for a new file, one from a template and a new folder with this name.
+async fn create(harness: &IndexingHarness, parent: WingPath, name: &str) -> Vec<Result<Value>> {
+	let template = std::env::current_dir().unwrap().join("Cargo.toml");
+	let mut answers = Vec::new();
+	for (action, more) in [
+		("createFile", json!({})),
+		(
+			"createFromTemplate",
+			json!({ "template": WingPath::local(template) }),
+		),
+		("createFolder", json!({ "items": [] })),
+	] {
+		let mut input = json!({ "parent": parent, "name": name });
+		input
+			.as_object_mut()
+			.unwrap()
+			.extend(more.as_object().unwrap().clone());
+		let action = format!("action:files.{action}.input");
+		let answer = RpcServer::execute_json_operation(
+			&action,
+			Some(harness.library.id()),
+			input,
+			&harness.core,
+		);
+		answers.push(answer.await.map_err(anyhow::Error::msg));
+	}
+	answers
+}
+
+/// An object store has no folders, only names with a "/" in them.
+#[tokio::test]
+async fn a_new_item_does_not_take_the_name_of_a_cloud_folder() -> Result<()> {
+	let harness = IndexingHarnessBuilder::new("cloud_create")
+		.disable_watcher()
+		.build()
+		.await?;
+	let backend = cloud_volume(&harness).await?;
+	for (parent, name) in [("", "docs"), ("docs", "a.txt")] {
+		for answer in create(&harness, cloud(parent), name).await {
+			let error = answer.expect_err(name).to_string();
+			assert!(error.contains("already exists"), "{name}: {error}");
+		}
+	}
+	let mut names: Vec<_> = backend.read_dir(Path::new("")).await?;
+	names.retain(|entry| entry.name == "docs");
+	assert_eq!(names.len(), 1, "{names:?}");
+	assert_eq!(&backend.read(Path::new("docs/a.txt")).await?[..], b"alpha");
+	harness.shutdown().await
+}
+
+/// A service that does not say whether a name is in use. An empty file would replace the one
+/// that may be there.
+#[tokio::test]
+async fn nothing_is_created_when_the_service_does_not_say_if_the_name_is_in_use() -> Result<()> {
+	use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+	let harness = IndexingHarnessBuilder::new("cloud_create_refused")
+		.disable_watcher()
+		.build()
+		.await?;
+	let server = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+	let endpoint = format!("http://{}", server.local_addr()?);
+	let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+	let log = asked.clone();
+	let server = tokio::spawn(async move {
+		while let Ok((mut stream, _)) = server.accept().await {
+			let mut request = Vec::new();
+			while !request.windows(4).any(|end| end == b"\r\n\r\n") {
+				if stream.read_buf(&mut request).await.unwrap_or(0) == 0 {
+					break;
+				}
+			}
+			let method = String::from_utf8_lossy(&request);
+			let method = method.split(' ').next().unwrap().to_string();
+			// It may write, and may not look.
+			let status = match &method[..] {
+				"PUT" => "200 OK",
+				_ => "403 Forbidden",
+			};
+			log.lock().unwrap().push(method);
+			let answer =
+				format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+			let _ = stream.write_all(answer.as_bytes()).await;
+		}
+	});
+	let backend =
+		CloudBackend::new_s3("closed", "us-east-1", "key", "secret", Some(endpoint)).await?;
+	connect(&harness, "closed", backend).await;
+	let parent = WingPath::cloud(CloudServiceType::S3, "closed".into(), "");
+	for answer in create(&harness, parent, "note.txt").await {
+		let error = answer.expect_err("no answer").to_string();
+		assert!(!error.contains("already exists"), "{error}");
+	}
+	let asked = asked.lock().unwrap().clone();
+	assert!(asked.iter().any(|method| method == "HEAD"), "{asked:?}");
+	assert!(!asked.iter().any(|method| method == "PUT"), "{asked:?}");
+	server.abort();
 	harness.shutdown().await
 }
