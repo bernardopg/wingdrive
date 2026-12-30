@@ -89,5 +89,8 @@ export * from "./jobAlerts";
 // Why a pairing failed
 export * from "./pairingProblem";
 
+// What a paired device may see, and the questions that wait for an answer
+export * from "./libraryAccess";
+
 // All auto-generated types
 export * from "./generated/types";
