@@ -697,6 +697,33 @@
 		"select_one": "Select {{count}} item",
 		"select_other": "Select {{count}} items"
 	},
+	"acceptDisk": {
+		"title": "Use the new disk",
+		"intro": "Another disk is mounted at {{path}}. WingDrive compares the names and sizes in the index with the files on it and opens no file.",
+		"before": "Before",
+		"now": "Now",
+		"unknownDisk": "Unknown disk",
+		"locations_one": "This location goes to the new disk:",
+		"locations_other": "These {{count}} locations go to the new disk:",
+		"comparing": "Compared {{done}} of {{total}}…",
+		"compareFailed": "Could not compare the disks: {{error}}",
+		"same_one": "{{formatted}} file is the same.",
+		"same_other": "{{formatted}} files are the same.",
+		"nothing": "The new disk has none of the indexed files. Check that it is the right one.",
+		"differences_one": "{{formatted}} item differs:",
+		"differences_other": "{{formatted}} items differ:",
+		"more_one": "and {{formatted}} more",
+		"more_other": "and {{formatted}} more",
+		"kind": {
+			"missing": "Missing",
+			"other_size": "Other size",
+			"unreadable": "Unreadable"
+		},
+		"effect": "Tags, collections and settings stay with every file that the new disk has. A full scan follows, and missing files leave the index with their tags. WingDrive changes nothing on the disks.",
+		"confirm": "Use the new disk",
+		"done": "The new disk was accepted. The scan started.",
+		"failed": "Nothing was changed: {{error}}"
+	},
 	"ui": {
 		"time": "Time",
 		"status": "Status",

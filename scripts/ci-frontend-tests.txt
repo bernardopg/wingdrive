@@ -117,6 +117,7 @@ packages/interface/src/routes/sources/Adapters.test.tsx
 packages/interface/src/Wingbot/legacyPath.test.ts
 packages/interface/src/Wingbot/WingbotContext.test.tsx
 packages/interface/src/components/Inspector/variants/FileInspector.test.tsx
+packages/interface/src/components/Inspector/variants/ReplacedDisk.test.tsx
 packages/interface/src/components/Inspector/variants/ScanHistory.test.tsx
 packages/interface/src/components/JobManager/types.test.ts
 packages/interface/src/components/JobManager/hooks/useWingdropJob.test.tsx
