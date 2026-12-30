@@ -221,6 +221,11 @@ impl Boundaries {
 				.any(|parent| self.0.contains(parent))
 	}
 
+	/// Leaves the nested roots of `other` alone too.
+	pub(crate) fn extend(&mut self, other: Self) {
+		self.0.extend(other.0);
+	}
+
 	/// Follows a folder found at a new path during the scan.
 	pub fn moved(&mut self, from: &Path, to: &Path) {
 		if self.0.iter().any(|path| path.starts_with(from)) {
