@@ -21,6 +21,7 @@ No aplicativo desktop:
 <ol class="steps">
 <li>No primeiro dispositivo, abra a Visão geral e clique em <strong>Parear</strong> na barra superior e depois em <strong>Gerar código de pareamento</strong>.</li>
 <li>No segundo, clique em <strong>Parear → Conectar com código</strong> e leia o QR code ou digite as 12 palavras. Em outra rede, cole também o Node ID mostrado em <em>pareamento entre redes</em>.</li>
+<li>Os dois perguntam <strong>O que este dispositivo pode ver?</strong>. Escolha uma resposta em cada um. O emparelhamento sozinho não dá acesso.</li>
 <li>Os dois aparecem em <em>Dispositivos</em> na barra lateral. Depois, clique em <strong>Configurar sincronização</strong> para compartilhar a biblioteca.</li>
 </ol>
 
@@ -86,6 +87,20 @@ Se só um de dois dispositivos se lembra de um emparelhamento, o WingDrive marca
 
 O emparelhamento prova qual dispositivo está falando. Ele não dá acesso: um dispositivo pareado não vê nenhuma biblioteca, arquivo ou nome até você escolher o que ele pode ver. Ele ainda pode oferecer um Wingdrop.
 
+No app para desktop e no navegador, o WingDrive pergunta no fim do emparelhamento:
+
+- **Tudo. Este dispositivo é meu.** Todas as suas bibliotecas, também as que você criar depois. O dispositivo pode adicionar, alterar e excluir.
+- **Só o que eu escolher.** Você escolhe as bibliotecas, e **Pode ver** ou **Pode editar** em cada uma.
+- **Nada, só Wingdrop.** O dispositivo não vê nenhuma biblioteca sua.
+
+Se você fechar a pergunta, o dispositivo não recebe nada. Para mudar a resposta depois, abra o menu ao lado do dispositivo na barra lateral e escolha **O que este dispositivo pode ver?**. Em Configurações > Biblioteca você vê quem pode usar uma biblioteca e encontra a chave **Todos os dispositivos pareados**.
+
+Duas coisas confundem. Um dispositivo fica com o que já copiou depois que você tira o acesso. E **Só o que eu escolher** não tira o que **Todos os dispositivos pareados** dá.
+
+Um computador gerencia cada biblioteca, e só ele muda quem pode usá-la. Se ele quebrar, cada um fica com o acesso que tem e ninguém consegue mudar isso. O WingDrive ainda não consegue passar uma biblioteca para outro computador.
+
+Na linha de comando:
+
 ```bash
 wing access list                            # cada dispositivo pareado e as perguntas em aberto
 wing access grant "Laptop" --everything     # todas as bibliotecas, inclusive as futuras
@@ -95,11 +110,24 @@ wing access revoke "Tablet"                 # nada, só Wingdrop
 
 Um **viewer** (leitor) lê. Um **editor** também adiciona, altera e exclui. Compartilhar uma biblioteca com um dispositivo faz dele um editor.
 
-Depois de atualizar da versão 3.20 ou anterior, uma biblioteca que está em vários dispositivos espera duas respostas. Em um computador, execute `wing access manage <biblioteca> --all` para gerenciá-la e confirmar os dispositivos que são seus. Em cada um dos outros, compare o código e execute `wing access accept`. Até lá, os dispositivos não sincronizam nem abrem arquivos uns dos outros. Nada se perde, e as mudanças desse período chegam depois.
+### Depois de atualizar da versão 3.20 ou anterior
+
+Uma biblioteca que está em vários dispositivos espera duas respostas. Até lá, os dispositivos não sincronizam nem abrem arquivos uns dos outros. Nada se perde, e as mudanças desse período chegam depois.
+
+1. Abra o WingDrive em um computador que fica com você e que você usa bastante. Ele pergunta **Quem gerencia “Fotos”?**, com o nome da biblioteca. Escolha **Usar este computador**. Depois escolha os dispositivos que você conhece, ou aperte **São todos meus**.
+2. Abra o WingDrive em cada um dos outros dispositivos. Ele diz que o primeiro computador quer gerenciar a biblioteca e mostra um número. Se o primeiro computador mostrar o mesmo número, aceite.
+
+Se você fechou uma pergunta, ela está em **Esperando a sua resposta**, na barra lateral. Um dispositivo que não está pareado com o primeiro computador precisa ser pareado antes.
+
+Um servidor sem tela responde com comandos. No computador que gerencia a biblioteca, execute `wing access manage <biblioteca> --all`. Em cada um dos outros, compare o código e execute `wing access accept`.
 
 ## Sincronização da biblioteca
 
 A sincronização da biblioteca compartilha o **índice**, as etiquetas e os metadados entre dispositivos emparelhados, para que cada dispositivo possa navegar e pesquisar o que os outros têm. O conteúdo dos arquivos permanece onde está.
+
+Clique em **Configurar sincronização** na Visão geral e escolha o dispositivo. Você pode compartilhar esta biblioteca, o que dá **Pode editar** ao outro dispositivo, ou entrar em uma biblioteca que o outro dispositivo deixa você usar. Se o outro dispositivo precisar perguntar antes, a janela diz isso e continua depois da resposta.
+
+Na linha de comando:
 
 ```bash
 wing library sync-setup setup --action share-local   # no dispositivo que contém a biblioteca

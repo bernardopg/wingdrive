@@ -23,7 +23,30 @@ A library has one manager: the computer that shared it first, or the one that yo
 
 ## Give and Take Access
 
-The apps get a question at the end of a pairing and a page for each device. The command line has the same operations:
+### In the Desktop App and the Web App
+
+A pairing ends with a question on both devices: **What may this device see?**
+
+| Answer | What it gives |
+| --- | --- |
+| **Everything. This is my device.** | "Can edit" in every library that this computer manages, also in one that you create later |
+| **Only what I choose** | The libraries that you pick, each with "Can view" or "Can edit" |
+| **Nothing, only Wingdrop** | Nothing. This holds whatever a library says |
+
+No answer is selected in advance. Closing the question gives nothing and stores no answer. The device then has only what **Every paired device** gives, and its question stays in the list below.
+
+- **The page of a device** has the same question later. Open the menu next to the device in the sidebar, the overview or the Wingdrop window, and choose **What may this device see?**. The page shows each library with the role, where the role comes from, and who can change it.
+- **The page of a library** is in Settings > Library, under **Who may use this library**. It has the manager, the number to compare, the switch **Every paired device** and the devices with their roles. The sharing policy stands above it on the same page, because `off` stops everything.
+- **Waiting for your answer** is an entry at the foot of the sidebar while a question is open, with the number of questions. It is in the top bar when the sidebar is hidden. A question also opens by itself once. It never covers another dialog, and it stays back while a Wingdrop waits, because only the Wingdrop runs out of time.
+- **Setup Sync** shares a library and gives "Can edit". When the other device has to ask its user first, the dialog says that it waits, and it goes on by itself after the answer.
+
+A screen shows what the core answered, not what somebody clicked. When a choice does not count in a library, the screen names the library and the reason: another computer manages it, nobody manages it yet, the device manages it itself, or every paired device has a larger role there.
+
+An app that is connected to a core before 3.21 says that this core needs an update. It shows no error and no empty list.
+
+### On the Command Line
+
+The command line has the same operations, for a server without a screen:
 
 ```sh
 wing access list                               # what each paired device may see, and open questions
@@ -46,9 +69,9 @@ wing access library Photos                     # the manager, the code, and the 
 
 ### Questions of Other Devices
 
-A question waits until you answer it or until WingDrive restarts. `wing access list` shows it, and the event `AccessRequested` announces it.
+A question waits until you answer it or until WingDrive restarts. The apps open it and keep it under **Waiting for your answer**. `wing access list` shows it too, and the event `AccessRequested` announces it.
 
-| Question | When | Answer |
+| Question | When | On the command line |
 | --- | --- | --- |
 | What may it see? | A device asked for your libraries and nobody chose yet | `wing access grant` or `revoke` |
 | May it manage this library? | Another computer says that it manages a library that both have | `wing access accept` or `refuse`. Compare the code first |
@@ -60,7 +83,7 @@ A device that you paired yourself may put a copy of its library here without a q
 
 Being registered in a library was never a choice of its owner: a paired device could register itself. So the update gives access to nobody. A library that is on several devices waits for two answers:
 
-1. On one computer, name it the manager and confirm the devices that stay:
+1. On one computer that you keep and use often, name it the manager and confirm the devices that stay. The app asks who manages the library by itself. Choose **Use this computer**, then pick a role for each device that you know, or press **These are all mine**. None is selected in advance, because being in the list was never a choice of the owner. On the command line:
 
    ```sh
    wing access library Photos            # who is registered, since when
@@ -68,7 +91,7 @@ Being registered in a library was never a choice of its owner: a paired device c
    wing access manage Photos --all       # these are all mine
    ```
 
-2. On each of the other devices, accept that computer once. Both show the same code:
+2. On each of the other devices, accept that computer once. The app says which computer wants to manage the library and shows a number. The same number is on the first computer. Compare the two: a device that only claims to be your computer shows another one. On the command line:
 
    ```sh
    wing access accept
@@ -76,7 +99,9 @@ Being registered in a library was never a choice of its owner: a paired device c
 
 Until then the devices do not synchronize and do not open files of each other. Each one goes on with its own copy. When both have answered, each device asks the other one for everything once, so that changes of the time between arrive.
 
-A computer can only confirm devices that are paired with it, because it writes down their key. Pair a device that is listed as not paired first.
+A computer can only confirm devices that are paired with it, because it writes down their key. Pair a device that is listed as not paired first. The app has a button for it next to the device.
+
+A paired device that is in none of your libraries loses the access that the pairing gave it before. The app names these devices once, with a button that opens the choice. It remembers this in the app or browser, so another browser says it again.
 
 Paired devices with an older version of WingDrive need no update. They ask, and this device answers or refuses in a way that they know. They have no question about a manager. An older version still lets every paired device in on its own side.
 
@@ -132,3 +157,25 @@ authorize(context, who, Action::Read, Resource::Path(&path)).await?;
 | `access.requests`, `access.answer_request` | The questions of other devices |
 
 `AccessChanged` says that one of the answers is out of date.
+
+### For Clients
+
+`packages/ts-client/src/libraryAccess.ts` has the rules that every app needs, as functions without a user interface:
+
+| Function | What it answers |
+| --- | --- |
+| `waitingAnswers`, `nextQuestion` | What waits for the user, in which order, and which question to show by itself |
+| `needsManager` | Whether a library waits for its first manager |
+| `currentChoice`, `everythingRole`, `givenRoles` | The present answer for a device |
+| `roleSource`, `whoCanChange` | Where a role comes from, and who can change it |
+| `onlyLibraries`, `withLibrary` | The input of `access.set_device`, which takes the whole list |
+| `startsToManage` | The libraries that this computer starts to manage with a choice. Warn before it |
+| `unchangedText` | Why a choice does not count, as a key to translate. `reason` is English, for the command line |
+| `accessProblem` | Why an operation failed, as a kind to translate |
+| `libraryDevices` | The devices of a library, with the ID of one that has access and never joined |
+
+## What Is Missing
+
+- Nobody can hand a library to another manager yet. That comes with recovery (SEC-016).
+- The manager does not see which devices accepted it. The list says who has access, not who answered.
+- A device whose access ends through the switch **Every paired device** is not told. It gets nothing any more, and its own page of the library shows the old switch until it has access again.
