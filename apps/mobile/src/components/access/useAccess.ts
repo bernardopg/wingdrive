@@ -24,11 +24,8 @@ export function useKeepAccess() {
 	return (access: LibraryAccess) => queryClient.setQueryData([...key(LIBRARY), { library_id: access.library_id }], access);
 }
 
-/**
- * What each paired device may see. The input names its field: the core of the phone reads an empty
- * object as no input at all and refuses it.
- */
-export const useDevicesAccess = () => useCoreQuery(DEVICES, { device_id: null });
+/** What each paired device may see. */
+export const useDevicesAccess = () => useCoreQuery(DEVICES, {});
 
 /** The questions of other devices that wait for this person. */
 export const useAccessRequests = () => useCoreQuery(REQUESTS, null);
