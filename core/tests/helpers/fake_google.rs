@@ -77,6 +77,25 @@ struct UploadSession {
 	data: Vec<u8>,
 }
 
+/// Failures and delays, for the point in a file where they come.
+#[derive(Clone, Debug, Default)]
+pub struct Faults {
+	/// The storage is full once an upload has this many bytes.
+	pub full_at: Option<u64>,
+	/// A download from this byte or a later one is refused.
+	pub unreadable_at: Option<u64>,
+	/// An upload with this many bytes gets no answer any more.
+	pub uploads_stall_at: Option<u64>,
+	/// A download from this byte or a later one gets no answer.
+	pub downloads_stall_at: Option<u64>,
+	/// Copies inside the service are refused.
+	pub no_copies: bool,
+	/// The file with this id can be neither renamed nor moved.
+	pub fixed: Option<String>,
+	/// How long each upload request takes.
+	pub upload_takes: std::time::Duration,
+}
+
 #[derive(Default)]
 pub struct FakeState {
 	pub users: Vec<FakeUser>,
@@ -97,6 +116,12 @@ pub struct FakeState {
 	pub drop_chunks: u32,
 	/// Upload status queries (`Content-Range: bytes */<total>`) received.
 	pub status_queries: u32,
+	/// What goes wrong with the requests that follow.
+	pub faults: Faults,
+	/// Requests that got no answer because of `Faults`.
+	pub stalled: u32,
+	/// Upload sessions that the client closed.
+	pub closed_sessions: u32,
 	/// Forces small listing pages to exercise pagination.
 	pub page_size: usize,
 	pub photos_uploads: HashMap<String, (String, Vec<u8>)>,
@@ -117,6 +142,13 @@ impl FakeState {
 	fn id(&mut self, prefix: &str) -> String {
 		self.next_id += 1;
 		format!("{prefix}{}", self.next_id)
+	}
+
+	/// Uploads that began and neither ended nor were closed.
+	// Not every test that shares this file uploads something.
+	#[allow(dead_code)]
+	pub fn open_sessions(&self) -> usize {
+		self.sessions.len()
 	}
 
 	/// Adds a file or folder directly, as if created in the Drive web UI.
@@ -162,6 +194,28 @@ fn not_found(id: &str) -> Response {
 	(
 		StatusCode::NOT_FOUND,
 		Json(json!({"error": {"code": 404, "message": format!("File not found: {id}.")}})),
+	)
+		.into_response()
+}
+
+/// Leaves a request without an answer.
+async fn stall(state: &Shared) -> Response {
+	state.lock().unwrap().stalled += 1;
+	std::future::pending().await
+}
+
+fn storage_full() -> Response {
+	(
+		StatusCode::FORBIDDEN,
+		Json(json!({"error": {"code": 403, "message": "storageQuotaExceeded"}})),
+	)
+		.into_response()
+}
+
+fn forbidden() -> Response {
+	(
+		StatusCode::FORBIDDEN,
+		Json(json!({"error": {"code": 403, "message": "This file is not yours."}})),
 	)
 		.into_response()
 }
@@ -347,6 +401,21 @@ async fn get_file(
 	if let Err(r) = auth(&state, &headers) {
 		return r;
 	}
+	if query.get("alt").map(String::as_str) == Some("media") {
+		let start = headers
+			.get("range")
+			.and_then(|v| v.to_str().ok())
+			.and_then(|range| range.trim_start_matches("bytes=").split('-').next())
+			.and_then(|start| start.parse::<u64>().ok())
+			.unwrap_or(0);
+		let faults = state.lock().unwrap().faults.clone();
+		if faults.downloads_stall_at.is_some_and(|at| start >= at) {
+			return stall(&state).await;
+		}
+		if faults.unreadable_at.is_some_and(|at| start >= at) {
+			return forbidden();
+		}
+	}
 	let s = state.lock().unwrap();
 	let Some(file) = s.files.get(&id) else {
 		return not_found(&id);
@@ -402,6 +471,9 @@ async fn patch_file(
 	}
 	let meta: Value = serde_json::from_slice(&body).unwrap_or(json!({}));
 	let mut s = state.lock().unwrap();
+	if s.faults.fixed.as_ref() == Some(&id) {
+		return forbidden();
+	}
 	let Some(file) = s.files.get_mut(&id) else {
 		return not_found(&id);
 	};
@@ -460,6 +532,9 @@ async fn copy_file(
 	}
 	let meta: Value = serde_json::from_slice(&body).unwrap();
 	let mut s = state.lock().unwrap();
+	if s.faults.no_copies {
+		return forbidden();
+	}
 	let Some(source) = s.files.get(&id).cloned() else {
 		return not_found(&id);
 	};
@@ -536,6 +611,18 @@ async fn upload_chunk(
 		.and_then(|v| v.to_str().ok())
 		.unwrap_or_default()
 		.to_string();
+	let (faults, stored) = {
+		let s = state.lock().unwrap();
+		let stored = s.sessions.get(&sid).map_or(0, |it| it.data.len() as u64);
+		(s.faults.clone(), stored)
+	};
+	tokio::time::sleep(faults.upload_takes).await;
+	if faults.uploads_stall_at.is_some_and(|at| stored >= at) {
+		return stall(&state).await;
+	}
+	if faults.full_at.is_some_and(|at| stored >= at) {
+		return storage_full();
+	}
 	let mut s = state.lock().unwrap();
 	s.upload_chunks += 1;
 	let dropping = s.drop_chunks > 0 && !body.is_empty();
@@ -603,6 +690,16 @@ async fn upload_chunk(
 		}
 	};
 	Json(s.files[&id].json()).into_response()
+}
+
+/// Like Google, answers 499 to the client that closes its upload.
+async fn close_upload(State(state): State<Shared>, Path(sid): Path<String>) -> Response {
+	let mut s = state.lock().unwrap();
+	if s.sessions.remove(&sid).is_none() {
+		return StatusCode::NOT_FOUND.into_response();
+	}
+	s.closed_sessions += 1;
+	StatusCode::from_u16(499).unwrap().into_response()
 }
 
 async fn photos_upload(State(state): State<Shared>, headers: HeaderMap, body: Bytes) -> Response {
@@ -796,7 +893,10 @@ impl FakeGoogle {
 				"/upload/drive/v3/files/{id}",
 				axum::routing::patch(upload_update),
 			)
-			.route("/upload-session/{sid}", put(upload_chunk))
+			.route(
+				"/upload-session/{sid}",
+				put(upload_chunk).delete(close_upload),
+			)
 			.route("/photos/v1/uploads", post(photos_upload))
 			.route(
 				"/photos/v1/mediaItems:batchCreate",

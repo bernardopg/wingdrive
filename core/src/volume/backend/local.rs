@@ -331,12 +331,29 @@ impl VolumeBackend for LocalBackend {
 		Ok(())
 	}
 
+	fn copy_replaces(&self) -> bool {
+		true
+	}
+
 	async fn copy(&self, from: &Path, to: &Path) -> Result<(), VolumeError> {
 		let from = self.resolve_path(from);
 		let to = self.resolve_path(to);
 		debug!("LocalBackend::copy: {} -> {}", from.display(), to.display());
-		fs::copy(&from, &to).await?;
+		super::copy_on_disk(&from, &to, &|_| {}).await?;
 		Ok(())
+	}
+
+	async fn write_from_file_reporting(
+		&self,
+		path: &Path,
+		local: &Path,
+		progress: super::ByteProgress<'_>,
+	) -> Result<u64, VolumeError> {
+		let path = self.resolve_path(path);
+		if let Some(parent) = path.parent() {
+			fs::create_dir_all(parent).await?;
+		}
+		super::copy_on_disk(local, &path, progress).await
 	}
 
 	fn is_local(&self) -> bool {

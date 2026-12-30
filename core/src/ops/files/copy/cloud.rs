@@ -16,13 +16,19 @@
 //! `landing` holds here too: the copy writes over what was there before it came, once, and
 //! never over an item of its own. The second of two such files gets another name.
 //!
+//! An old item stays until the new one is there. Uploads and downloads replace a file in one
+//! step when it is complete. Where nothing does that, as between a file and a folder, the old
+//! item gets a name such as "photos (old)" meanwhile, which a person can see. It comes back
+//! when the new one does not arrive.
+//!
+//! A pause and a cancel stop a transfer within a file. `journal` holds where a job goes on.
+//!
 //! Progress counts bytes, not files: the batch sums the sources' sizes before
 //! it starts, and each backend reports how far a file got as the service
 //! confirms each range. A range sent again after a dropped connection reports
 //! the same offset instead of adding to it, so the percentage never passes 100.
 
-use std::collections::{HashMap, HashSet};
-use std::ffi::{OsStr, OsString};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -31,14 +37,21 @@ use serde::{Deserialize, Serialize};
 
 use super::action::FileConflictResolution;
 use super::job::{CopyError, CopyPhase, CopyProgress, FileCopyOutput, MoveMode};
-use super::landing::{merged_note, renamed_note, OldNames, Spot};
+use super::landing::{merged_note, renamed_note, Spot};
+use super::strategy::is_stop;
 use crate::domain::addressing::WingPath;
 use crate::infra::job::prelude::*;
 use crate::ops::indexing::state::EntryKind;
-use crate::service::network::protocol::folder_tree::fold_key;
-use crate::volume::backend::{retry_transient, ByteProgress, VolumeBackend};
+use crate::volume::backend::{
+	copy_on_disk, retry_transient, ByteProgress, NameHold, VolumeBackend,
+};
 use crate::volume::error::VolumeError;
 use crate::volume::VolumeManager;
+
+mod journal;
+
+pub use journal::TransferJournal;
+use journal::{Aside, Batch, Siblings, Turn};
 
 /// One side of a transfer.
 #[derive(Clone)]
@@ -100,6 +113,19 @@ impl Endpoint {
 		match self {
 			Self::Local(path) | Self::Cloud { path, .. } => path,
 		}
+	}
+
+	fn raw_path(&self) -> String {
+		self.path().to_string_lossy().into_owned()
+	}
+
+	/// Another path on the same disk or service.
+	fn at(&self, path: &str) -> Self {
+		let mut other = self.clone();
+		match &mut other {
+			Self::Local(other) | Self::Cloud { path: other, .. } => *other = PathBuf::from(path),
+		}
+		other
 	}
 
 	fn name(&self) -> Option<String> {
@@ -247,9 +273,32 @@ impl Endpoint {
 			Self::Cloud { backend, path, .. } => backend.delete(path).await,
 		}
 	}
+
+	/// Removes what a person did not choose to delete, to the trash if the service has one.
+	async fn discard(&self, kind: EntryKind) -> Result<(), VolumeError> {
+		if let Self::Cloud { backend, path, .. } = self {
+			match backend.trash(path).await {
+				Err(VolumeError::Unsupported(_)) => {}
+				done => return done,
+			}
+		}
+		self.remove(kind).await
+	}
+
+	/// Gives the item another name on the same disk or service, where nothing has that name.
+	async fn rename(&self, to: &Self) -> Result<(), VolumeError> {
+		match (self, to) {
+			(Self::Local(from), Self::Local(to)) => Ok(tokio::fs::rename(from, to).await?),
+			(Self::Cloud { backend, path, .. }, Self::Cloud { path: to, .. }) => {
+				backend.rename(path, to).await
+			}
+			_ => Err(VolumeError::Unsupported("rename to another volume".into())),
+		}
+	}
 }
 
-/// Copies one file between endpoints and returns the bytes moved.
+/// Copies one file between endpoints through this device and returns the bytes moved. A file at
+/// the destination stays as it is until the new one is complete.
 ///
 /// `progress` hears how many bytes of the file have moved, counted from its start.
 pub async fn transfer_file(
@@ -258,11 +307,7 @@ pub async fn transfer_file(
 	progress: ByteProgress<'_>,
 ) -> Result<u64, VolumeError> {
 	match (source, destination) {
-		(Endpoint::Local(from), Endpoint::Local(to)) => {
-			let bytes = tokio::fs::copy(from, to).await?;
-			progress(bytes);
-			Ok(bytes)
-		}
+		(Endpoint::Local(from), Endpoint::Local(to)) => copy_on_disk(from, to, progress).await,
 		// An upload that fails because the service went away starts that file again
 		// once it is back. Drive and OneDrive continue their upload sessions on their own first.
 		(Endpoint::Local(from), Endpoint::Cloud { backend, path, .. }) => {
@@ -289,17 +334,6 @@ pub async fn transfer_file(
 				..
 			},
 		) => {
-			if source.same_volume(destination) {
-				match from_backend.copy(from, to).await {
-					Ok(()) => {
-						let bytes = from_backend.metadata(to).await.map(|m| m.size).unwrap_or(0);
-						progress(bytes);
-						return Ok(bytes);
-					}
-					Err(VolumeError::Unsupported(_)) => {}
-					Err(error) => return Err(error),
-				}
-			}
 			let temp = tempfile::Builder::new()
 				.prefix("wingdrive-cloud-copy-")
 				.tempfile()?
@@ -320,7 +354,7 @@ pub async fn transfer_file(
 }
 
 /// Running totals of a cloud transfer.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct TransferTotals {
 	pub copied: usize,
 	pub skipped: usize,
@@ -329,8 +363,27 @@ pub struct TransferTotals {
 	/// Bytes the progress counts as done: moved, kept from a stopped run, or skipped.
 	pub settled_bytes: u64,
 	pub failed: Vec<CopyError>,
+	/// Failures that a record of an earlier run counts and does not name
+	pub more_failed: usize,
 	/// What the person should know about items that arrived in another place than they asked for.
 	pub notes: Vec<String>,
+}
+
+impl TransferTotals {
+	fn failures(&self) -> usize {
+		self.failed.len() + self.more_failed
+	}
+
+	/// The same counts with at most `most` failures and notes by name.
+	fn brief(&self, most: usize) -> Self {
+		let named = self.failed.len().min(most);
+		Self {
+			failed: self.failed[..named].to_vec(),
+			more_failed: self.failures() - named,
+			notes: self.notes[..self.notes.len().min(most)].to_vec(),
+			..*self
+		}
+	}
 }
 
 /// What a transfer tells its job while it runs.
@@ -341,6 +394,16 @@ pub trait TransferObserver: Send + Sync {
 	/// `bytes` of the file `name` moved so far, counted from the start of the file.
 	fn bytes(&self, name: &str, bytes: u64) {
 		let _ = (name, bytes);
+	}
+
+	/// A selected item begins.
+	fn begins(&self, source: &Endpoint, destination: &Endpoint) {
+		let _ = (source, destination);
+	}
+
+	/// A selected item failed.
+	fn failed(&self, error: &CopyError) {
+		let _ = error;
 	}
 }
 
@@ -365,402 +428,767 @@ fn other_names(destination: &Endpoint) -> impl Iterator<Item = Endpoint> + '_ {
 	(2u64..).map(move |counter| destination.with_name(&format!("{stem} ({counter}){extension}")))
 }
 
-/// The names in one folder of the destination.
-#[derive(Default)]
-struct Names {
-	/// Listed when something is in the way for the first time, as a folder on a service can
-	/// be long.
-	old: Option<OldNames>,
-	/// Names of what the copy wrote or merged into, by the form that all spellings of a name
-	/// share
-	own: HashMap<String, Vec<String>>,
-}
-
-/// Whose the items in the folders of the destination are, by the rule of [`landing`].
-///
-/// [`landing`]: super::landing
-#[derive(Default)]
-struct Places(HashMap<String, Names>);
-
-impl Places {
-	/// Whose the item is that `place` leads to.
-	async fn look(&mut self, place: &Endpoint) -> Result<Spot, VolumeError> {
-		let (Some(folder), Some(name)) = (place.parent(), place.name()) else {
-			return Ok(Spot::Own);
-		};
-		let Names { old, own } = self.0.entry(folder.display()).or_default();
-		if old.is_none() {
-			*old = Some(old_names(folder.children().await?, own));
-		}
-		let Some(old) = old else {
-			return Ok(Spot::Own);
-		};
-		if let Endpoint::Local(path) = place {
-			let found = tokio::fs::symlink_metadata(path).await?;
-			// Some disks do not tell which item it is, and then both files stay. That would
-			// split a folder in two, so there the names decide.
-			if !found.is_dir() {
-				return Ok(old.on_disk(path, &found).await);
-			}
-		}
-		Ok(old.on_service(OsStr::new(&name), own.contains_key(&fold_key(&name))))
-	}
-
-	/// The name of the item of this copy that `place` leads to, when there is only one.
-	fn own_name(&self, place: &Endpoint) -> Option<String> {
-		let name = place.name()?;
-		let own = &self.0.get(&place.parent()?.display())?.own;
-		match own.get(&fold_key(&name))?.as_slice() {
-			own if own.contains(&name) => Some(name),
-			[only] => Some(only.clone()),
-			_ => None,
-		}
-	}
-
-	/// The copy writes to `place` now. `replaced` is the old name of what was there.
-	fn take(&mut self, place: &Endpoint, replaced: Option<&str>) {
-		let (Some(folder), Some(name)) = (place.parent(), place.name()) else {
-			return;
-		};
-		let names = self.0.entry(folder.display()).or_default();
-		if let Some(old) = &mut names.old {
-			for taken in [Some(&name[..]), replaced].into_iter().flatten() {
-				old.remove(OsStr::new(taken));
-			}
-		}
-		let own = names.own.entry(fold_key(&name)).or_default();
-		if !own.contains(&name) {
-			own.push(name);
-		}
-	}
-
-	/// Nothing that is in `folder` now may be replaced.
-	fn keep_all(&mut self, folder: &Endpoint) {
-		self.0.entry(folder.display()).or_default().old = Some(OldNames::default());
-	}
-}
-
-/// The names in `listed` that are not from the copy, which wrote `own`.
-fn old_names(listed: Vec<String>, own: &HashMap<String, Vec<String>>) -> OldNames {
-	let all: HashSet<&String> = listed.iter().collect();
-	let is_old = |name: &&String| {
-		// The service may list what the copy wrote under another spelling.
-		!own.get(&fold_key(name)).is_some_and(|own| {
-			own.contains(name) || own.iter().any(|written| !all.contains(written))
-		})
+/// "photos (old)", "photos (old 2)", ... for an item that waits next to its place. A person who
+/// looks at the folder has to see it, so the name is a plain one.
+fn old_names(place: &Endpoint) -> impl Iterator<Item = String> {
+	let name = place.name().unwrap_or_default();
+	let (stem, extension) = match name.rfind('.') {
+		Some(dot) if dot > 0 => name.split_at(dot),
+		_ => (&name[..], ""),
 	};
-	OldNames::new(listed.iter().filter(is_old).map(OsString::from).collect())
-}
-
-/// Saved in the job's checkpoint before each file a cloud copy writes.
-#[derive(Debug, Default, Serialize, Deserialize)]
-struct CloudCopyCheckpoint {
-	/// Destination of the file being written. Empty between two files.
-	writing: Option<String>,
-}
-
-/// What a cloud copy records so that a run after a restart can tell its own
-/// files from files the user already had.
-///
-/// Some services leave a partial or empty file when an upload stops (OneDrive
-/// creates the item first). A resumed run replaces the file the stopped run was
-/// writing, and takes a file of the source's size as copied by that run. A move
-/// deletes the source of each file it finished, so there every source that is
-/// left still has to be copied. Any other existing file follows the conflict
-/// resolution as usual.
-pub struct TransferJournal<'a> {
-	ctx: Option<&'a JobContext<'a>>,
-	/// Destination the stopped run was writing.
-	interrupted: Option<String>,
-	/// Whether an earlier run of this job wrote files.
-	resumed: bool,
-	places: Places,
-}
-
-impl<'a> TransferJournal<'a> {
-	/// A journal that records nothing, for transfers outside a job.
-	pub fn none() -> Self {
-		Self {
-			ctx: None,
-			interrupted: None,
-			resumed: false,
-			places: Places::default(),
-		}
-	}
-
-	/// Loads what an earlier run of the job recorded.
-	pub async fn load(ctx: &'a JobContext<'a>) -> Self {
-		let checkpoint = ctx.load_state::<CloudCopyCheckpoint>().await.ok().flatten();
-		Self {
-			ctx: Some(ctx),
-			resumed: checkpoint.is_some(),
-			interrupted: checkpoint.and_then(|c| c.writing),
-			places: Places::default(),
-		}
-	}
-
-	/// Whether the stopped run was writing the file at `destination`.
-	fn was_writing(&self, destination: &Endpoint) -> bool {
-		self.interrupted.as_deref() == Some(destination.display().as_str())
-	}
-
-	/// Whether the file at `destination` is the part that the stopped run left. What this run
-	/// wrote or moved to the same path since then is complete, and may be the only copy.
-	async fn left_unfinished(&mut self, destination: &Endpoint) -> Result<bool, VolumeError> {
-		if !self.was_writing(destination) {
-			return Ok(false);
-		}
-		let is_old = matches!(self.places.look(destination).await?, Spot::Old(_));
-		Ok(is_old || self.places.own_name(destination).is_none())
-	}
-
-	/// Whether the stopped run copied the file `source` to the file `destination`.
-	async fn has_finished(
-		&self,
-		source: &Endpoint,
-		destination: &Endpoint,
-		is_move: bool,
-	) -> Result<bool, VolumeError> {
-		Ok(self.resumed && !is_move && destination.size().await? == source.size().await?)
-	}
-
-	/// The first other name for `source` that is free, or that the stopped run gave it. With
-	/// it comes whether that run finished the file.
-	async fn another_name(
-		&mut self,
-		source: &Endpoint,
-		destination: &Endpoint,
-		kind: EntryKind,
-		is_move: bool,
-	) -> Result<(Endpoint, bool), VolumeError> {
-		for candidate in other_names(destination) {
-			let Some(existing) = candidate.kind().await? else {
-				return Ok((candidate, false));
-			};
-			let files = kind == EntryKind::File && existing == EntryKind::File;
-			if !self.resumed || !files {
-				continue;
-			}
-			if self.left_unfinished(&candidate).await? {
-				candidate.remove(existing).await?;
-				return Ok((candidate, false));
-			}
-			let is_old = matches!(self.places.look(&candidate).await?, Spot::Old(_));
-			if is_old && self.has_finished(source, &candidate, is_move).await? {
-				return Ok((candidate, true));
-			}
-		}
-		unreachable!("an unbounded counter always finds a free name")
-	}
-
-	/// Records the file that is written now, or with `None` that the last one is complete. A
-	/// run after a restart removes the recorded file.
-	async fn writing(&self, destination: Option<&Endpoint>) {
-		if let Some(ctx) = self.ctx {
-			let checkpoint = CloudCopyCheckpoint {
-				writing: destination.map(Endpoint::display),
-			};
-			if let Err(error) = ctx.save_state(&checkpoint).await {
-				ctx.log(format!("Could not record the file being copied: {error}"));
-			}
-		}
-	}
+	let (stem, extension) = (stem.to_string(), extension.to_string());
+	(1u64..).map(move |number| match number {
+		1 => format!("{stem} (old){extension}"),
+		_ => format!("{stem} (old {number}){extension}"),
+	})
 }
 
 /// Copies or moves `source` to `destination`, recursing into folders. An item of the same
 /// copy that is there already stays, and `source` gets a name next to it.
 ///
 /// Returns `Ok(false)` when the item was skipped because of a conflict.
-pub fn transfer_tree<'a, 'j: 'a>(
-	source: &'a Endpoint,
-	destination: &'a Endpoint,
+pub async fn transfer_tree(
+	source: &Endpoint,
+	destination: &Endpoint,
 	is_move: bool,
 	conflict: Option<FileConflictResolution>,
-	totals: &'a mut TransferTotals,
-	on_file: &'a dyn TransferObserver,
-	journal: &'a mut TransferJournal<'j>,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<bool, VolumeError>> + Send + 'a>> {
-	Box::pin(async move {
-		let kind = source.kind().await?.ok_or_else(|| {
-			VolumeError::Io(std::io::Error::new(
-				std::io::ErrorKind::NotFound,
-				format!("{} does not exist", source.display()),
-			))
-		})?;
-		if kind == EntryKind::Symlink {
-			// Links point at local paths that mean nothing on another storage service.
-			totals.skipped += 1;
-			return Ok(false);
-		}
+	totals: &mut TransferTotals,
+	on_file: &dyn TransferObserver,
+	journal: &mut TransferJournal<'_>,
+) -> Result<bool, VolumeError> {
+	let mut transfer = Transfer {
+		is_move,
+		conflict,
+		totals,
+		on_file,
+		journal,
+	};
+	transfer
+		.item(source, destination, &Siblings::default())
+		.await
+}
 
-		let wanted = destination;
-		let mut destination = destination.clone();
+/// One run of a copy or move.
+struct Transfer<'t, 'j> {
+	is_move: bool,
+	conflict: Option<FileConflictResolution>,
+	totals: &'t mut TransferTotals,
+	on_file: &'t dyn TransferObserver,
+	journal: &'t mut TransferJournal<'j>,
+}
+
+/// What becomes of an item.
+enum Decision {
+	/// It goes to this place, and takes that of an old item of this kind.
+	Goes(Endpoint, Option<EntryKind>),
+	/// Nothing is left to do. Says whether the item is there.
+	Settled(bool),
+}
+
+impl Transfer<'_, '_> {
+	/// Copies or moves the selected items, and goes on after one that fails. `shown` are the
+	/// items as the person chose them. Fails only when the job has to stop.
+	async fn batch(
+		&mut self,
+		sources: &[Result<Endpoint, String>],
+		shown: &[String],
+		destination: &Endpoint,
+		into_folder: bool,
+	) -> Result<(), VolumeError> {
+		let names: Vec<_> = sources
+			.iter()
+			.map(|source| source.as_ref().ok().and_then(Endpoint::name))
+			.collect();
+		let siblings = match into_folder {
+			true => Siblings::of(names.iter().flatten().map(String::as_str)),
+			false => Siblings::default(),
+		};
+		// The names of the selected items have to stay as well, while the first ones go.
+		let mut holds = Vec::new();
+		let folders = sources.iter().flatten().filter_map(Endpoint::parent);
+		let target = match into_folder {
+			true => Some(destination.clone()),
+			false => destination.parent(),
+		};
+		for folder in folders.chain(target) {
+			let key = folder.display();
+			if !holds.iter().any(|(held, _)| *held == key) {
+				// A folder that cannot be listed fails with its items below.
+				if let Ok(Some(hold)) = self.hold(&folder).await {
+					holds.push(hold);
+				}
+			}
+		}
+		self.finish_the_last(sources, destination).await?;
+
+		for (index, (source, name)) in sources.iter().zip(names).enumerate() {
+			self.journal.source = index;
+			self.journal.closes = 0;
+			let outcome = match (source, name) {
+				(Ok(source), Some(name)) => {
+					let place = match into_folder {
+						true => destination.join(&name),
+						false => destination.clone(),
+					};
+					self.on_file.begins(source, &place);
+					self.item(source, &place, &siblings).await
+				}
+				(Ok(_), None) => Err(VolumeError::InvalidData("source has no name".into())),
+				(Err(error), _) => Err(VolumeError::InvalidData(error.clone())),
+			};
+			match outcome {
+				Ok(_) => {}
+				Err(error) if is_stop(&error) => return Err(error),
+				Err(error) => {
+					let error = CopyError {
+						source: PathBuf::from(&shown[index]),
+						destination: PathBuf::from(destination.display()),
+						error: error.to_string(),
+					};
+					self.on_file.failed(&error);
+					self.totals.failed.push(error);
+				}
+			}
+		}
+		if let Some(old) = self.journal.aside.clone() {
+			// Somebody took the new item from its source, so nothing goes to this place now.
+			let place = destination.at(&old.place);
+			let gone = Err(VolumeError::NotFound(old.place.clone()));
+			let _ = self.settle(Some(old), None, &place, gone).await;
+		}
+		Ok(())
+	}
+
+	/// Counts the item that a killed run moved last, when it could not say so any more. The
+	/// source of that item is gone, so nothing else would find out. A source that is gone proves
+	/// nothing by itself, and neither does an item at the place, which can be the old one.
+	async fn finish_the_last(
+		&mut self,
+		sources: &[Result<Endpoint, String>],
+		destination: &Endpoint,
+	) -> Result<(), VolumeError> {
+		let last = self.journal.stopped_at().filter(|_| self.is_move);
+		let Some(last) = last.filter(|last| last.arrived || last.renames) else {
+			return Ok(());
+		};
+		let Some(Ok(source)) = sources.get(last.source) else {
+			return Ok(());
+		};
+		// Its path was made of the names that the folders had then.
+		let mut holds = Vec::new();
+		let folders: Vec<_> = Path::new(&last.path).ancestors().skip(1).collect();
+		for folder in folders.iter().rev() {
+			if let Ok(hold) = self.hold(&source.at(&folder.to_string_lossy())).await {
+				holds.extend(hold);
+			}
+		}
+		let place = destination.at(&last.place);
+		if source.at(&last.path).kind().await?.is_some() || place.kind().await?.is_none() {
+			return Ok(());
+		}
+		let (files, bytes) = last.adds;
+		self.totals.copied += files;
+		self.totals.bytes += bytes;
+		self.totals.settled_bytes += bytes;
+		self.journal.pass();
+
+		// It may have been the last one in a folder that takes the place of an old item.
+		let Some(old) = self.journal.aside.clone() else {
+			return Ok(());
+		};
+		let Ok(rest) = Path::new(&last.place).strip_prefix(&old.place) else {
+			return Ok(());
+		};
+		let depth = rest.components().count();
+		if depth > last.closes {
+			return Ok(());
+		}
+		let folder = Path::new(&last.path)
+			.ancestors()
+			.nth(depth)
+			.unwrap_or(Path::new(""));
+		if source.at(&folder.to_string_lossy()).kind().await?.is_none() {
+			let place = destination.at(&old.place);
+			let _ = self.settle(Some(old), None, &place, Ok(true)).await;
+		}
+		Ok(())
+	}
+
+	/// Copies or moves one item with all that is in it. `siblings` are the names of the items
+	/// that go to the same folder.
+	fn item<'a>(
+		&'a mut self,
+		source: &'a Endpoint,
+		wanted: &'a Endpoint,
+		siblings: &'a Siblings,
+	) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<bool, VolumeError>> + Send + 'a>>
+	{
+		Box::pin(async move {
+			let turn = self.journal.turn(source);
+			if matches!(turn, Turn::Done) {
+				// A move that finished an item removed it, so this one was skipped or failed.
+				return Ok(!self.is_move);
+			}
+			self.journal.reach(source, wanted).await?;
+			let Some(kind) = self.journal.wait(source.kind()).await?? else {
+				// The earlier run can have moved the last of it, and stopped before it could say
+				// so. Otherwise somebody took it away.
+				let result = match self.journal.has_moved(source) {
+					true => Ok(true),
+					false => Err(VolumeError::Io(std::io::Error::new(
+						std::io::ErrorKind::NotFound,
+						format!("{} does not exist", source.display()),
+					))),
+				};
+				let (Turn::At(place) | Turn::Inside(place)) = turn else {
+					return result;
+				};
+				let place = wanted.at(&place);
+				let old = self.journal.aside_of(&place.raw_path());
+				return self.settle(old, None, &place, result).await;
+			};
+			if kind == EntryKind::Symlink {
+				// Links point at local paths that mean nothing on another storage service.
+				self.totals.skipped += 1;
+				return Ok(false);
+			}
+
+			let again = matches!(turn, Turn::At(_));
+			let (place, old) = match turn {
+				Turn::At(place) | Turn::Inside(place) => {
+					let place = wanted.at(&place);
+					let old = match self.journal.aside_of(&place.raw_path()) {
+						Some(old) => self.move_aside(old, source, kind, &place).await?,
+						None => None,
+					};
+					(place, old)
+				}
+				Turn::New | Turn::Done => {
+					match self.find_place(source, wanted, kind, siblings).await? {
+						Decision::Settled(done) => return Ok(done),
+						Decision::Goes(place, None) => (place, None),
+						Decision::Goes(place, Some(existing)) => {
+							let old = self.put_aside(source, kind, &place, existing).await?;
+							(place, old)
+						}
+					}
+				}
+			};
+			let result = self.content(source, &place, kind, again).await;
+			self.settle(old, Some(source), &place, result).await
+		})
+	}
+
+	/// Decides where an item goes, and what happens to one that is there.
+	async fn find_place(
+		&mut self,
+		source: &Endpoint,
+		wanted: &Endpoint,
+		kind: EntryKind,
+		siblings: &Siblings,
+	) -> Result<Decision, VolumeError> {
+		let is_move = self.is_move;
+		let journal = &mut *self.journal;
+		let mut place = wanted.clone();
+		let mut replaces = None;
 		// The name of the item from before the copy that this one takes the place of.
 		let mut replaced = None;
 		let mut finished = false;
-		if let (Some(existing), Some(name)) = (destination.kind().await?, destination.name()) {
+		let mut merges = false;
+		if let (Some(existing), Some(name)) = (place.kind().await?, place.name()) {
 			let files = kind == EntryKind::File && existing == EntryKind::File;
 			let folders = kind == EntryKind::Directory && existing == EntryKind::Directory;
-			let old = match journal.places.look(&destination).await? {
+			let old = match journal.places.look(&place).await? {
 				Spot::Old(it) => Some(it.to_string_lossy().into_owned()),
 				Spot::Free | Spot::Own => None,
 			};
-			let own = journal.places.own_name(&destination);
-			// A stopped move may have written it for another item, whose source is gone.
+			let own = journal.places.own_name(&place);
+			// A move that an older version stopped may have written it for another item, whose
+			// source is gone.
 			let in_doubt = journal.resumed
 				&& is_move
 				&& old.as_ref().or(own.as_ref()).is_some_and(|it| *it != name);
-			let unfinished = files && journal.left_unfinished(&destination).await?;
+			let unfinished = files && journal.left_unfinished(&place).await?;
 			match (old, own) {
 				(old, _) if unfinished => {
-					destination.remove(existing).await?;
+					replaces = Some(existing);
 					replaced = old;
 				}
 				(Some(it), _) if folders => {
-					destination = destination.with_name(&it);
+					place = place.with_name(&it);
 					replaced = Some(it);
+					merges = true;
 				}
 				(None, Some(it)) if folders => {
-					destination = destination.with_name(&it);
-					let (wanted, kept_as) = (wanted.display(), destination.display());
+					place = place.with_name(&it);
+					merges = true;
+					let (wanted, kept_as) = (wanted.display(), place.display());
 					let note = merged_note(Path::new(&wanted), Path::new(&kept_as));
-					totals.notes.push(note);
+					self.totals.notes.push(note);
 				}
 				(Some(it), _) if !in_doubt => {
-					if files && journal.has_finished(source, &destination, is_move).await? {
+					if files && journal.has_finished(source, &place, is_move).await? {
 						finished = true;
 						replaced = Some(it);
 					} else {
-						match conflict {
+						match self.conflict {
 							Some(FileConflictResolution::Overwrite) => {
-								destination.remove(existing).await?;
+								replaces = Some(existing);
 								replaced = Some(it);
 							}
 							Some(FileConflictResolution::AutoModifyName) => {
-								(destination, finished) =
+								(place, finished) =
 									journal.another_name(source, wanted, kind, is_move).await?
 							}
 							Some(FileConflictResolution::Skip) => {
-								totals.skipped += 1;
-								totals.settled_bytes += source.tree_size().await.unwrap_or(0);
-								on_file.file_done(&destination.display(), totals);
-								return Ok(false);
+								self.totals.skipped += 1;
+								self.totals.settled_bytes += source.tree_size().await.unwrap_or(0);
+								self.on_file.file_done(&place.display(), self.totals);
+								return Ok(Decision::Settled(false));
 							}
 							Some(FileConflictResolution::Abort) | None => {
 								return Err(VolumeError::Io(std::io::Error::new(
 									std::io::ErrorKind::AlreadyExists,
-									format!("{} already exists", destination.display()),
+									format!("{} already exists", place.display()),
 								)));
 							}
 						}
 					}
 				}
 				_ => {
-					(destination, finished) =
-						journal.another_name(source, wanted, kind, is_move).await?;
-					let (wanted, kept_as) = (wanted.display(), destination.display());
+					(place, finished) = journal.another_name(source, wanted, kind, is_move).await?;
+					let (wanted, kept_as) = (wanted.display(), place.display());
 					let note = renamed_note(Path::new(&wanted), Path::new(&kept_as));
-					totals.notes.push(note);
+					self.totals.notes.push(note);
 				}
 			}
 			if folders && in_doubt {
-				journal.places.keep_all(&destination);
+				journal.places.keep_all(&place);
 			}
 		}
-		journal.places.take(&destination, replaced.as_deref());
+		let may_want = match (wanted.name(), place.name()) {
+			(Some(wanted), Some(given)) => siblings.may_want(&wanted, &given),
+			_ => false,
+		};
+		let places = &mut journal.places;
+		places.take(&place, kind, replaced.as_deref(), may_want);
+		if kind == EntryKind::Directory && !merges {
+			places.made(&place);
+		}
 		if finished {
-			// By the stopped run.
-			totals.copied += 1;
-			totals.settled_bytes += source.size().await?;
-			on_file.file_done(&destination.display(), totals);
-			return Ok(true);
+			// By the run of an older version.
+			let bytes = source.size().await?;
+			self.totals.copied += 1;
+			self.totals.bytes += bytes;
+			self.totals.settled_bytes += bytes;
+			self.on_file.file_done(&place.display(), self.totals);
+			return Ok(Decision::Settled(true));
 		}
+		Ok(Decision::Goes(place, replaces))
+	}
 
-		// A move inside one cloud volume is a server-side rename, folders included.
-		if is_move && source.same_volume(&destination) && destination.kind().await?.is_none() {
-			if let (
-				Endpoint::Cloud {
-					backend,
-					path: from,
-					..
-				},
-				Endpoint::Cloud { path: to, .. },
-			) = (source, &destination)
-			{
-				match backend.rename(from, to).await {
-					Ok(()) => {
-						totals.copied += 1;
-						totals.settled_bytes += source.tree_size().await.unwrap_or(0);
-						on_file.file_done(&destination.display(), totals);
-						return Ok(true);
-					}
-					Err(VolumeError::Unsupported(_)) => {}
-					Err(error) => return Err(error),
+	/// Puts the old item at `place` aside, unless the new one replaces it in one step.
+	async fn put_aside(
+		&mut self,
+		source: &Endpoint,
+		kind: EntryKind,
+		place: &Endpoint,
+		existing: EntryKind,
+	) -> Result<Option<Aside>, VolumeError> {
+		if kind == EntryKind::File && existing != EntryKind::Directory {
+			let in_one_step = match place {
+				Endpoint::Local(_) => true,
+				Endpoint::Cloud { backend, path, .. } => {
+					// The content of a Google Doc cannot be replaced from outside.
+					(backend.copy_replaces() || !source.same_volume(place))
+						&& !backend.edits_in_browser(path).await?
 				}
+			};
+			if in_one_step {
+				return Ok(None);
 			}
 		}
+		let mut name = None;
+		for candidate in old_names(place) {
+			if place.with_name(&candidate).kind().await?.is_none() {
+				name = Some(candidate);
+				break;
+			}
+		}
+		let old = Aside {
+			place: place.raw_path(),
+			name,
+			is_moved: false,
+			is_folder: existing == EntryKind::Directory,
+			copied: self.totals.copied,
+			bytes: self.totals.bytes,
+			failures: self.totals.failures(),
+		};
+		// First the record: a run that is killed after the rename has to find the item.
+		self.journal.aside = Some(old.clone());
+		self.journal.begin(source, place, false, self.totals).await;
+		self.move_aside(old, source, kind, place).await
+	}
 
-		if kind == EntryKind::Directory {
-			destination.create_dir().await?;
-			let mut complete = true;
-			// In the same order after a restart, so that each item finds the name it had.
-			let mut names = source.children().await?;
-			names.sort();
-			let mut seen = HashSet::new();
-			for name in names {
-				let child_source = source.join(&name);
-				let child_destination = destination.join(&name);
-				let result = if seen.insert(name) {
-					transfer_tree(
-						&child_source,
-						&child_destination,
-						is_move,
-						conflict,
-						totals,
-						on_file,
-						journal,
-					)
-					.await
-				} else {
-					Err(VolumeError::InvalidData(
-						"The folder has two items with this name, and only one of them can be read"
-							.into(),
-					))
+	/// Gives a recorded item its other name, unless the run before this one did.
+	async fn move_aside(
+		&mut self,
+		mut old: Aside,
+		source: &Endpoint,
+		kind: EntryKind,
+		place: &Endpoint,
+	) -> Result<Option<Aside>, VolumeError> {
+		let Some(name) = &old.name else {
+			return Ok(Some(old));
+		};
+		let aside = place.with_name(name);
+		let is_there = aside.kind().await?.is_some();
+		if old.is_moved && !is_there {
+			// The run before this one was killed after it let the old item go.
+			self.journal.aside = None;
+			return Ok(None);
+		}
+		let renamed = match is_there || place.kind().await?.is_none() {
+			true => Ok(()),
+			false => place.rename(&aside).await,
+		};
+		match renamed {
+			Ok(()) => {
+				old.is_moved = true;
+				self.journal.aside = Some(old.clone());
+				Ok(Some(old))
+			}
+			// What cannot be renamed goes through this device, and that replaces a file.
+			Err(VolumeError::Unsupported(_)) if kind == EntryKind::File && !old.is_folder => {
+				self.journal.aside = None;
+				Ok(None)
+			}
+			// An object store has no rename. There a file and a folder can have one name.
+			Err(VolumeError::Unsupported(_)) => {
+				old.name = None;
+				self.journal.aside = Some(old.clone());
+				self.journal.begin(source, place, false, self.totals).await;
+				Ok(Some(old))
+			}
+			Err(error) => {
+				self.journal.aside = None;
+				Err(error)
+			}
+		}
+	}
+
+	/// Ends an item whose place an old one had. The old one goes when the new one is whole, and
+	/// comes back otherwise.
+	async fn settle(
+		&mut self,
+		old: Option<Aside>,
+		source: Option<&Endpoint>,
+		place: &Endpoint,
+		result: Result<bool, VolumeError>,
+	) -> Result<bool, VolumeError> {
+		let Some(old) = old else {
+			return result;
+		};
+		let stopped = matches!(&result, Err(error) if is_stop(error));
+		if stopped && self.journal.is_paused() {
+			// The job goes on with it, and the record says where the old item is.
+			return result;
+		}
+		let is_whole = result.is_ok() && self.totals.failures() == old.failures;
+		let settled = if is_whole {
+			self.let_go(&old, place).await
+		} else {
+			self.give_back(&old, source, place).await
+		};
+		if let Err(error) = settled {
+			let name = old.name.clone().or(place.name()).unwrap_or_default();
+			self.totals.notes.push(format!(
+				"\"{}\" was to be replaced and is still there as \"{name}\": {error}",
+				place.name().unwrap_or_default()
+			));
+		}
+		self.journal.aside = None;
+		result
+	}
+
+	/// The item at `place` that is a folder, or not, where a service has both of one name.
+	fn one_of_two(place: &Endpoint, is_folder: bool) -> Endpoint {
+		if is_folder {
+			place.at(&format!("{}/", place.raw_path()))
+		} else {
+			place.clone()
+		}
+	}
+
+	async fn let_go(&self, old: &Aside, place: &Endpoint) -> Result<(), VolumeError> {
+		let old_place = match &old.name {
+			Some(name) => place.with_name(name),
+			None => Self::one_of_two(place, old.is_folder),
+		};
+		match old_place.kind().await? {
+			// Without an old file beside it, the path of the file leads to the new folder.
+			Some(kind) if (kind == EntryKind::Directory) == old.is_folder => {
+				old_place.discard(kind).await
+			}
+			_ => Ok(()),
+		}
+	}
+
+	async fn give_back(
+		&mut self,
+		old: &Aside,
+		source: Option<&Endpoint>,
+		place: &Endpoint,
+	) -> Result<(), VolumeError> {
+		if let Some(name) = &old.name {
+			if place.with_name(name).kind().await?.is_none() {
+				// A killed run recorded the name and did not get to the rename.
+				return Ok(());
+			}
+		}
+		let new = match &old.name {
+			Some(_) => place.clone(),
+			// Beside the old one is one of the other kind.
+			None => Self::one_of_two(place, !old.is_folder),
+		};
+		let arrived = new
+			.kind()
+			.await?
+			.filter(|kind| old.name.is_some() || (*kind == EntryKind::Directory) != old.is_folder);
+		if let Some(kind) = arrived {
+			if self.has_no_other_copy(source, &new, kind).await? {
+				return Err(VolumeError::InvalidData(
+					"what takes its place did not arrive whole, and holds files that have no other copy"
+						.into(),
+				));
+			}
+			new.discard(kind).await?;
+		}
+		if let Some(name) = &old.name {
+			place.with_name(name).rename(place).await?;
+		}
+		self.totals.copied = old.copied;
+		self.totals.bytes = old.bytes;
+		Ok(())
+	}
+
+	/// Whether something at `place` is not at the source as well: a move took it from there, or
+	/// somebody else put it here meanwhile.
+	fn has_no_other_copy<'a>(
+		&'a self,
+		source: Option<&'a Endpoint>,
+		place: &'a Endpoint,
+		kind: EntryKind,
+	) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<bool, VolumeError>> + Send + 'a>>
+	{
+		Box::pin(async move {
+			let there = match source {
+				Some(source) => source.kind().await?,
+				None => None,
+			};
+			if kind != EntryKind::Directory {
+				return Ok(there != Some(kind));
+			}
+			for name in place.children().await? {
+				let child = place.join(&name);
+				let Some(kind) = child.kind().await? else {
+					continue;
 				};
-				match result {
-					Ok(true) => {}
-					Ok(false) => complete = false,
-					Err(error) => {
-						complete = false;
-						totals.failed.push(CopyError {
-							source: PathBuf::from(child_source.display()),
-							destination: PathBuf::from(child_destination.display()),
-							error: error.to_string(),
-						});
-					}
+				let from = source.map(|source| source.join(&name));
+				// Under another name it is a copy of this run, as long as nothing is moved.
+				let is_renamed = !self.is_move && self.journal.places.wrote(place, &name);
+				if kind != EntryKind::Directory && is_renamed {
+					continue;
+				}
+				if self.has_no_other_copy(from.as_ref(), &child, kind).await? {
+					return Ok(true);
 				}
 			}
-			// Keep a source folder that still holds skipped or failed items.
-			if is_move && complete {
-				source.remove(EntryKind::Directory).await?;
-			}
-			return Ok(complete);
-		}
+			Ok(false)
+		})
+	}
 
-		journal.writing(Some(&destination)).await;
-		let name = destination.display();
-		let bytes = transfer_file(source, &destination, &|done| on_file.bytes(&name, done)).await?;
-		totals.copied += 1;
-		totals.bytes += bytes;
-		totals.settled_bytes += bytes;
-		// Before the source goes, because then this is the only copy.
-		journal.writing(None).await;
-		if is_move {
+	/// Moves the content of an item to its place. `again` says that an earlier run was at it.
+	async fn content(
+		&mut self,
+		source: &Endpoint,
+		place: &Endpoint,
+		kind: EntryKind,
+		again: bool,
+	) -> Result<bool, VolumeError> {
+		// A move inside one cloud volume is a server-side rename, folders included.
+		if self.is_move && source.same_volume(place) && place.kind().await?.is_none() {
+			self.journal.begin(source, place, true, self.totals).await;
+			match source.rename(place).await {
+				Ok(()) => {
+					self.totals.copied += 1;
+					self.totals.settled_bytes += source.tree_size().await.unwrap_or(0);
+					self.on_file.file_done(&place.display(), self.totals);
+					return Ok(true);
+				}
+				Err(VolumeError::Unsupported(_)) => {}
+				Err(error) => return Err(error),
+			}
+		}
+		if kind == EntryKind::Directory {
+			self.folder(source, place).await
+		} else {
+			self.file(source, place, again).await
+		}
+	}
+
+	async fn folder(&mut self, source: &Endpoint, place: &Endpoint) -> Result<bool, VolumeError> {
+		self.journal.open(source, place, self.totals).await;
+		place.create_dir().await?;
+		let holds = [self.hold(source).await?, self.hold(place).await?];
+		// In the same order in every run, see `journal`.
+		let mut names = self.journal.wait(source.children()).await??;
+		if let Some(name) = self.journal.stopped_in(source) {
+			// When it went between the two runs, no listing tells that it was ever there.
+			if !names.contains(&name) && !self.journal.has_moved(&source.join(&name)) {
+				names.push(name);
+			}
+		}
+		names.sort();
+		let siblings = Siblings::of(names.iter().map(String::as_str));
+		let mut complete = true;
+		let mut seen = HashSet::new();
+		let (closes, count) = (self.journal.closes, names.len());
+		for (index, name) in names.into_iter().enumerate() {
+			self.journal.closes = match complete && index + 1 == count {
+				true => closes + 1,
+				false => 0,
+			};
+			let child = source.join(&name);
+			let child_place = place.join(&name);
+			let result = if seen.insert(name) {
+				self.item(&child, &child_place, &siblings).await
+			} else if matches!(self.journal.turn(&child), Turn::Done) {
+				Ok(false)
+			} else {
+				Err(VolumeError::InvalidData(
+					"The folder has two items with this name, and only one of them can be read"
+						.into(),
+				))
+			};
+			match result {
+				Ok(true) => {}
+				Ok(false) => complete = false,
+				Err(error) if is_stop(&error) => return Err(error),
+				Err(error) => {
+					complete = false;
+					self.totals.failed.push(CopyError {
+						source: PathBuf::from(child.display()),
+						destination: PathBuf::from(child_place.display()),
+						error: error.to_string(),
+					});
+				}
+			}
+		}
+		self.journal.closes = closes;
+		for (folder, _) in holds.iter().flatten() {
+			self.journal.held.remove(folder);
+		}
+		// Keep a source folder that still holds skipped or failed items.
+		if self.is_move && complete {
+			// The files in it are counted already.
+			self.journal
+				.arrived(source, place, (0, 0), self.totals)
+				.await;
+			match source.remove(EntryKind::Directory).await {
+				// A folder of an object store is gone with the last thing in it.
+				Err(VolumeError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {}
+				removed => removed?,
+			}
+		}
+		Ok(complete)
+	}
+
+	/// Keeps the names in a folder as they are while the copy works there. The record has them
+	/// too, for a later run.
+	async fn hold(&mut self, folder: &Endpoint) -> Result<Option<(String, NameHold)>, VolumeError> {
+		let Endpoint::Cloud { backend, path, .. } = folder else {
+			return Ok(None);
+		};
+		let key = folder.display();
+		let known = self.journal.held.get(&key).cloned().unwrap_or_default();
+		let Some(hold) = backend.hold_names(path, &known).await? else {
+			return Ok(None);
+		};
+		if !hold.names.is_empty() {
+			self.journal.held.insert(key.clone(), hold.names.clone());
+		}
+		Ok(Some((key, hold)))
+	}
+
+	async fn file(
+		&mut self,
+		source: &Endpoint,
+		place: &Endpoint,
+		again: bool,
+	) -> Result<bool, VolumeError> {
+		self.journal.begin(source, place, false, self.totals).await;
+		let bytes = match self.copy_inside(source, place, again).await? {
+			Some(bytes) => bytes,
+			None => {
+				let (on_file, name) = (self.on_file, place.display());
+				let progress = |done| on_file.bytes(&name, done);
+				let transfer = transfer_file(source, place, &progress);
+				self.journal.wait(transfer).await??
+			}
+		};
+		if self.is_move {
+			self.journal
+				.arrived(source, place, (1, bytes), self.totals)
+				.await;
+		}
+		self.totals.copied += 1;
+		self.totals.bytes += bytes;
+		self.totals.settled_bytes += bytes;
+		if self.is_move {
 			source.remove(EntryKind::File).await?;
 		}
-		on_file.file_done(&name, totals);
+		self.on_file.file_done(&place.display(), self.totals);
 		Ok(true)
-	})
+	}
+
+	/// Lets a service copy a file to another place on the same volume. `None` when it cannot.
+	///
+	/// A pause or a cancel waits for this. The service would go on alone, and leave a file that
+	/// nobody knows of.
+	async fn copy_inside(
+		&self,
+		source: &Endpoint,
+		place: &Endpoint,
+		again: bool,
+	) -> Result<Option<u64>, VolumeError> {
+		let (Endpoint::Cloud { backend, path, .. }, Endpoint::Cloud { path: to, .. }) =
+			(source, place)
+		else {
+			return Ok(None);
+		};
+		if !source.same_volume(place) {
+			return Ok(None);
+		}
+		if again && !backend.copy_replaces() {
+			// What the earlier run left, as an old item would be aside.
+			match place.kind().await? {
+				Some(left) if backend.edits_in_browser(to).await? => place.discard(left).await?,
+				// Through this device, which writes over it.
+				Some(_) => return Ok(None),
+				None => {}
+			}
+		}
+		match backend.copy(path, to).await {
+			Ok(()) => {
+				let bytes = backend.metadata(to).await.map(|m| m.size).unwrap_or(0);
+				self.on_file.bytes(&place.display(), bytes);
+				Ok(Some(bytes))
+			}
+			Err(VolumeError::Unsupported(_)) => Ok(None),
+			Err(error) => Err(error),
+		}
+	}
 }
 
 /// Shortest time between two progress updates while a file is moving.
@@ -802,7 +1230,7 @@ impl ProgressState {
 	/// Records a finished or skipped item.
 	fn record_file(&mut self, name: &str, totals: &TransferTotals) {
 		self.files = totals.copied;
-		self.errors = totals.failed.len();
+		self.errors = totals.failures();
 		self.settled = totals.settled_bytes;
 		self.current = name.to_string();
 		self.current_bytes = 0;
@@ -852,6 +1280,20 @@ impl BatchProgress<'_> {
 }
 
 impl TransferObserver for BatchProgress<'_> {
+	fn begins(&self, source: &Endpoint, destination: &Endpoint) {
+		self.ctx.log(format!(
+			"{} {} -> {}",
+			if self.is_move { "Moving" } else { "Copying" },
+			source.display(),
+			destination.display()
+		));
+	}
+
+	fn failed(&self, error: &CopyError) {
+		self.ctx
+			.add_non_critical_error(format!("{}: {}", error.source.display(), error.error));
+	}
+
 	fn file_done(&self, name: &str, totals: &TransferTotals) {
 		let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
 		state.record_file(name, totals);
@@ -887,83 +1329,75 @@ pub async fn run_cloud_batch(
 	let destination_endpoint = Endpoint::resolve(destination, volumes.as_deref())
 		.await
 		.map_err(JobError::execution)?;
-	let destination_is_folder = destination_endpoint
-		.kind()
-		.await
-		.map_err(|e| JobError::execution(e.to_string()))?
-		== Some(EntryKind::Directory);
+	let failed = |e: VolumeError| match is_stop(&e) {
+		true => JobError::Interrupted,
+		false => JobError::execution(e.to_string()),
+	};
 	let rename = matches!(move_mode, Some(MoveMode::Rename));
-	if !rename && !destination_is_folder && sources.len() > 1 {
-		destination_endpoint
-			.create_dir()
-			.await
-			.map_err(|e| JobError::execution(e.to_string()))?;
-	}
-
-	let mut journal = TransferJournal::load(ctx).await;
-	if journal.resumed {
-		ctx.log("Resuming: files the stopped run finished are kept");
-	}
-	let mut totals = TransferTotals::default();
-	let total_sources = sources.len();
-	// Without a size for every source the percentage falls back to counting files.
-	let mut total_bytes = Some(0u64);
+	let (mut journal, mut totals) = TransferJournal::load(ctx).await;
+	let mut resolved = Vec::with_capacity(sources.len());
 	for source in sources {
-		let size = match Endpoint::resolve(source, volumes.as_deref()).await {
-			Ok(endpoint) => endpoint.tree_size().await.ok(),
-			Err(_) => None,
-		};
-		total_bytes = total_bytes.zip(size).map(|(sum, size)| sum + size);
+		resolved.push(Endpoint::resolve(source, volumes.as_deref()).await);
 	}
+	let batch = match journal.batch {
+		Some(batch) => {
+			ctx.log("Resuming where the last run stopped");
+			batch
+		}
+		None => {
+			if journal.resumed {
+				ctx.log("Resuming: files the stopped run finished are kept");
+			}
+			let is_folder =
+				destination_endpoint.kind().await.map_err(failed)? == Some(EntryKind::Directory);
+			if !rename && !is_folder && sources.len() > 1 {
+				destination_endpoint.create_dir().await.map_err(failed)?;
+			}
+			// Without a size for every source the percentage falls back to counting files.
+			let mut total_bytes = Some(0u64);
+			for source in &resolved {
+				let size = match source {
+					Ok(source) => journal.wait(source.tree_size()).await.map_err(failed)?.ok(),
+					Err(_) => None,
+				};
+				total_bytes = total_bytes.zip(size).map(|(sum, size)| sum + size);
+			}
+			Batch {
+				into_folder: !rename && (is_folder || sources.len() > 1),
+				total_bytes: total_bytes.unwrap_or(0),
+			}
+		}
+	};
+	journal.batch = Some(batch);
 	let report = BatchProgress {
 		ctx,
 		is_move,
-		total_files: total_sources,
-		total_bytes: total_bytes.unwrap_or(0),
+		total_files: sources.len(),
+		total_bytes: batch.total_bytes,
 		started_at,
 		state: Mutex::new(ProgressState::default()),
 	};
 
-	for source in sources {
-		ctx.check_interrupt().await?;
-		let outcome = async {
-			let source_endpoint = Endpoint::resolve(source, volumes.as_deref())
-				.await
-				.map_err(|e| VolumeError::InvalidData(e))?;
-			let target = if rename || (!destination_is_folder && total_sources == 1) {
-				destination_endpoint.clone()
-			} else {
-				let name = source_endpoint
-					.name()
-					.ok_or_else(|| VolumeError::InvalidData("source has no name".into()))?;
-				destination_endpoint.join(&name)
-			};
-			ctx.log(format!(
-				"{} {} -> {}",
-				if is_move { "Moving" } else { "Copying" },
-				source_endpoint.display(),
-				target.display()
-			));
-			transfer_tree(
-				&source_endpoint,
-				&target,
-				is_move,
-				conflict,
-				&mut totals,
-				&report,
-				&mut journal,
-			)
-			.await
-		}
+	let shown: Vec<_> = sources.iter().map(|source| source.display()).collect();
+	let mut transfer = Transfer {
+		is_move,
+		conflict,
+		totals: &mut totals,
+		on_file: &report,
+		journal: &mut journal,
+	};
+	let done = transfer
+		.batch(&resolved, &shown, &destination_endpoint, batch.into_folder)
 		.await;
-		if let Err(error) = outcome {
-			ctx.add_non_critical_error(format!("{}: {error}", source.display()));
-			totals.failed.push(CopyError {
-				source: PathBuf::from(source.display()),
-				destination: PathBuf::from(destination.display()),
-				error: error.to_string(),
-			});
+	if let Err(error) = done {
+		if is_stop(&error) && journal.is_paused() {
+			journal.pause(&totals).await;
+		} else {
+			for note in totals.notes {
+				ctx.add_non_critical_error(note);
+			}
 		}
+		return Err(failed(error));
 	}
 
 	for note in std::mem::take(&mut totals.notes) {
@@ -975,9 +1409,9 @@ pub async fn run_cloud_batch(
 		totals.copied,
 		totals.bytes,
 		totals.skipped,
-		totals.failed.len()
+		totals.failures()
 	));
-	if totals.copied == 0 && !totals.failed.is_empty() && totals.skipped == 0 {
+	if totals.copied == 0 && totals.failures() > 0 && totals.skipped == 0 {
 		return Err(JobError::execution(
 			totals
 				.failed
@@ -989,7 +1423,7 @@ pub async fn run_cloud_batch(
 	}
 	Ok(FileCopyOutput {
 		copied_count: totals.copied,
-		failed_count: totals.failed.len(),
+		failed_count: totals.failures(),
 		skipped_count: totals.skipped,
 		total_bytes: totals.bytes,
 		duration: started_at.elapsed(),
@@ -1004,7 +1438,8 @@ mod tests {
 
 	use super::*;
 	use crate::volume::backend::{
-		BackendType, CloudServiceType, LocalBackend, RawDirEntry, RawMetadata, TRANSFER_CHUNK_SIZE,
+		BackendType, CloudBackend, CloudServiceType, LocalBackend, RawDirEntry, RawMetadata,
+		TRANSFER_CHUNK_SIZE,
 	};
 
 	fn cloud(root: &Path, volume: &str, path: &str) -> Endpoint {
@@ -1213,12 +1648,7 @@ mod tests {
 
 		let source = Endpoint::Local(local.path().join("batch"));
 		let target = cloud(cloud_root.path(), "onedrive://a", "batch");
-		let mut journal = TransferJournal {
-			ctx: None,
-			interrupted: Some(target.join("partial.txt").display()),
-			resumed: true,
-			places: Places::default(),
-		};
+		let mut journal = after_a_stop(Some(target.join("partial.txt")));
 		let mut totals = TransferTotals::default();
 		let complete = transfer_tree(
 			&source,
@@ -1326,6 +1756,10 @@ mod tests {
 		ignores_case: bool,
 		/// Lists this name a second time, for a service that lets two items have one name.
 		twice: Option<&'static str>,
+		/// Renames and copies items, to a name that nothing has.
+		renames: bool,
+		/// The file with this content cannot be read.
+		broken: Option<&'static str>,
 	}
 
 	impl Service {
@@ -1399,6 +1833,26 @@ mod tests {
 			found
 		}
 
+		fn copy_to_free(&self, from: &Path, to: &Path) -> Result<(), VolumeError> {
+			if !self.renames {
+				return Err(VolumeError::Unsupported("rename or copy".into()));
+			}
+			self.item(from)?;
+			if self.item(to).is_ok() {
+				return Err(VolumeError::Service(format!("{} is in use", to.display())));
+			}
+			let (from, to) = (self.spelled(from), self.spelled(to));
+			let below = format!("{from}/");
+			let mut items = self.items.lock().unwrap();
+			let moved: Vec<_> = items
+				.iter()
+				.filter(|(path, _)| **path == from || path.starts_with(&below))
+				.map(|(path, content)| (format!("{to}{}", &path[from.len()..]), content.clone()))
+				.collect();
+			items.extend(moved);
+			Ok(())
+		}
+
 		fn item(&self, path: &Path) -> Result<Option<Bytes>, VolumeError> {
 			let path = self.spelled(path);
 			let items = self.items.lock().unwrap();
@@ -1420,6 +1874,9 @@ mod tests {
 			range: std::ops::Range<u64>,
 		) -> Result<Bytes, VolumeError> {
 			let content = self.read(path).await?;
+			if self.broken.is_some_and(|broken| content == broken) {
+				return Err(VolumeError::Service("broken".into()));
+			}
 			Ok(content.slice(range.start as usize..range.end as usize))
 		}
 
@@ -1501,6 +1958,18 @@ mod tests {
 		fn backend_type(&self) -> BackendType {
 			BackendType::Cloud(CloudServiceType::OneDrive)
 		}
+
+		async fn rename(&self, from: &Path, to: &Path) -> Result<(), VolumeError> {
+			self.copy_to_free(from, to)?;
+			self.delete(from).await
+		}
+
+		async fn copy(&self, from: &Path, to: &Path) -> Result<(), VolumeError> {
+			if self.renames && self.item(from)?.is_none() {
+				return Err(VolumeError::Unsupported("a folder".into()));
+			}
+			self.copy_to_free(from, to)
+		}
 	}
 
 	const EVERY_CHOICE: [Option<FileConflictResolution>; 5] = [
@@ -1550,13 +2019,9 @@ mod tests {
 		totals
 	}
 
-	/// The journal of a run that goes on after `writing` was cut off.
+	/// The journal of a run that goes on after 3.20 was cut off while it wrote `writing`.
 	fn after_a_stop(writing: Option<Endpoint>) -> TransferJournal<'static> {
-		TransferJournal {
-			interrupted: writing.map(|writing| writing.display()),
-			resumed: true,
-			..TransferJournal::none()
-		}
+		TransferJournal::of_3_20(writing.map(|writing| writing.display()))
 	}
 
 	#[tokio::test]
@@ -1800,5 +2265,711 @@ mod tests {
 		let totals = transfer(&Endpoint::Local(link), &to, false, replace, &mut journal).await;
 		assert_eq!((totals.copied, totals.skipped), (0, 1));
 		assert_eq!(target.contents("box"), ["old"]);
+	}
+
+	/// Ends a run at one of the steps that change something, before or after the step.
+	#[derive(Debug, Default)]
+	struct Killer {
+		steps: std::sync::atomic::AtomicUsize,
+		/// The step at which nothing comes back any more, from 1 on
+		at: std::sync::atomic::AtomicUsize,
+		killed: tokio::sync::Notify,
+	}
+
+	impl Killer {
+		async fn step(&self) {
+			use std::sync::atomic::Ordering::SeqCst;
+			if self.steps.fetch_add(1, SeqCst) + 1 == self.at.load(SeqCst) {
+				self.killed.notify_one();
+				std::future::pending::<()>().await;
+			}
+		}
+	}
+
+	/// A service that can be killed at each request that changes something, and while a file is
+	/// read. Reading needs no more, as nothing changes between two reads.
+	#[derive(Debug)]
+	struct Mortal(Arc<dyn VolumeBackend>, Arc<Killer>);
+
+	#[async_trait::async_trait]
+	impl VolumeBackend for Mortal {
+		async fn read(&self, path: &Path) -> Result<Bytes, VolumeError> {
+			self.0.read(path).await
+		}
+
+		async fn read_range(
+			&self,
+			path: &Path,
+			range: std::ops::Range<u64>,
+		) -> Result<Bytes, VolumeError> {
+			self.1.step().await;
+			self.0.read_range(path, range).await
+		}
+
+		async fn write(&self, path: &Path, data: Bytes) -> Result<(), VolumeError> {
+			self.1.step().await;
+			let done = self.0.write(path, data).await;
+			self.1.step().await;
+			done
+		}
+
+		async fn read_dir(&self, path: &Path) -> Result<Vec<RawDirEntry>, VolumeError> {
+			self.0.read_dir(path).await
+		}
+
+		async fn metadata(&self, path: &Path) -> Result<RawMetadata, VolumeError> {
+			self.0.metadata(path).await
+		}
+
+		async fn exists(&self, path: &Path) -> Result<bool, VolumeError> {
+			self.0.exists(path).await
+		}
+
+		async fn delete(&self, path: &Path) -> Result<(), VolumeError> {
+			self.1.step().await;
+			let done = self.0.delete(path).await;
+			self.1.step().await;
+			done
+		}
+
+		async fn create_directory(&self, path: &Path, all: bool) -> Result<(), VolumeError> {
+			self.1.step().await;
+			self.0.create_directory(path, all).await
+		}
+
+		fn is_local(&self) -> bool {
+			false
+		}
+
+		fn backend_type(&self) -> BackendType {
+			self.0.backend_type()
+		}
+
+		async fn rename(&self, from: &Path, to: &Path) -> Result<(), VolumeError> {
+			self.1.step().await;
+			let done = self.0.rename(from, to).await;
+			self.1.step().await;
+			done
+		}
+
+		fn copy_replaces(&self) -> bool {
+			self.0.copy_replaces()
+		}
+
+		async fn copy(&self, from: &Path, to: &Path) -> Result<(), VolumeError> {
+			self.1.step().await;
+			let done = self.0.copy(from, to).await;
+			self.1.step().await;
+			done
+		}
+	}
+
+	/// The kinds of services that a copy meets.
+	#[derive(Clone, Copy, Debug, PartialEq)]
+	enum Kind {
+		/// Renames and copies, refuses a name that is in use, and ignores case: Dropbox, OneDrive.
+		Drive,
+		/// Has no rename and no folders, so a file and a folder can have one name: S3 and its kind.
+		ObjectStore,
+		/// A folder on this device.
+		Disk,
+	}
+
+	/// A place that a test fills and looks at from outside.
+	struct Shelf {
+		kind: Kind,
+		backend: Arc<dyn VolumeBackend>,
+		dir: tempfile::TempDir,
+	}
+
+	impl Shelf {
+		fn new(kind: Kind) -> Self {
+			let dir = tempfile::tempdir().unwrap();
+			let backend: Arc<dyn VolumeBackend> = match kind {
+				Kind::Drive => Arc::new(Service {
+					ignores_case: true,
+					renames: true,
+					..Default::default()
+				}),
+				Kind::ObjectStore => {
+					let memory = opendal::services::Memory::default();
+					let operator = opendal::Operator::new(memory).unwrap();
+					Arc::new(CloudBackend::from_operator(operator, CloudServiceType::S3))
+				}
+				Kind::Disk => Arc::new(LocalBackend::new(dir.path())),
+			};
+			Self { kind, backend, dir }
+		}
+
+		fn at(&self, path: &str, killer: &Arc<Killer>) -> Endpoint {
+			match self.kind {
+				Kind::Disk => Endpoint::Local(self.dir.path().join(path)),
+				_ => Endpoint::Cloud {
+					backend: Arc::new(Mortal(self.backend.clone(), killer.clone())),
+					path: PathBuf::from(path),
+					volume: format!("service://{:p}", Arc::as_ptr(&self.backend)),
+				},
+			}
+		}
+
+		/// Adds files, and empty folders by a path with a "/" at the end.
+		async fn put(&self, files: &[(&str, &str)]) {
+			for (path, content) in files {
+				if let Some(folder) = path.strip_suffix('/') {
+					let folder = Path::new(folder);
+					self.backend.create_directory(folder, true).await.unwrap();
+					continue;
+				}
+				if let Some((folder, _)) = path.rsplit_once('/') {
+					if self.kind != Kind::ObjectStore {
+						let folder = Path::new(folder);
+						self.backend.create_directory(folder, true).await.unwrap();
+					}
+				}
+				let content = Bytes::from(content.to_string());
+				self.backend.write(Path::new(path), content).await.unwrap();
+			}
+		}
+
+		/// Every file with its content, and every folder that is empty, sorted.
+		async fn files(&self) -> Vec<(String, String)> {
+			let mut found = Vec::new();
+			let mut pending = vec![String::new()];
+			while let Some(folder) = pending.pop() {
+				let entries = self.backend.read_dir(Path::new(&folder)).await.unwrap();
+				if entries.is_empty() && !folder.is_empty() {
+					found.push((format!("{folder}/"), String::new()));
+				}
+				for entry in entries {
+					let path = match &folder[..] {
+						"" => entry.name,
+						folder => format!("{folder}/{}", entry.name),
+					};
+					if entry.kind == EntryKind::Directory {
+						pending.push(path);
+					} else {
+						let content = self.backend.read(Path::new(&path)).await.unwrap();
+						let content = String::from_utf8(content.to_vec()).unwrap();
+						found.push((path, content));
+					}
+				}
+			}
+			found.sort();
+			found
+		}
+	}
+
+	/// One case: what is selected, what is at the destination before, and what the copy does.
+	#[derive(Clone, Copy, Debug)]
+	struct Case {
+		from: Kind,
+		to: Kind,
+		/// Both sides on one volume
+		inside: bool,
+		is_move: bool,
+		conflict: Option<FileConflictResolution>,
+		/// The run after the kill is paused before it does anything, and a third one goes on.
+		pauses: bool,
+	}
+
+	/// Folders and a file. One old file goes for a file, one for a folder, and one old folder for a
+	/// file. Two names are one where case does not count. An empty folder, and one that ends with an
+	/// empty folder, have no file that could say that they arrived. Both come to a free place and to
+	/// one that an old file has.
+	const SELECTED: [&str; 7] = [
+		"from/box",
+		"from/empty",
+		"from/empty2",
+		"from/more/Box",
+		"from/nest",
+		"from/nest2",
+		"from/z.txt",
+	];
+	const NEW: [(&str, &str); 15] = [
+		("from/box/a.txt", "new a"),
+		("from/box/file", "new file"),
+		("from/box/folder/1.txt", "new 1"),
+		("from/box/folder/2.txt", "new 2"),
+		("from/empty/", ""),
+		("from/empty2/", ""),
+		("from/more/Box/A.txt", "other a"),
+		("from/more/Box/folder/1.txt", "other 1"),
+		("from/more/Box/last.txt", "last"),
+		("from/nest/in.txt", "new in"),
+		("from/nest/last/", ""),
+		("from/nest2/in.txt", "new in 2"),
+		("from/nest2/last/", ""),
+		("from/z.txt", "new z"),
+		("from/left.txt", "not selected"),
+	];
+	const OLD: [(&str, &str); 7] = [
+		("to/box/a.txt", "old a"),
+		("to/box/folder", "old file"),
+		("to/box/file/deep.txt", "old deep"),
+		("to/box/kept.txt", "old kept"),
+		("to/empty2", "old empty"),
+		("to/nest2", "old nest"),
+		("to/z.txt", "old z"),
+	];
+
+	/// Runs a case, and kills it at step `at`. The next run goes on. Returns what is there in the
+	/// end with the counts, and whether the first run was killed.
+	async fn run_and_kill(case: Case, at: usize) -> (String, bool) {
+		let source = Shelf::new(case.from);
+		let other = (!case.inside).then(|| Shelf::new(case.to));
+		let target = other.as_ref().unwrap_or(&source);
+		// An object store alone tells the two boxes apart.
+		source.put(&NEW).await;
+		target.put(&OLD).await;
+
+		let killer = Arc::new(Killer::default());
+		killer.at.store(at, std::sync::atomic::Ordering::SeqCst);
+		let record = Mutex::new(None);
+		let sources = SELECTED.map(|path| Ok(source.at(path, &killer)));
+		let shown = SELECTED.map(str::to_string);
+		let to = target.at("to", &killer);
+		let run = async || {
+			let (mut journal, mut totals) = TransferJournal::from_record(&record);
+			let mut transfer = Transfer {
+				is_move: case.is_move,
+				conflict: case.conflict,
+				totals: &mut totals,
+				on_file: &noop,
+				journal: &mut journal,
+			};
+			transfer.batch(&sources, &shown, &to, true).await.unwrap();
+			totals
+		};
+		let (totals, killed) = tokio::select! {
+			totals = run() => (totals, false),
+			() = killer.killed.notified() => {
+				let there = target.files().await;
+				for (path, content) in OLD {
+					// Somewhere under a name that a person can see, unless the new item is there.
+					let is_there = there.iter().any(|(_, it)| it == content);
+					let is_in = |it: &str, folder: &str| {
+						it.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
+					};
+					let is_new = there.iter().any(|(it, content)| {
+						let same_place = it == path || is_in(it, path) || is_in(path, it);
+						same_place && !content.starts_with("old")
+					});
+					assert!(is_there || is_new, "{case:?} at {at}: {content} is lost, {there:?}");
+				}
+				let hidden = there.iter().any(|(path, _)| path.contains("/."));
+				assert!(!hidden, "{case:?} at {at}: {there:?}");
+				if case.pauses {
+					let (mut journal, mut totals) = TransferJournal::from_record(&record);
+					let mut transfer = Transfer {
+						is_move: case.is_move,
+						conflict: case.conflict,
+						totals: &mut totals,
+						on_file: &noop,
+						journal: &mut journal,
+					};
+					transfer.finish_the_last(&sources, &to).await.unwrap();
+					journal.pause(&totals).await;
+				}
+				(run().await, true)
+			}
+		};
+		let counts = (
+			totals.copied,
+			totals.skipped,
+			totals.failures(),
+			totals.bytes,
+		);
+		let mut there = target.files().await;
+		if other.is_some() {
+			there.extend(source.files().await);
+		}
+		// A disk has the partial file of a run that was really killed. Here it is dropped.
+		(format!("{counts:?} {there:#?}"), killed)
+	}
+
+	/// A run is killed at every step that changes something, before and after it. The next run
+	/// ends with the same files and the same counts as one that was never killed.
+	#[test]
+	fn a_killed_run_goes_on_as_if_nothing_had_happened() {
+		let ways = [
+			(Kind::Disk, Kind::Drive, false),
+			(Kind::Disk, Kind::ObjectStore, false),
+			(Kind::Drive, Kind::Disk, false),
+			(Kind::Drive, Kind::ObjectStore, false),
+			(Kind::ObjectStore, Kind::Drive, false),
+			(Kind::Drive, Kind::Drive, true),
+			(Kind::ObjectStore, Kind::ObjectStore, true),
+		];
+		// These are thousands of short runs.
+		let wrong: Vec<String> = std::thread::scope(|scope| {
+			let runs = ways.map(|way| {
+				scope.spawn(move || {
+					let runtime = tokio::runtime::Builder::new_current_thread()
+						.enable_all()
+						.build()
+						.unwrap();
+					runtime.block_on(kill_at_every_step(way))
+				})
+			});
+			runs.into_iter()
+				.flat_map(|run| run.join().unwrap())
+				.collect()
+		});
+		let cases: Vec<_> = wrong.iter().filter_map(|it| it.lines().next()).collect();
+		let count = cases.len();
+		assert!(wrong.is_empty(), "{count}: {cases:#?}\n{}", wrong[0]);
+	}
+
+	async fn kill_at_every_step((from, to, inside): (Kind, Kind, bool)) -> Vec<String> {
+		let mut wrong = Vec::new();
+		for is_move in [false, true] {
+			for conflict in EVERY_CHOICE {
+				let replaces = conflict == Some(FileConflictResolution::Overwrite);
+				for pauses in [false, true] {
+					let case = Case {
+						from,
+						to,
+						inside,
+						is_move,
+						conflict,
+						pauses,
+					};
+					if pauses && !replaces {
+						continue;
+					}
+					let (whole, _) = run_and_kill(case, 0).await;
+					for at in 1.. {
+						let (after, killed) = run_and_kill(case, at).await;
+						if !killed {
+							assert!(
+								at > SELECTED.len() || !replaces,
+								"{case:?}: only {at} steps"
+							);
+							break;
+						}
+						if after != whole {
+							wrong.push(format!("{case:?} at {at}: {after}\ninstead of {whole}"));
+						}
+					}
+				}
+			}
+		}
+		wrong
+	}
+
+	/// The result of the case above without a kill, so that the comparison means something.
+	#[tokio::test]
+	async fn every_new_file_arrives_and_every_old_one_has_its_end() {
+		for (to, inside) in [
+			(Kind::Drive, false),
+			(Kind::ObjectStore, false),
+			(Kind::Drive, true),
+		] {
+			let case = Case {
+				from: Kind::Drive,
+				to,
+				inside,
+				is_move: true,
+				conflict: Some(FileConflictResolution::Overwrite),
+				pauses: false,
+			};
+			let (whole, _) = run_and_kill(case, 0).await;
+			for folder in ["to/empty/", "to/empty2/", "to/nest/last/", "to/nest2/last/"] {
+				assert!(whole.contains(folder), "{case:?}: no {folder}, {whole}");
+			}
+			for (path, content) in NEW {
+				assert!(whole.contains(content), "{case:?}: {path} is lost, {whole}");
+			}
+			assert!(whole.contains("old kept"), "{whole}");
+			for gone in [
+				"old a",
+				"old file",
+				"old deep",
+				"old z",
+				"old empty",
+				"old nest",
+				"(old)",
+			] {
+				assert!(
+					!whole.contains(gone),
+					"{case:?}: {gone} is still there, {whole}"
+				);
+			}
+		}
+	}
+
+	/// What goes from the source while the job is stopped.
+	#[derive(Clone, Copy, Debug)]
+	struct Loss {
+		selected: &'static str,
+		gone: &'static str,
+		new: &'static [(&'static str, &'static str)],
+		old: &'static [(&'static str, &'static str)],
+	}
+
+	const TWO: &[(&str, &str)] = &[("from/box/a.txt", "new a"), ("from/box/b.txt", "new b")];
+	const LOSSES: [Loss; 9] = [
+		// A file that replaces a file
+		Loss {
+			selected: "from/a.txt",
+			gone: "from/a.txt",
+			new: &[("from/a.txt", "new a")],
+			old: &[("to/a.txt", "old a")],
+		},
+		// A folder that joins a folder, and replaces the files in it
+		Loss {
+			selected: "from/box",
+			gone: "from/box",
+			new: TWO,
+			old: &[("to/box/a.txt", "old a"), ("to/box/b.txt", "old b")],
+		},
+		// One file in it
+		Loss {
+			selected: "from/box",
+			gone: "from/box/a.txt",
+			new: TWO,
+			old: &[("to/box/a.txt", "old a"), ("to/box/b.txt", "old b")],
+		},
+		Loss {
+			selected: "from/box",
+			gone: "from/box/b.txt",
+			new: TWO,
+			old: &[("to/box/a.txt", "old a"), ("to/box/b.txt", "old b")],
+		},
+		// A folder that takes the place of a file
+		Loss {
+			selected: "from/box",
+			gone: "from/box",
+			new: TWO,
+			old: &[("to/box", "old box")],
+		},
+		Loss {
+			selected: "from/box",
+			gone: "from/box/b.txt",
+			new: TWO,
+			old: &[("to/box", "old box")],
+		},
+		// The same, a folder deeper
+		Loss {
+			selected: "from/box",
+			gone: "from/box",
+			new: &[
+				("from/box/deep/a.txt", "new a"),
+				("from/box/deep/b.txt", "new b"),
+				("from/box/z.txt", "new z"),
+			],
+			old: &[("to/box", "old box")],
+		},
+		Loss {
+			selected: "from/box",
+			gone: "from/box/deep",
+			new: &[
+				("from/box/deep/a.txt", "new a"),
+				("from/box/deep/b.txt", "new b"),
+				("from/box/z.txt", "new z"),
+			],
+			old: &[("to/box/deep", "old deep")],
+		},
+		// A file that takes the place of a folder
+		Loss {
+			selected: "from/a",
+			gone: "from/a",
+			new: &[("from/a", "new a")],
+			old: &[("to/a/deep.txt", "old a")],
+		},
+	];
+
+	/// A run is killed at every step, and the source is gone before the next one: a disk was
+	/// unplugged, or somebody renamed a folder. What did not arrive is a failure, it counts for
+	/// nothing, and the old item is there.
+	#[tokio::test]
+	async fn a_source_that_goes_between_two_runs_is_a_failure() {
+		let ways = [
+			(Kind::Disk, Kind::Drive, false),
+			(Kind::Disk, Kind::ObjectStore, false),
+			(Kind::Drive, Kind::Disk, false),
+			(Kind::ObjectStore, Kind::Drive, false),
+			(Kind::Drive, Kind::Drive, true),
+			(Kind::ObjectStore, Kind::ObjectStore, true),
+		];
+		let mut wrong = Vec::new();
+		for (from, to, inside) in ways {
+			for loss in LOSSES {
+				for is_move in [true, false] {
+					for at in 1.. {
+						let source = Shelf::new(from);
+						let other = (!inside).then(|| Shelf::new(to));
+						let target = other.as_ref().unwrap_or(&source);
+						source.put(loss.new).await;
+						target.put(loss.old).await;
+						target.put(&[("to/other.txt", "other")]).await;
+						let of_target = async || {
+							let mut files = target.files().await;
+							files.retain(|(path, _)| path.starts_with("to/"));
+							files
+						};
+						let before = of_target().await;
+
+						let killer = Arc::new(Killer::default());
+						killer.at.store(at, std::sync::atomic::Ordering::SeqCst);
+						let record = Mutex::new(None);
+						let sources = [Ok(source.at(loss.selected, &killer))];
+						let shown = [loss.selected.to_string()];
+						let to_folder = target.at("to", &killer);
+						let run = async || {
+							let (mut journal, mut totals) = TransferJournal::from_record(&record);
+							let mut transfer = Transfer {
+								is_move,
+								conflict: Some(FileConflictResolution::Overwrite),
+								totals: &mut totals,
+								on_file: &noop,
+								journal: &mut journal,
+							};
+							let done = transfer.batch(&sources, &shown, &to_folder, true).await;
+							done.unwrap();
+							totals
+						};
+						let killed = tokio::select! {
+							_ = run() => false,
+							() = killer.killed.notified() => true,
+						};
+						if !killed {
+							break;
+						}
+						let (journal, _) = TransferJournal::from_record(&record);
+						let gone = source.at(loss.gone, &killer);
+						// No listing tells of an item that went before its turn.
+						let was_at = loss.gone == loss.selected
+							|| journal
+								.stopped_at()
+								.is_some_and(|at| Path::new(&at.path).starts_with(gone.path()));
+						let _ = source.backend.delete(Path::new(loss.gone)).await;
+						let totals = run().await;
+
+						let there = of_target().await;
+						let has = |content: &str| there.iter().any(|(_, it)| it == content);
+						let arrived = loss.new.iter().filter(|(_, it)| has(it)).count();
+						let is_whole = loss.new.iter().all(|(path, it)| {
+							has(it) || (!was_at && Path::new(path).starts_with(loss.gone))
+						});
+						let mut faults = Vec::new();
+						if !is_whole && totals.failures() == 0 {
+							faults.push("no failure".to_string());
+						}
+						if totals.copied > arrived {
+							faults.push(format!("counts {}, {arrived} arrived", totals.copied));
+						}
+						for (path, content) in loss.old {
+							let is_replaced = is_whole
+								|| there
+									.iter()
+									.any(|(it, content)| it == path && content.starts_with("new"));
+							if !has(content) && !is_replaced {
+								faults.push(format!("{content} is lost"));
+							}
+						}
+						if arrived == 0 {
+							if there != before {
+								faults.push("not as before".to_string());
+							}
+							if (totals.failures(), totals.bytes) != (1, 0) {
+								faults.push("not one failure".to_string());
+							}
+						}
+						if !faults.is_empty() {
+							let Loss {
+								selected,
+								gone,
+								old,
+								..
+							} = loss;
+							wrong.push(format!(
+								"{from:?} -> {to:?}, move: {is_move}, {selected} over {old:?} without \
+								 {gone}, killed at {at}: {faults:?}, there {there:?}, copied {}, failed {}",
+								totals.copied,
+								totals.failures(),
+							));
+						}
+					}
+				}
+			}
+		}
+		assert!(wrong.is_empty(), "{}: {wrong:#?}", wrong.len());
+	}
+
+	/// An old item that nothing replaces in one step comes back when the new one fails, also on
+	/// a service without a rename.
+	#[tokio::test]
+	async fn an_old_item_of_another_kind_comes_back() {
+		for kind in [Kind::Drive, Kind::ObjectStore, Kind::Disk] {
+			for (path, new, old) in [
+				(
+					"folder",
+					vec![("from/folder/1.txt", "1")],
+					("to/folder", "old file"),
+				),
+				(
+					"file",
+					vec![("from/file", "1")],
+					("to/file/deep.txt", "old deep"),
+				),
+			] {
+				let source = Arc::new(Service {
+					broken: Some("1"),
+					..Default::default()
+				});
+				let source = source.with(&new);
+				let target = Shelf::new(kind);
+				target.put(&[old, ("to/other.txt", "other")]).await;
+				let before = target.files().await;
+				let to = target.at(&format!("to/{path}"), &Arc::default());
+				let from = source.at(&format!("from/{path}"));
+				let replace = Some(FileConflictResolution::Overwrite);
+				let mut totals = TransferTotals::default();
+				let mut journal = TransferJournal::none();
+				let _ = transfer_tree(&from, &to, false, replace, &mut totals, &noop, &mut journal)
+					.await;
+				assert_eq!(target.files().await, before, "{kind:?}, {path}");
+				assert_eq!((totals.copied, totals.bytes), (0, 0));
+			}
+		}
+	}
+
+	/// A folder took the place of a file, and somebody put a file into it before it failed.
+	/// Neither that file nor the old one may go.
+	#[tokio::test]
+	async fn a_file_of_somebody_else_stays_in_a_folder_that_failed() {
+		let source = Arc::new(Service {
+			broken: Some("2"),
+			..Default::default()
+		});
+		let source = source.with(&[("from/photos/1.txt", "1"), ("from/photos/2.txt", "2")]);
+		let target = Arc::new(Service {
+			renames: true,
+			..Default::default()
+		});
+		let target = target.with(&[("to/photos", "old")]);
+		let somebody = |_: &str, _: &TransferTotals| {
+			target.clone().with(&[("to/photos/mine.txt", "mine")]);
+		};
+		let mut totals = TransferTotals::default();
+		let done = transfer_tree(
+			&source.at("from/photos"),
+			&target.at("to/photos"),
+			false,
+			Some(FileConflictResolution::Overwrite),
+			&mut totals,
+			&somebody,
+			&mut TransferJournal::none(),
+		)
+		.await;
+		assert!(matches!(done, Ok(false)), "{done:?}");
+		assert_eq!(target.contents("to"), ["1", "mine", "old"]);
+		assert_eq!((totals.failed.len(), totals.notes.len()), (1, 1));
+		assert!(
+			totals.notes[0].contains("photos (old)"),
+			"{:?}",
+			totals.notes
+		);
 	}
 }

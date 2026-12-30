@@ -69,6 +69,12 @@ struct FakeState {
 	ranges: u32,
 	status_queries: u32,
 	session_auth: u32,
+	/// Refuse a range once a session has a first one, or leave it without an answer.
+	refuse_second_range: bool,
+	hold_second_range: bool,
+	/// Ranges without an answer, and sessions that the client closed.
+	held: u32,
+	closed: u32,
 }
 
 type Shared = Arc<Mutex<FakeState>>;
@@ -166,6 +172,14 @@ fn upload_session(
 	if !s.sessions.contains_key(id) {
 		return StatusCode::NOT_FOUND.into_response();
 	}
+	if *method == axum::http::Method::DELETE {
+		s.sessions.remove(id);
+		s.closed += 1;
+		return StatusCode::NO_CONTENT.into_response();
+	}
+	if s.refuse_second_range && !s.sessions[id].2.is_empty() {
+		return StatusCode::FORBIDDEN.into_response();
+	}
 	if *method != axum::http::Method::PUT {
 		s.status_queries += 1;
 		let (_, total, data) = &s.sessions[id];
@@ -241,6 +255,16 @@ async fn children(
 	body: Bytes,
 ) -> Response {
 	if let Some(id) = uri.path().strip_prefix("/upload/") {
+		let holds = {
+			let mut s = state.lock().unwrap();
+			let began = s.sessions.get(id).is_some_and(|it| !it.2.is_empty());
+			let holds = s.hold_second_range && began && method == axum::http::Method::PUT;
+			s.held += u32::from(holds);
+			holds
+		};
+		if holds {
+			return std::future::pending().await;
+		}
 		return upload_session(&state, &method, &headers, id, &body);
 	}
 	if !authorized(&state, &headers) {
@@ -824,5 +848,61 @@ async fn onedrive_upload_resumes_after_dropped_connections() -> TestResult {
 	assert_eq!(s.ranges, 1);
 	let stored = &s.uploaded["/v1.0/me/drive/root:/Backups/big%20file.bin"];
 	assert!(stored == &big, "the uploaded bytes differ from the file");
+	Ok(())
+}
+
+/// Graph keeps the bytes of an open session for days. One goes with an upload that fails, and
+/// with one that is dropped, as a cancel does.
+#[tokio::test]
+async fn onedrive_closes_the_session_of_an_upload_that_ends_early() -> TestResult {
+	let (fake, base_url) = start_fake().await;
+	fake.lock().unwrap().access_tokens.push("at-up".into());
+	let endpoints = MicrosoftEndpoints::for_base_url(&base_url);
+	let tokens = Arc::new(MicrosoftTokenSource::new(
+		reqwest::Client::new(),
+		endpoints.clone(),
+		MicrosoftClient {
+			client_id: APP_CLIENT.into(),
+		},
+		"rt-unused".into(),
+		None,
+	));
+	tokens.seed("at-up".into(), 3600).await;
+	let backend = OneDriveBackend::new(reqwest::Client::new(), endpoints, tokens);
+	let temp = TempDir::new()?;
+	let local = temp.path().join("big.bin");
+	std::fs::write(&local, vec![7; 25 * 1024 * 1024])?;
+	let closed = async |count: u32| {
+		tokio::time::timeout(Duration::from_secs(20), async {
+			while fake.lock().unwrap().closed < count {
+				tokio::time::sleep(Duration::from_millis(10)).await;
+			}
+		})
+		.await
+	};
+
+	fake.lock().unwrap().refuse_second_range = true;
+	let upload = backend.write_from_file(Path::new("/a.bin"), &local);
+	assert!(upload.await.is_err());
+	closed(1).await?;
+
+	{
+		let mut fake = fake.lock().unwrap();
+		fake.refuse_second_range = false;
+		fake.hold_second_range = true;
+	}
+	let is_held = async {
+		while fake.lock().unwrap().held == 0 {
+			tokio::time::sleep(Duration::from_millis(10)).await;
+		}
+	};
+	tokio::select! {
+		done = backend.write_from_file(Path::new("/a.bin"), &local) => panic!("{done:?}"),
+		held = tokio::time::timeout(Duration::from_secs(20), is_held) => held?,
+	}
+	closed(2).await?;
+	let fake = fake.lock().unwrap();
+	assert!(fake.sessions.is_empty());
+	assert!(fake.uploaded.is_empty());
 	Ok(())
 }
