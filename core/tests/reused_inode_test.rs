@@ -220,3 +220,199 @@ async fn the_watcher_takes_a_new_folder_for_a_new_one() -> Result<()> {
 	assert!(!after.contains_key("photo"));
 	harness.shutdown().await
 }
+
+/// The row and the UUID of every entry by its name: what collections and tags are attached to.
+async fn rows(db: &DatabaseConnection) -> Result<BTreeMap<String, (i32, Option<Uuid>)>> {
+	let entries = entry::Entity::find().all(db).await?;
+	Ok(entries
+		.into_iter()
+		.map(|entry| (entry.name, (entry.id, entry.uuid)))
+		.collect())
+}
+
+/// Every entry with the names of the folders above it.
+async fn places(db: &DatabaseConnection) -> Result<Vec<String>> {
+	let rows = db
+		.query_all_raw(Statement::from_string(
+			DbBackend::Sqlite,
+			"SELECT substr(COALESCE(own.path, above.path || '/' || e.name), 1 + length(root.path))
+			 FROM entries e JOIN locations l JOIN directory_paths root ON root.entry_id = l.entry_id
+			 LEFT JOIN directory_paths own ON own.entry_id = e.id
+			 LEFT JOIN directory_paths above ON above.entry_id = e.parent_id
+			 WHERE e.id <> l.entry_id ORDER BY 1",
+		))
+		.await?;
+	Ok(rows
+		.iter()
+		.map(|row| row.try_get_by_index(0))
+		.collect::<Result<_, _>>()?)
+}
+
+/// While the daemon was stopped, `work/inbox` moved and an empty folder took its place. That
+/// folder looks like the one that a missing disk leaves behind, but what was in it is there under
+/// another path. The files lost their entries, with tags and collections.
+#[tokio::test]
+async fn what_moved_away_from_a_folder_that_is_empty_now_keeps_its_entry() -> Result<()> {
+	const FILES: [&str; 2] = ["work/inbox/a.txt", "work/inbox/sub/b.txt"];
+	const DEEP: [&str; 1] = ["work/inbox/sub/b.txt"];
+	// Indexed files and folders, the new path of the folder, the folders to scan, and the result.
+	type Case<'a> = (&'a [&'a str], &'a str, &'a [&'a str], &'a [&'a str]);
+	let cases: [Case; 6] = [
+		(
+			&FILES,
+			"work/archive",
+			&[""],
+			&[
+				"/archive",
+				"/archive/a",
+				"/archive/sub",
+				"/archive/sub/b",
+				"/inbox",
+			],
+		),
+		(
+			&FILES,
+			"other/archive",
+			&[""],
+			&[
+				"/archive",
+				"/archive/a",
+				"/archive/sub",
+				"/archive/sub/b",
+				"/inbox",
+			],
+		),
+		(
+			&DEEP,
+			"other/archive",
+			&[""],
+			&["/archive", "/archive/sub", "/archive/sub/b", "/inbox"],
+		),
+		// A folder ends in a separator. Only its birth time tells about an empty one.
+		(
+			&["work/inbox/sub/"],
+			"other/archive",
+			&[""],
+			&["/archive", "/archive/sub", "/inbox"],
+		),
+		// The scan of `work` cannot see where the files are. They wait for the next whole scan.
+		(
+			&FILES,
+			"other/archive",
+			&["work", ""],
+			&[
+				"/archive",
+				"/archive/a",
+				"/archive/sub",
+				"/archive/sub/b",
+				"/inbox",
+			],
+		),
+		(
+			&FILES,
+			"other/archive",
+			&["other", "work", ""],
+			&[
+				"/archive",
+				"/archive/a",
+				"/archive/sub",
+				"/archive/sub/b",
+				"/inbox",
+			],
+		),
+	];
+	let mut wrong = Vec::new();
+	for (indexed, target, scans, expected) in cases {
+		let harness = IndexingHarnessBuilder::new("moved_and_empty")
+			.disable_watcher()
+			.build()
+			.await?;
+		let root = harness.create_test_location("root").await?;
+		root.create_dir("other").await?;
+		for path in indexed {
+			match path.strip_suffix('/') {
+				Some(folder) => drop(root.create_dir(folder).await?),
+				None => drop(root.write_file(path, path).await?),
+			}
+		}
+		let handle = root.index("Root", location::IndexMode::Shallow).await?;
+		let db = harness.library.db().conn();
+		let before = rows(db).await?;
+		next_second().await;
+
+		let inbox = handle.path.join("work").join("inbox");
+		std::fs::rename(&inbox, handle.path.join(target))?;
+		std::fs::create_dir(&inbox)?;
+		let case = format!("{indexed:?} to {target}, scans {scans:?}");
+		for folder in scans {
+			scan(&harness, &handle, folder).await?;
+			let now = rows(db).await?;
+			for (name, row) in &before {
+				if now.get(name) != Some(row) {
+					wrong.push(format!(
+						"{case}: after {folder:?} the entry of {name} is lost"
+					));
+				}
+			}
+		}
+		let above = target.strip_suffix("/archive").unwrap();
+		let mut expected: Vec<String> = expected
+			.iter()
+			.map(|path| match path.strip_prefix("/inbox") {
+				Some(_) => "/work/inbox".to_string(),
+				None => format!("/{above}{path}"),
+			})
+			.chain(["/other".to_string(), "/work".to_string()])
+			.collect();
+		expected.sort();
+		let places = places(db).await?;
+		if places != expected {
+			wrong.push(format!("{case}: {places:?}"));
+		}
+		harness.shutdown().await?;
+	}
+	assert!(wrong.is_empty(), "{wrong:#?}");
+	Ok(())
+}
+
+/// Some of the files moved out before the folder was deleted and created again. One of them at
+/// another path tells that no disk is missing, so what is not on the disk any more leaves the
+/// index.
+#[tokio::test]
+async fn what_is_gone_from_a_folder_that_is_empty_now_leaves_the_index() -> Result<()> {
+	let harness = IndexingHarnessBuilder::new("partly_moved")
+		.disable_watcher()
+		.build()
+		.await?;
+	let root = harness.create_test_location("root").await?;
+	for file in [
+		"inbox/a.txt",
+		"inbox/b.txt",
+		"inbox/sub/c.txt",
+		"inbox/sub/d.txt",
+	] {
+		root.write_file(file, file).await?;
+	}
+	let handle = root.index("Root", location::IndexMode::Shallow).await?;
+	let db = harness.library.db().conn();
+	let before = rows(db).await?;
+	next_second().await;
+
+	let inbox = handle.path.join("inbox");
+	std::fs::rename(inbox.join("a.txt"), handle.path.join("a.txt"))?;
+	std::fs::rename(inbox.join("sub").join("c.txt"), handle.path.join("c.txt"))?;
+	std::fs::remove_dir_all(&inbox)?;
+	std::fs::create_dir(&inbox)?;
+	// A disk can give the new folder the number of the old one. Here the old one had another, which
+	// nothing else has.
+	db.execute_unprepared("UPDATE entries SET inode = inode + 100000000 WHERE name = 'inbox'")
+		.await?;
+	scan(&harness, &handle, "").await?;
+
+	assert_eq!(places(db).await?, ["/a", "/c", "/inbox"]);
+	let after = rows(db).await?;
+	for name in ["a", "c", "inbox"] {
+		assert_eq!(after[name], before[name], "{name}");
+	}
+	harness.shutdown().await
+}

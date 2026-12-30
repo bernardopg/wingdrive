@@ -559,10 +559,7 @@ pub async fn run_processing_phase(
 	// Discovery can have taken minutes, and a location added meanwhile owns its folder.
 	state.boundaries = load_boundaries(ctx, location_id, location_root_path).await?;
 	change_detector.skip_nested(&state.boundaries);
-	if let Some(presence) = presence.as_deref_mut() {
-		if presence.keeps_inodes(location_root_path) {
-			presence.keep(change_detector.replaced_by_empty(location_root_path));
-		}
+	if let Some(presence) = &presence {
 		change_detector.never_moved(|path| is_on_away_disk(path, presence.away()));
 	}
 
@@ -578,6 +575,13 @@ pub async fn run_processing_phase(
 	}
 	all_entries.retain(|entry| !state.boundaries.hide(&entry.path));
 
+	// Only with all that was found: what moved out of a folder tells that no disk left it behind.
+	if let Some(presence) = presence.as_deref_mut() {
+		if presence.keeps_inodes(location_root_path) {
+			presence.keep(change_detector.left_behind(location_root_path, &all_entries));
+			change_detector.never_moved(|path| is_on_away_disk(path, presence.away()));
+		}
+	}
 	change_detector.forget_reused_inodes(&all_entries);
 	if !is_cloud_path && location_root_path != location_actual_path {
 		let top = nesting::tree_top(ctx.library_db(), location_entry_id).await?;
