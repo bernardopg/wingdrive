@@ -1,5 +1,7 @@
 use std::fmt;
 
+use wing_core::infra::daemon::client::ClientError;
+
 /// Custom error type for CLI operations
 #[derive(Debug)]
 pub enum CliError {
@@ -56,20 +58,11 @@ impl From<anyhow::Error> for CliError {
 /// Result type for CLI operations
 pub type CliResult<T> = Result<T, CliError>;
 
-/// Check if an error message indicates the daemon is not running
-pub fn is_daemon_connection_error(error_msg: &str) -> bool {
-	error_msg.contains("Failed to connect to daemon socket")
-		|| error_msg.contains("Connection refused")
-		|| error_msg.contains("No such file or directory")
-		|| error_msg.contains("daemon socket")
-}
-
-/// Convert a core error to a more user-friendly CLI error
-pub fn improve_core_error(error_msg: String) -> CliError {
-	if is_daemon_connection_error(&error_msg) {
-		CliError::DaemonNotRunning
-	} else {
-		CliError::CoreError(error_msg)
+/// Turns the error of a request into the one that `wing` shows.
+pub fn improve_core_error(error: anyhow::Error) -> CliError {
+	match error.downcast_ref::<ClientError>() {
+		Some(error) if error.is_daemon_absent() => CliError::DaemonNotRunning,
+		_ => CliError::CoreError(error.to_string()),
 	}
 }
 
@@ -123,42 +116,46 @@ mod tests {
 		}
 	}
 
+	/// Windows says it in other words than Linux, and in the language of the system.
 	#[test]
-	fn daemon_connection_error_detection_is_specific() {
-		for message in [
-			"Failed to connect to daemon socket at /tmp/x",
-			"Connection refused (os error 111)",
-			"No such file or directory (os error 2)",
-			"daemon socket missing",
+	fn a_refused_connection_means_that_the_daemon_is_not_running() {
+		let refused = |error| {
+			let address = "127.0.0.1:6969".to_string();
+			improve_core_error(ClientError::Connect { address, error }.into())
+		};
+		let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+		let address = free.local_addr().unwrap();
+		drop(free);
+		for error in [
+			std::net::TcpStream::connect(address).unwrap_err(),
+			std::io::Error::new(
+				std::io::ErrorKind::ConnectionRefused,
+				"No connection could be made because the target machine actively refused it. (os error 10061)",
+			),
+			std::io::Error::new(
+				std::io::ErrorKind::ConnectionRefused,
+				"Es konnte keine Verbindung hergestellt werden, da der Zielcomputer die Verbindung verweigerte.",
+			),
 		] {
-			assert!(
-				is_daemon_connection_error(message),
-				"expected daemon error for {message:?}"
-			);
+			let error = refused(error);
+			assert!(matches!(error, CliError::DaemonNotRunning), "{error:?}");
 		}
-
-		for message in [
-			"Permission denied",
-			"socket timeout",
-			"connection reset by peer",
-			"",
-		] {
-			assert!(
-				!is_daemon_connection_error(message),
-				"unexpected daemon error for {message:?}"
-			);
-		}
+		let other = refused(std::io::ErrorKind::PermissionDenied.into());
+		assert!(matches!(other, CliError::CoreError(_)), "{other:?}");
 	}
 
+	/// The daemon runs and has a problem with a file.
 	#[test]
-	fn improve_core_error_maps_connection_and_preserves_other_errors() {
-		assert!(matches!(
-			improve_core_error("Connection refused".to_string()),
-			CliError::DaemonNotRunning
-		));
-		match improve_core_error("validation failed".to_string()) {
-			CliError::CoreError(message) => assert_eq!(message, "validation failed"),
-			other => panic!("expected CoreError, got {other:?}"),
+	fn an_answer_of_the_daemon_keeps_its_text() {
+		for message in [
+			"validation failed",
+			"No such file or directory (os error 2)",
+			"Connection refused (os error 111)",
+		] {
+			match improve_core_error(anyhow::anyhow!(message)) {
+				CliError::CoreError(text) => assert_eq!(text, message),
+				other => panic!("expected CoreError, got {other:?}"),
+			}
 		}
 	}
 

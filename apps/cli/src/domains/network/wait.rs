@@ -72,7 +72,7 @@ pub struct WaitArgs {
 	pub cancel_on_interrupt: bool,
 }
 
-fn parse_time(text: &str) -> Result<Duration, String> {
+pub fn parse_time(text: &str) -> Result<Duration, String> {
 	let digits = text.trim_end_matches(|c: char| c.is_ascii_alphabetic());
 	let unit = match &text[digits.len()..] {
 		"s" => 1,

@@ -32,7 +32,10 @@ use tokio::{
 use tokio_stream::wrappers::ReceiverStream;
 use tracing::{info, warn};
 use wing_core::infra::daemon::{
-	address::{find_instance, instance_data_dir, recorded_address, Claim, ClaimError, Listen},
+	address::{
+		check_instance_name, find_daemon, instance_data_dir, recorded_address, Claim, ClaimError,
+		Listen,
+	},
 	client::DaemonClient,
 	types::{DaemonRequest, DaemonResponse},
 };
@@ -564,6 +567,9 @@ struct Server {
 /// daemon answers on the RPC socket (starting one if needed) and build the
 /// routes.
 async fn build_server(args: Args) -> Result<Server, Box<dyn std::error::Error>> {
+	if let Some(instance) = &args.instance {
+		check_instance_name(instance)?;
+	}
 	let base_data_dir = resolve_base_data_dir(args.data_dir);
 
 	let data_dir = instance_data_dir(&base_data_dir, args.instance.as_deref());
@@ -692,7 +698,7 @@ async fn start_daemon_if_needed(
 	// The daemon of this folder can be on another port than the one asked for here.
 	let expected = match &listen {
 		Listen::At(address) => recorded_address(data_dir).or_else(|| Some(address.clone())),
-		Listen::Instance(name) => find_instance(data_dir, name).await,
+		Listen::Instance(name) => find_daemon(data_dir, Some(name)).await?,
 	};
 	if let Some(address) = expected {
 		if is_daemon_running(&address).await {
