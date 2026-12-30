@@ -182,6 +182,16 @@ Processes coordinate through:
 
 ## Common Test Patterns
 
+### Disk identity during a scan
+
+Use `MountTable::recorded` to test changes to a disk's identity. Include both `/` and a separate
+mount such as `/mnt/usb`. A temporary directory may live on the system disk in CI and on a
+separate filesystem locally. WingDrive accepts a change to the identity file on `/` so a system
+rollback keeps the index. On a separate mount, two different identity files indicate a disk swap.
+
+Run `cargo test -p wing-core --lib ops::indexing::presence::tests` to check both cases without
+mounting a disk.
+
 ### Filesystem Watcher Testing
 
 When testing filesystem watcher functionality, several critical setup steps are required:

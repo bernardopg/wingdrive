@@ -346,6 +346,10 @@ impl Presence {
 	/// joins the ones that are away.
 	pub async fn recheck(&mut self) -> Result<(), Unavailable> {
 		let now = look(&self.root).await?;
+		self.recheck_against(now.as_ref())
+	}
+
+	fn recheck_against(&mut self, now: Option<&Seen>) -> Result<(), Unavailable> {
 		let (Some(before), Some(now)) = (&mut self.seen, now) else {
 			return Ok(());
 		};
@@ -796,6 +800,42 @@ mod tests {
 		assert!(look(&file).await.is_err());
 	}
 
+	#[test]
+	fn a_changed_identity_during_a_scan_matters_only_outside_the_system_root() {
+		// A temporary directory can be on either mount, depending on the host.
+		let table = MountTable::recorded(
+			"28 1 8:1 / / rw - ext4 /dev/sda1 rw\n\
+			 40 28 8:17 / /mnt/usb rw - ext4 /dev/sdb1 rw\n",
+			Path::new("/no/such/system"),
+		);
+		for point in ["/", "/mnt/usb"] {
+			let mount = table.at(Path::new(point)).unwrap();
+			let mut now = Seen {
+				root: (mount.clone(), disk(point, Some(1))),
+				nested: Vec::new(),
+			};
+			let mut presence = Presence {
+				location: Uuid::nil(),
+				root: mount.point.join("photos"),
+				inode: None,
+				seen: Some(now.clone()),
+				recorded: Recorded::Identity,
+				missing: Vec::new(),
+				away: Vec::new(),
+			};
+			presence.recheck_against(Some(&now)).unwrap();
+			for id in [Some(Uuid::from_u128(2)), None] {
+				now.root.1.id = id;
+				let result = presence.recheck_against(Some(&now));
+				if point == "/" {
+					result.unwrap();
+				} else {
+					assert!(result.unwrap_err().to_string().contains("disconnected"));
+				}
+			}
+		}
+	}
+
 	/// A scan that starts on one filesystem and ends on another proves nothing, and a disk that
 	/// left from inside the location during the scan takes its files with it.
 	#[cfg(target_os = "linux")]
@@ -822,14 +862,6 @@ mod tests {
 		presence.recheck().await.unwrap();
 		assert!(presence.is_away(&nested.join("photo.jpg")));
 		assert_eq!(presence.away(), [nested]);
-
-		// The identity file says it where the mount table does not.
-		let seen = presence.seen.as_mut().unwrap();
-		let disk = std::mem::replace(&mut seen.root.1.id, Some(Uuid::from_u128(1)));
-		let error = presence.recheck().await.unwrap_err();
-		assert!(error.to_string().contains("disconnected"));
-		presence.seen.as_mut().unwrap().root.1.id = disk;
-		presence.recheck().await.unwrap();
 
 		let other = MountTable::read().unwrap();
 		let other = other.holder(Path::new("/proc")).unwrap().clone();
