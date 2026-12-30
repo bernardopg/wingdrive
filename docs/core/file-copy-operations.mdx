@@ -228,6 +228,8 @@ A pause and a cancel stop a cloud transfer within a file. The partial download i
 
 A copy works in a fixed order: the selected items one after the other, and the names in each folder sorted. The job saves its position with the counts so far before each step that changes the destination (`copy/cloud/journal.rs`). It also saves which item is aside, and the names that the service told apart by numbers. So a job that was paused, or killed at any point, ends with the same files and the same counts as one that never stopped. The file that was on its way starts again.
 
+A source that is gone when a job goes on proves nothing: its disk can be unplugged, or somebody renamed the folder. So a move also records that the new item is complete, right before it removes the source, and which of the folders around it are finished with it. Only with that record does the item count as moved, and only then does an old item that is aside go. Otherwise the missing item is a failure and the old one stays or gets its name back.
+
 A job that WingDrive 3.20 or older began has no position. It takes a file of the same size as finished. A move does not: it deletes each source that it finished, so a source that is still there was not copied. It also never replaces an item that has another spelling, since the first run may have moved that one there.
 
 ### Cloud transfers and the network

@@ -753,6 +753,68 @@ async fn a_resumed_move_of_several_items_counts_each_once() -> Result<()> {
 	Ok(())
 }
 
+/// The disk of the source is unplugged while a job is paused in the middle of an upload. The old
+/// file is still at the place of the new one, and does not show that the new one arrived.
+#[tokio::test]
+async fn a_source_that_goes_during_a_pause_is_a_failure() -> Result<()> {
+	let world = world().await?;
+	let box_of_two = ["box/1.bin", "box/2.txt"];
+	let mut number = 0;
+	for is_move in [true, false] {
+		for (selected, new, gone, old) in [
+			("a.bin", vec!["a.bin"], "a.bin", vec!["a.bin"]),
+			("box", box_of_two.to_vec(), "box", box_of_two.to_vec()),
+			("box", box_of_two.to_vec(), "box", vec!["box"]),
+			("box", box_of_two.to_vec(), "box/1.bin", box_of_two.to_vec()),
+		] {
+			number += 1;
+			let case = format!("{selected} over {old:?} without {gone}, move: {is_move}");
+			let (source, destination) = (format!("from{number}"), format!("to{number}"));
+			for name in &new {
+				let content = match name.ends_with(".bin") {
+					true => long(b'n'),
+					false => b"new".to_vec(),
+				};
+				world.put(Here, &format!("{source}/{name}"), &content);
+			}
+			for name in &old {
+				world.put(Ana, &format!("{destination}/{name}"), b"old");
+			}
+			let before = world.files(Ana, &destination);
+			world.faults(Faults {
+				uploads_stall_at: Some(TRANSFER_CHUNK_SIZE),
+				..Default::default()
+			});
+			let selected = format!("{source}/{selected}");
+			let job = world.job(Way::Upload, &[&selected], &destination, is_move);
+			let (id, ended) = world.start(job).await?;
+			world.until_stalled().await?;
+			world.pause(id).await?;
+			let WingPath::Physical { path, .. } = world.path(Here, &format!("{source}/{gone}"))
+			else {
+				unreachable!("a local path");
+			};
+			std::fs::rename(&path, world.dir.path().join(format!("unplugged{number}")))?;
+			world.library.jobs().resume_job(id).await?;
+
+			let ended = ended.await?;
+			let there = world.files(Ana, &destination);
+			if gone == "box/1.bin" {
+				// The other file is there to be copied.
+				assert_eq!(counts(&ended), (1, 1, 0, 3), "{case}");
+				let contents: Vec<_> = there.iter().map(|(_, it)| &it[..]).collect();
+				assert_eq!(contents, [&b"old"[..], b"new"], "{case}");
+			} else {
+				let error = ended.expect_err(&case);
+				assert!(error.contains("does not exist"), "{case}: {error}");
+				assert!(there == before, "{case}: {there:?}");
+			}
+			world.no_upload_is_open().await?;
+		}
+	}
+	Ok(())
+}
+
 /// The numbers that tell files of one name apart followed the files that were left, so the
 /// last ones of a move were reported as missing.
 #[tokio::test]
