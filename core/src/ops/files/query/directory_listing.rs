@@ -1246,10 +1246,7 @@ impl DirectoryListingQuery {
 
 				// Find directory entry by path
 				tracing::debug!(" Querying directory_paths table...");
-				let directory_path = directory_paths::Entity::find()
-					.filter(directory_paths::Column::Path.eq(&path_str))
-					.one(db)
-					.await?;
+				let directory_path = directory_paths::Entity::at(&path_str).one(db).await?;
 				tracing::debug!(" Directory path query result: {:?}", directory_path);
 
 				match directory_path {
@@ -1295,10 +1292,7 @@ impl DirectoryListingQuery {
 				// Find directory entry by path in directory_paths table
 				// Cloud paths are stored the same way as physical paths
 				tracing::debug!(" Querying directory_paths table...");
-				let directory_path = directory_paths::Entity::find()
-					.filter(directory_paths::Column::Path.eq(path))
-					.one(db)
-					.await?;
+				let directory_path = directory_paths::Entity::at(path).one(db).await?;
 				tracing::debug!(" Directory path query result: {:?}", directory_path);
 
 				match directory_path {

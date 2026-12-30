@@ -1,10 +1,11 @@
-//! States of files that take each other's names, as a peer receives them (INDEX-015).
+//! States of files and folders that take each other's names, as a peer receives them (INDEX-015,
+//! INDEX-017).
 //!
-//! The library allows one file per name in a folder. The owner renames in one step, but its
-//! states arrive one by one and in any order, so a name can be taken here by a file whose own
-//! state has not arrived yet.
+//! The library allows one file and one folder per name in a folder. The owner renames in one step,
+//! but its states arrive one by one and in any order, so a name can be taken here by an entry whose
+//! own state has not arrived yet.
 
-use sea_orm::ConnectionTrait;
+use sea_orm::{ConnectionTrait, EntityTrait};
 use serde_json::json;
 use tempfile::TempDir;
 use uuid::Uuid;
@@ -14,7 +15,10 @@ use super::{
 	duplicate_files::{id, rows, THEN},
 	Database,
 };
-use wing_core::infra::{db::entities::entry, sync::Syncable};
+use wing_core::infra::{
+	db::entities::{directory_paths, entry},
+	sync::{in_backfill, Syncable},
+};
 
 const DOCS: u128 = 1;
 const OTHER: u128 = 2;
@@ -23,19 +27,39 @@ const OTHER: u128 = 2;
 const FIRST: u128 = 0x20;
 const SECOND: u128 = 0x10;
 
+/// What the user gave the entry `e`: collections, a tag and thumbnails.
+macro_rules! belongings {
+	() => {
+		"COALESCE((SELECT ' ' || group_concat(c.name, ' ' ORDER BY c.name) FROM collection_entry l
+			JOIN collection c ON c.id = l.collection_id WHERE l.entry_id = e.id), '') ||
+		COALESCE((SELECT ' ' || t.canonical_name FROM user_metadata m
+			JOIN user_metadata_tag l ON l.user_metadata_id = m.id JOIN tag t ON t.id = l.tag_id
+			WHERE m.entry_uuid = e.uuid), '') ||
+		COALESCE((SELECT ' ' || group_concat(s.variant, ' ' ORDER BY s.variant) FROM sidecar s
+			WHERE s.source_entry_id = e.id), '') || ' ' ||
+		(SELECT COUNT(*) FROM entry_closure c WHERE c.descendant_id = e.id AND c.depth > 0)"
+	};
+}
+
 /// Every file with its folder, what the user gave it, and how many folders the closure puts
 /// above it.
-const FILES: &str = "SELECT COALESCE(p.name, '(no folder)') || '/' || e.name ||
-	COALESCE('.' || e.extension, '') || ' ' || ltrim(hex(e.uuid), '0') ||
-	COALESCE((SELECT ' ' || group_concat(c.name, ' ' ORDER BY c.name) FROM collection_entry l
-		JOIN collection c ON c.id = l.collection_id WHERE l.entry_id = e.id), '') ||
-	COALESCE((SELECT ' ' || t.canonical_name FROM user_metadata m
-		JOIN user_metadata_tag l ON l.user_metadata_id = m.id JOIN tag t ON t.id = l.tag_id
-		WHERE m.entry_uuid = e.uuid), '') ||
-	COALESCE((SELECT ' ' || group_concat(s.variant, ' ' ORDER BY s.variant) FROM sidecar s
-		WHERE s.source_entry_id = e.id), '') || ' ' ||
-	(SELECT COUNT(*) FROM entry_closure c WHERE c.descendant_id = e.id AND c.depth > 0)
-	FROM entries e LEFT JOIN entries p ON p.id = e.parent_id WHERE e.kind = 0 ORDER BY 1";
+const FILES: &str = concat!(
+	"SELECT COALESCE(p.name, '(no folder)') || '/' || e.name ||
+	COALESCE('.' || e.extension, '') || ' ' || ltrim(hex(e.uuid), '0') || ",
+	belongings!(),
+	" FROM entries e LEFT JOIN entries p ON p.id = e.parent_id WHERE e.kind = 0 ORDER BY 1"
+);
+
+/// The same for what is below `docs` and `other`, folders included, with the full stored path.
+/// What waits without a folder is marked.
+const TREE: &str = concat!(
+	"SELECT CASE WHEN e.parent_id IS NULL THEN '(no folder) ' ELSE '' END ||
+	COALESCE(own.path, COALESCE(above.path || '/', '') || e.name || COALESCE('.' || e.extension, ''))
+	|| ' ' || ltrim(hex(e.uuid), '0') || ",
+	belongings!(),
+	" FROM entries e LEFT JOIN directory_paths own ON own.entry_id = e.id
+	LEFT JOIN directory_paths above ON above.entry_id = e.parent_id WHERE e.id > 2 ORDER BY 1"
+);
 
 /// A peer with the folders `docs` and `other`, and the given files of the user in `docs`.
 async fn peer(dir: &TempDir, files: &[(u128, &str, Option<&str>)]) -> Database {
@@ -60,11 +84,19 @@ async fn peer(dir: &TempDir, files: &[(u128, &str, Option<&str>)]) -> Database {
 		entry::Model::apply_state_change(state(*uuid, DOCS, name, *extension), conn)
 			.await
 			.unwrap();
-		let label = match *uuid {
-			FIRST => "first",
-			_ => "second",
-		};
-		conn.execute_unprepared(&format!(
+		give_belongings(&db, *uuid).await;
+	}
+	db
+}
+
+/// Puts a file of the user in a collection and gives it a tag and a thumbnail.
+async fn give_belongings(db: &Database, uuid: u128) {
+	let label = match uuid {
+		FIRST => "first",
+		_ => "second",
+	};
+	db.conn()
+		.execute_unprepared(&format!(
 			"INSERT INTO collection (uuid, name, created_at, updated_at)
 			 VALUES ({}, '{label}-collection', '{THEN}', '{THEN}');
 			 INSERT INTO collection_entry (collection_id, entry_id, uuid, version, added_at, updated_at)
@@ -90,14 +122,12 @@ async fn peer(dir: &TempDir, files: &[(u128, &str, Option<&str>)]) -> Database {
 			id(0x5000 + uuid),
 			id(0xd1),
 			id(0x7000 + uuid),
-			file = id(*uuid),
+			file = id(uuid),
 			metadata = id(0x4000 + uuid),
 			content = id(0x6000 + uuid),
 		))
 		.await
 		.unwrap();
-	}
-	db
 }
 
 /// The state of a file as its owner sends it.
@@ -291,5 +321,306 @@ async fn a_row_without_a_uuid_becomes_the_file_that_has_its_name() {
 			);
 			assert_foreign_keys_clean(conn).await;
 		}
+	}
+}
+
+/// Folders of the owner, all in `docs`. `WORK` is deleted and created again as `AGAIN`.
+const WORK: u128 = 0x40;
+const DEEP: u128 = 0x41;
+const AGAIN: u128 = 0x42;
+
+/// The state of a folder as its owner sends it.
+fn folder(uuid: u128, parent: u128, name: &str, path: &str) -> serde_json::Value {
+	let mut state = state(uuid, parent, name, None);
+	state["kind"] = json!(1);
+	state["directory_path"] = json!(path);
+	state
+}
+
+/// A peer that holds `docs/work` with the first file and the folder `deep`, which has the second.
+async fn peer_with_folders(dir: &TempDir) -> Database {
+	let db = peer(dir, &[]).await;
+	db.conn()
+		.execute_unprepared(
+			"INSERT INTO directory_paths (entry_id, path) VALUES (1, '/docs'), (2, '/other')",
+		)
+		.await
+		.unwrap();
+	for state in [
+		folder(WORK, DOCS, "work", "/docs/work"),
+		folder(DEEP, WORK, "deep", "/docs/work/deep"),
+		state(FIRST, WORK, "a", Some("txt")),
+		state(SECOND, DEEP, "b", Some("txt")),
+	] {
+		entry::Model::apply_state_change(state, db.conn())
+			.await
+			.unwrap();
+	}
+	for uuid in [FIRST, SECOND] {
+		give_belongings(&db, uuid).await;
+	}
+	db
+}
+
+/// What the owner sends about an entry.
+#[derive(Clone)]
+enum Word {
+	State(serde_json::Value),
+	Deleted(u128),
+}
+
+impl Word {
+	async fn apply(self, db: &Database) -> Result<(), sea_orm::DbErr> {
+		match self {
+			Self::State(state) => entry::Model::apply_state_change(state, db.conn()).await,
+			Self::Deleted(uuid) => {
+				entry::Model::apply_deletion(Uuid::from_u128(uuid), db.conn()).await
+			}
+		}
+	}
+}
+
+/// Every order of `count` things.
+fn orders(count: usize) -> Vec<Vec<usize>> {
+	if count == 0 {
+		return vec![Vec::new()];
+	}
+	let mut all = Vec::new();
+	for shorter in orders(count - 1) {
+		for place in 0..count {
+			let mut order = shorter.clone();
+			order.insert(place, count - 1);
+			all.push(order);
+		}
+	}
+	all
+}
+
+/// Applies the words in this order, one by one or as a catch-up does, and returns the tree.
+async fn tree_after(words: &[Word], order: &[usize], catch_up: bool) -> Vec<String> {
+	let dir = TempDir::new().unwrap();
+	let db = peer_with_folders(&dir).await;
+	let context = format!("order {order:?}, catch-up: {catch_up}");
+	let apply = async {
+		for &word in order {
+			words[word]
+				.clone()
+				.apply(&db)
+				.await
+				.unwrap_or_else(|error| panic!("{context}: {error}"));
+		}
+	};
+	if catch_up {
+		in_backfill(apply).await;
+		entry::Model::post_backfill_rebuild(db.conn())
+			.await
+			.unwrap();
+	} else {
+		apply.await;
+	}
+	assert_foreign_keys_clean(db.conn()).await;
+	rows(&db, TREE).await
+}
+
+/// The owner took everything out of a folder, deleted the folder, created it again and put
+/// everything back. The files keep their UUIDs, so they keep what the user gave them, whether the
+/// word about them comes before or after the deletion of the old folder.
+#[tokio::test]
+async fn files_put_back_into_a_folder_created_again_keep_what_belongs_to_them() {
+	let words = [
+		Word::State(folder(AGAIN, DOCS, "work", "/docs/work")),
+		Word::State(state(FIRST, AGAIN, "a", Some("txt"))),
+		// The owner sends the folder that moved, and nothing about the file in it.
+		Word::State(folder(DEEP, AGAIN, "deep", "/docs/work/deep")),
+		Word::Deleted(WORK),
+	];
+	for order in orders(words.len()) {
+		// A state waits for its folder (`DependencyTracker`), so it never comes first.
+		let place = |word| order.iter().position(|&at| at == word).unwrap();
+		if place(0) > place(1) || place(0) > place(2) {
+			continue;
+		}
+		for catch_up in [false, true] {
+			assert_eq!(
+				tree_after(&words, &order, catch_up).await,
+				[
+					"/docs/work 42 1",
+					"/docs/work/a.txt 20 first-collection first-tag first-thumb 2",
+					"/docs/work/deep 41 2",
+					"/docs/work/deep/b.txt 10 second-collection second-tag second-thumb 3",
+				],
+				"order {order:?}, catch-up: {catch_up}"
+			);
+		}
+	}
+}
+
+/// The owner deleted a folder with everything in it, and created an empty one. Every entry has a
+/// deletion of its own, and nothing of the old folder is left when the last one arrived.
+#[tokio::test]
+async fn a_folder_created_again_replaces_the_deleted_one_in_any_order() {
+	let words = [
+		Word::State(folder(AGAIN, DOCS, "work", "/docs/work")),
+		Word::Deleted(WORK),
+		Word::Deleted(FIRST),
+		Word::Deleted(DEEP),
+		Word::Deleted(SECOND),
+	];
+	for order in orders(words.len()) {
+		for catch_up in [false, true] {
+			assert_eq!(
+				tree_after(&words, &order, catch_up).await,
+				["/docs/work 42 1"],
+				"order {order:?}, catch-up: {catch_up}"
+			);
+		}
+	}
+}
+
+/// Until the word about the old folder arrives, both have the same stored path. A listing opens the
+/// one that is there.
+#[tokio::test]
+async fn a_path_leads_to_the_folder_that_is_in_place() {
+	let dir = TempDir::new().unwrap();
+	let db = peer_with_folders(&dir).await;
+	let state = folder(AGAIN, DOCS, "work", "/docs/work");
+	entry::Model::apply_state_change(state, db.conn())
+		.await
+		.unwrap();
+	assert_eq!(
+		rows(&db, TREE).await[0],
+		"(no folder) /docs/work 40 0",
+		"the old folder still waits"
+	);
+	let at_path = directory_paths::Entity::at("/docs/work")
+		.one(db.conn())
+		.await
+		.unwrap()
+		.unwrap();
+	let folder = entry::Entity::find_by_id(at_path.entry_id)
+		.one(db.conn())
+		.await
+		.unwrap()
+		.unwrap();
+	assert_eq!(folder.uuid, Some(Uuid::from_u128(AGAIN)));
+}
+
+/// The owner renamed folders, and one has the name that the other had. It sends the two folders
+/// and nothing below them, so each keeps its files, and the paths below follow.
+#[tokio::test]
+async fn renamed_folders_keep_their_files_in_any_order() {
+	const PLAY: u128 = 0x43;
+	const THIRD: u128 = 0x44;
+	for (case, work, play) in [
+		("the name moves on", "old", "work"),
+		("two names are swapped", "play", "work"),
+	] {
+		for play_known in [true, false] {
+			for order in orders(2) {
+				for catch_up in [false, true] {
+					let context =
+						format!("{case}, known: {play_known}, {order:?}, catch-up: {catch_up}");
+					let dir = TempDir::new().unwrap();
+					let db = peer_with_folders(&dir).await;
+					let path = |name: &str| format!("/docs/{name}");
+					let (work_path, play_path) = (path(work), path(play));
+					if play_known {
+						for state in [
+							folder(PLAY, DOCS, "play", "/docs/play"),
+							state(THIRD, PLAY, "c", None),
+						] {
+							entry::Model::apply_state_change(state, db.conn())
+								.await
+								.unwrap();
+						}
+					}
+					let states = [
+						folder(WORK, DOCS, work, &work_path),
+						folder(PLAY, DOCS, play, &play_path),
+					];
+					let apply = async {
+						for &at in &order {
+							entry::Model::apply_state_change(states[at].clone(), db.conn())
+								.await
+								.unwrap_or_else(|error| panic!("{context}: {error}"));
+						}
+					};
+					if catch_up {
+						in_backfill(apply).await;
+						entry::Model::post_backfill_rebuild(db.conn())
+							.await
+							.unwrap();
+					} else {
+						apply.await;
+					}
+
+					let mut expected = vec![
+						format!("{work_path} 40 1"),
+						format!("{work_path}/a.txt 20 first-collection first-tag first-thumb 2"),
+						format!("{work_path}/deep 41 2"),
+						format!(
+							"{work_path}/deep/b.txt 10 second-collection second-tag second-thumb 3"
+						),
+						format!("{play_path} 43 1"),
+					];
+					if play_known {
+						expected.push(format!("{play_path}/c 44 2"));
+					}
+					expected.sort();
+					assert_eq!(rows(&db, TREE).await, expected, "{context}");
+					assert_foreign_keys_clean(db.conn()).await;
+				}
+			}
+		}
+	}
+}
+
+/// A folder without a UUID becomes the folder that has its name, with the files in it. A file that
+/// both have stays in the folder with the UUID, and the other one waits for its owner.
+#[tokio::test]
+async fn a_folder_without_a_uuid_becomes_the_folder_that_has_its_name() {
+	for known in [false, true] {
+		let dir = TempDir::new().unwrap();
+		let db = peer_with_folders(&dir).await;
+		let conn = db.conn();
+		if known {
+			for state in [
+				folder(AGAIN, OTHER, "work", "/other/work"),
+				state(0x50, AGAIN, "a", Some("txt")),
+				state(0x51, AGAIN, "c", None),
+			] {
+				entry::Model::apply_state_change(state, conn).await.unwrap();
+			}
+		}
+		conn.execute_unprepared(&format!(
+			"UPDATE entries SET uuid = NULL WHERE uuid = {}",
+			id(WORK)
+		))
+		.await
+		.unwrap();
+
+		for _ in 0..2 {
+			entry::Model::apply_state_change(folder(AGAIN, DOCS, "work", "/docs/work"), conn)
+				.await
+				.unwrap_or_else(|error| panic!("known: {known}: {error}"));
+		}
+
+		let mut expected = vec![
+			"/docs/work 42 1",
+			"/docs/work/deep 41 2",
+			"/docs/work/deep/b.txt 10 second-collection second-tag second-thumb 3",
+		];
+		if known {
+			expected.extend([
+				"(no folder) a.txt 20 first-collection first-tag first-thumb 0",
+				"/docs/work/a.txt 50 2",
+				"/docs/work/c 51 2",
+			]);
+		} else {
+			expected.push("/docs/work/a.txt 20 first-collection first-tag first-thumb 2");
+		}
+		expected.sort();
+		assert_eq!(rows(&db, TREE).await, expected, "known: {known}");
+		assert_foreign_keys_clean(conn).await;
 	}
 }

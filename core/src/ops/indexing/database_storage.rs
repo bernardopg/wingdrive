@@ -1270,9 +1270,8 @@ impl DatabaseStorage {
 	/// - Emit events for UI updates
 	/// - Run any processors
 	///
-	/// Use it to apply a remote tombstone, whose deletion is already synced. For
-	/// watcher-triggered deletions that need sync/events, use
-	/// `DatabaseAdapter::delete()` instead.
+	/// For deletions that need sync/events, use `DatabaseAdapter::delete()` instead. A remote
+	/// tombstone names one entry and not a tree, see [`crate::location::nesting::remove_entry`].
 	pub async fn delete_subtree(
 		entry_id: i32,
 		db: &sea_orm::DatabaseConnection,

@@ -555,10 +555,7 @@ impl MediaListingQuery {
 				let path_str = path.to_string_lossy().to_string();
 				tracing::debug!("Looking for directory path: '{}'", path_str);
 
-				let directory_path = directory_paths::Entity::find()
-					.filter(directory_paths::Column::Path.eq(&path_str))
-					.one(db)
-					.await?;
+				let directory_path = directory_paths::Entity::at(&path_str).one(db).await?;
 				tracing::debug!("Directory path query result: {:?}", directory_path);
 
 				match directory_path {
@@ -596,10 +593,7 @@ impl MediaListingQuery {
 					path
 				);
 
-				let directory_path = directory_paths::Entity::find()
-					.filter(directory_paths::Column::Path.eq(path))
-					.one(db)
-					.await?;
+				let directory_path = directory_paths::Entity::at(path).one(db).await?;
 				tracing::debug!("Directory path query result: {:?}", directory_path);
 
 				match directory_path {
