@@ -1,7 +1,7 @@
 //! # Manual mirrors
 //! Plan IDs come from the daemon so a review can continue in Explorer.
 
-use crate::{context::Context, util::prelude::*};
+use crate::{context::Context, domains::file::args::plain_path, util::prelude::*};
 use anyhow::Result;
 use clap::Subcommand;
 use std::path::PathBuf;
@@ -12,7 +12,7 @@ use wing_core::ops::sync::mirror::{MirrorCommand, MirrorRequest, MirrorStatus, M
 pub enum MirrorCmd {
 	/// Show plans, progress, restore receipts and recent generations
 	Status,
-	/// Pair two absolute indexed folder paths, source first
+	/// Pair two indexed folders, source first
 	Create {
 		source: PathBuf,
 		target: PathBuf,
@@ -66,7 +66,10 @@ pub(super) async fn run(ctx: &Context, command: MirrorCmd) -> Result<()> {
 	let request = match command {
 		Status => None,
 		Schedule { id, minutes } => Some(MirrorCommand::Schedule { id, minutes }),
-		Create { source, target } => Some(MirrorCommand::Create { source, target }),
+		Create { source, target } => Some(MirrorCommand::Create {
+			source: plain_path(source),
+			target: plain_path(target),
+		}),
 		Edit {
 			id,
 			use_index_rules,

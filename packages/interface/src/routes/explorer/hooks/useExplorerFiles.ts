@@ -15,7 +15,7 @@ import {
 } from "../../../contexts/WingDriveContext";
 import { useExplorer } from "../context";
 import {
-	buildSearchInput, parseSearch,
+	buildSearchInput, filteredSortField, parseSearch,
 	MIN_SEARCH_LENGTH,
 	SEARCH_PAGE_SIZE,
 } from "./searchQuery";
@@ -126,27 +126,13 @@ export function useExplorerFiles(): ExplorerFilesResult {
 	const filteredQueryInput = useMemo<FileSearchInput | null>(() => {
 		if (!isFilteredMode || mode.type !== "filtered") return null;
 
-		const searchSortField = (() => {
-			if (!sortBy) return "Size" as const;
-			const sortMap: Record<
-				string,
-				"Relevance" | "Name" | "Size" | "ModifiedAt" | "CreatedAt"
-			> = {
-				name: "Name",
-				size: "Size",
-				modified: "ModifiedAt",
-				type: "Size",
-			};
-			return sortMap[sortBy] || "Size";
-		})();
-
 		return {
 			query: "",
 			scope: "Library",
 			filters: mode.filters,
 			mode: "Fast",
 			sort: {
-				field: searchSortField,
+				field: filteredSortField(sortBy),
 				direction: sortDirection,
 			},
 			pagination: {

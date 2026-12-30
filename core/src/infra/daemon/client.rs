@@ -1,3 +1,6 @@
+use std::io;
+
+use thiserror::Error;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
@@ -5,6 +8,29 @@ use tokio::sync::mpsc;
 use crate::infra::daemon::types::{DaemonRequest, DaemonResponse};
 use crate::infra::event::log_emitter::LogMessage;
 use crate::infra::event::Event;
+
+/// Why a request got no answer. What the daemon itself refuses is a `DaemonResponse::Error`.
+#[derive(Debug, Error)]
+pub enum ClientError {
+	#[error("Failed to connect to daemon at {address}: {error}")]
+	Connect { address: String, error: io::Error },
+	#[error("{0}")]
+	Exchange(String),
+}
+
+impl ClientError {
+	/// Whether nothing listens at the address. Asked by kind, because the text of the error
+	/// depends on the system and its language.
+	pub fn is_daemon_absent(&self) -> bool {
+		matches!(self, Self::Connect { error, .. } if error.kind() == io::ErrorKind::ConnectionRefused)
+	}
+}
+
+impl From<String> for ClientError {
+	fn from(message: String) -> Self {
+		Self::Exchange(message)
+	}
+}
 
 #[derive(Clone)]
 pub struct DaemonClient {
@@ -16,13 +42,17 @@ impl DaemonClient {
 		Self { socket_addr }
 	}
 
-	pub async fn send(
-		&self,
-		req: &DaemonRequest,
-	) -> Result<DaemonResponse, Box<dyn std::error::Error + Send + Sync>> {
-		let mut stream = TcpStream::connect(&self.socket_addr)
+	async fn connect(&self) -> Result<TcpStream, ClientError> {
+		TcpStream::connect(&self.socket_addr)
 			.await
-			.map_err(|e| format!("Failed to connect to daemon at {}: {}", self.socket_addr, e))?;
+			.map_err(|error| ClientError::Connect {
+				address: self.socket_addr.clone(),
+				error,
+			})
+	}
+
+	pub async fn send(&self, req: &DaemonRequest) -> Result<DaemonResponse, ClientError> {
+		let mut stream = self.connect().await?;
 
 		let payload =
 			serde_json::to_vec(req).map_err(|e| format!("Failed to serialize request: {}", e))?;
@@ -54,10 +84,8 @@ impl DaemonClient {
 		&self,
 		request: &DaemonRequest,
 		event_tx: mpsc::UnboundedSender<Event>,
-	) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-		let mut stream = TcpStream::connect(&self.socket_addr)
-			.await
-			.map_err(|e| format!("Failed to connect to daemon at {}: {}", self.socket_addr, e))?;
+	) -> Result<(), ClientError> {
+		let mut stream = self.connect().await?;
 
 		// Send subscription request
 		let payload = serde_json::to_string(request)
@@ -112,10 +140,8 @@ impl DaemonClient {
 		&self,
 		request: &DaemonRequest,
 		log_tx: mpsc::UnboundedSender<LogMessage>,
-	) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-		let mut stream = TcpStream::connect(&self.socket_addr)
-			.await
-			.map_err(|e| format!("Failed to connect to daemon at {}: {}", self.socket_addr, e))?;
+	) -> Result<(), ClientError> {
+		let mut stream = self.connect().await?;
 
 		// Send subscription request
 		let payload = serde_json::to_string(request)

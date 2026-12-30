@@ -4,6 +4,7 @@ use anyhow::{bail, Result};
 use clap::{Args, Subcommand};
 
 use crate::context::Context;
+use crate::domains::file::args::plain_path;
 use crate::util::prelude::*;
 
 use wing_core::ops::trash::{
@@ -37,7 +38,11 @@ impl TrashRestoreArgs {
 		}
 		Ok(TrashRestoreInput {
 			ids: self.ids.clone(),
-			original_paths: self.paths.clone(),
+			original_paths: self
+				.paths
+				.iter()
+				.map(|path| plain_path(path.into()).to_string_lossy().into_owned())
+				.collect(),
 		})
 	}
 }
@@ -130,12 +135,13 @@ mod tests {
 
 	#[test]
 	fn restore_takes_ids_or_original_paths() {
-		let Ok(TrashCmd::Restore(args)) = parse(&["restore", "a", "--path", "/x/y"]) else {
+		let Ok(TrashCmd::Restore(args)) = parse(&["restore", "a", "--path", "x/y"]) else {
 			panic!("restore did not parse");
 		};
 		let input = args.to_input().unwrap();
 		assert_eq!(input.ids, ["a"]);
-		assert_eq!(input.original_paths, ["/x/y"]);
+		let original = std::path::absolute("x/y").unwrap();
+		assert_eq!(input.original_paths, [original.to_str().unwrap()]);
 		let Ok(TrashCmd::Restore(empty)) = parse(&["restore"]) else {
 			panic!("restore did not parse");
 		};

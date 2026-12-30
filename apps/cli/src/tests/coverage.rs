@@ -227,7 +227,7 @@ fn start_foreground_is_opt_in() {
 #[test]
 fn stop_reset_is_opt_in() {
 	let cli = Cli::try_parse_from(["wing", "stop", "--reset"]).unwrap();
-	assert!(matches!(cli.command, Commands::Stop { reset: true }));
+	assert!(matches!(cli.command, Commands::Stop { reset: true, .. }));
 }
 
 #[test]
@@ -236,17 +236,6 @@ fn spaces_alias_and_wings_select_same_command() {
 		let cli = Cli::try_parse_from(["wing", command, "list"]).unwrap();
 		assert!(matches!(cli.command, Commands::Wings(WingsCmd::List)));
 	}
-}
-
-#[test]
-fn explicit_instance_name_errors_are_specific() {
-	assert!(validate_instance_name("").unwrap_err().contains("empty"));
-	assert!(validate_instance_name(&"a".repeat(65))
-		.unwrap_err()
-		.contains("too long"));
-	assert!(validate_instance_name("../unsafe")
-		.unwrap_err()
-		.contains("invalid characters"));
 }
 
 #[test]

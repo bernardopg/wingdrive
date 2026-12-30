@@ -37,7 +37,7 @@ fn invalid_instance_exits_with_explanation() {
 		"show",
 	]);
 	assert_eq!(out.status.code(), Some(1));
-	assert!(String::from_utf8_lossy(&out.stderr).contains("Invalid instance name"));
+	assert!(String::from_utf8_lossy(&out.stderr).contains("instance name"));
 	assert!(!dir.path().join("cli.json").exists());
 }
 
@@ -434,6 +434,11 @@ fn json_error_preserves_daemon_context_on_stderr() {
 			DaemonError::SecurityError("permission denied for tag".into()),
 			"permission denied for tag",
 		),
+		// It used to be taken for a daemon that does not run.
+		(
+			DaemonError::OperationFailed("No such file or directory (os error 2)".into()),
+			"No such file or directory",
+		),
 	] {
 		let (instance, dir, server) = rpc_fixture(
 			&["query:libraries.list", "action:tags.create.input"],
@@ -466,9 +471,16 @@ fn json_error_preserves_daemon_context_on_stderr() {
 #[test]
 fn stop_reset_honors_wing_cli_yes_without_prompting() {
 	let dir = tempfile::tempdir().unwrap();
-	std::fs::write(dir.path().join("wingdrive.json"), b"data").unwrap();
-	std::fs::create_dir(dir.path().join("libraries")).unwrap();
-	std::fs::write(dir.path().join("personal.txt"), b"keep").unwrap();
+	let folder = dir.path().join("instances").join("cov09-confirm-fixture");
+	std::fs::create_dir_all(folder.join("libraries")).unwrap();
+	std::fs::write(folder.join("wingdrive.json"), b"data").unwrap();
+	let kept = [
+		folder.join("personal.txt"),
+		dir.path().join("wingdrive.json"),
+	];
+	for file in &kept {
+		std::fs::write(file, b"keep").unwrap();
+	}
 	let out = Command::new(env!("CARGO_BIN_EXE_wing"))
 		.args([
 			"--data-dir",
@@ -487,12 +499,11 @@ fn stop_reset_honors_wing_cli_yes_without_prompting() {
 		out.status.code(),
 		String::from_utf8_lossy(&out.stderr)
 	);
-	assert!(!dir.path().join("wingdrive.json").exists());
-	assert!(!dir.path().join("libraries").exists());
-	assert_eq!(
-		std::fs::read(dir.path().join("personal.txt")).unwrap(),
-		b"keep"
-	);
+	assert!(!folder.join("wingdrive.json").exists());
+	assert!(!folder.join("libraries").exists());
+	for file in &kept {
+		assert_eq!(std::fs::read(file).unwrap(), b"keep", "{file:?}");
+	}
 	let stderr = String::from_utf8_lossy(&out.stderr);
 	assert!(!stderr.contains("Aborted by user"), "{stderr}");
 }

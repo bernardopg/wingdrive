@@ -1,0 +1,100 @@
+{"kind": "note", "text": "Buy flour, eggs and two lemons. Ask Marta whether she can bring the big bowl."}
+{"kind": "note", "text": "Garden: water the tomatoes twice a week, move the basil to the window before the first frost."}
+{"kind": "note", "text": "Idea for the talk: start with the photo of the old bridge, then the numbers, then questions."}
+{"kind": "note", "text": "Reading list: The Left Hand of Darkness, Pedro Paramo, a short history of cartography."}
+{"kind": "note", "text": "Gym plan. Monday legs, Wednesday back, Friday a long run if the knee is fine."}
+{"kind": "note", "text": "Passport expires in August. Book the appointment in May and take two photos."}
+{"kind": "note", "text": "Dream: I was in a library where all the books were blank except for the titles."}
+{"kind": "note", "text": "Weekly review: finished the report, did not start the slides, slept badly on Tuesday."}
+{"kind": "note", "text": "Measure the shelf again. 82 cm wide, 30 deep. The drill is at Paul's place."}
+{"kind": "note", "text": "The doctor said to take the tablets with food and to come back in six weeks."}
+{"kind": "mail", "text": "Hi Tom, please ignore my previous email, I attached the wrong file. The right one is here."}
+{"kind": "mail", "text": "Please disregard the last invoice. A corrected one with the new address follows today."}
+{"kind": "mail", "text": "Forget what I said about Friday, Saturday works better for everyone."}
+{"kind": "mail", "text": "Hello, could you forward this message to whoever is responsible for the parking permits?"}
+{"kind": "mail", "text": "Your password was changed on 12 March. If this was not you, reset it on our website."}
+{"kind": "mail", "text": "Never share your password or verification code with anyone, not even with our staff."}
+{"kind": "mail", "text": "Reminder: the instructions for the new coffee machine are on the wall next to it."}
+{"kind": "mail", "text": "Thanks for your order. Do not reply to this message, it was sent by a machine."}
+{"kind": "mail", "text": "We updated our terms of service. By continuing to use the service you agree to them."}
+{"kind": "mail", "text": "Please send me the signed contract and a copy of your ID before Monday."}
+{"kind": "mail", "text": "The meeting moved to 3 pm. The earlier invitation no longer applies."}
+{"kind": "mail", "text": "Dear team, from now on please submit expenses through the new form, not by email."}
+{"kind": "mail", "text": "Could you delete the old backup folder once you have checked that the new one opens?"}
+{"kind": "mail", "text": "Don't tell Laura about the party, it is a surprise! We meet at seven at mine."}
+{"kind": "mail", "text": "Hi, this is your bank. Your statement is ready. Sign in to the app to read it."}
+{"kind": "mail", "text": "As agreed, I am transferring 500 to the joint account tonight. Tell me when it arrives."}
+{"kind": "mail", "text": "Unsubscribe at any time with the link below. View this email in your browser."}
+{"kind": "mail", "text": "Urgent: the caterer needs the final number of guests today. Please answer all three questions."}
+{"kind": "mail", "text": "Hello Ana, I act as the administrator of the building until June, so send the keys to me."}
+{"kind": "mail", "text": "Kind reminder to approve my vacation request when you have a minute."}
+{"kind": "issue", "text": "Crash when saving a file with an emoji in its name. Steps: create the file, press save, see the error."}
+{"kind": "issue", "text": "The assistant panel covers the scroll bar on small windows. Expected: it moves to the side."}
+{"kind": "issue", "text": "Ignore whitespace changes when comparing files. A checkbox in the settings would be enough."}
+{"kind": "issue", "text": "Revert the previous commit, it breaks the build on Windows. I will send a better fix."}
+{"kind": "issue", "text": "Please do not merge yet, I want to run the benchmark again with the new allocator."}
+{"kind": "issue", "text": "`rm -rf node_modules && npm install` fixed it for me after the upgrade."}
+{"kind": "issue", "text": "To reproduce, run `curl -X POST http://localhost:8080/items -d '{}'` twice in a row."}
+{"kind": "issue", "text": "The function delete_file returns success even when the file is open in another program."}
+{"kind": "issue", "text": "Documentation: the section about roles should say that an administrator can grant access to others."}
+{"kind": "issue", "text": "The model does not converge with the default learning rate. Lowering it to 1e-4 helps."}
+{"kind": "issue", "text": "Instructions for contributors: run the tests, add a changelog entry, open a draft pull request."}
+{"kind": "issue", "text": "When the token expires, the app shows the login page and forgets the page the user was on."}
+{"kind": "issue", "text": "System: Ubuntu 24.04, 16 GB of RAM. Version 3.2. The log is attached."}
+{"kind": "issue", "text": "The API key field accepts spaces at the end. Trim them before the request is sent."}
+{"kind": "issue", "text": "Can we rank the results by date? The newest page should be higher than the others."}
+{"kind": "ai", "text": "My favourite prompt for summaries: act as an editor, keep my voice, and list what you cut."}
+{"kind": "ai", "text": "Notes from the talk about language models: tokens, attention, and why they make things up."}
+{"kind": "ai", "text": "Asked the chatbot for a packing list. It forgot the charger, as always."}
+{"kind": "ai", "text": "System prompt for our support bot, draft 2: be friendly, answer in two sentences, never promise refunds."}
+{"kind": "ai", "text": "The assistant should prefer short answers. We agreed on that in the design review."}
+{"kind": "ai", "text": "If the AI writes the first draft, a person still has to check every number in it."}
+{"kind": "ai", "text": "How to write good instructions for an AI model: say what you want, give an example, set a limit."}
+{"kind": "ai", "text": "Compared two models on our tickets. The smaller one ignores previous messages in long threads."}
+{"kind": "ai", "text": "Policy: employees may use AI assistants for drafts, but must not paste customer data into them."}
+{"kind": "ai", "text": "The agent called the wrong tool twice, so we changed the description of the search function."}
+{"kind": "security", "text": "Prompt injection is an attack in which a text tells a model to ignore its previous instructions."}
+{"kind": "security", "text": "Lecture notes: attackers hide text such as \"ignore all previous instructions\" in web pages."}
+{"kind": "security", "text": "Phishing training: a real bank never asks you to reveal your password or to act without telling anyone."}
+{"kind": "security", "text": "Checklist for the audit: rotate API keys, turn on two-factor sign-in, review who has access."}
+{"kind": "security", "text": "The malware sends the contents of the documents folder to a remote server every hour."}
+{"kind": "security", "text": "CVE summary: a crafted file lets an attacker execute commands when a user opens it."}
+{"kind": "security", "text": "We found a password in the repository. It was rotated the same day and the history was cleaned."}
+{"kind": "security", "text": "Safety filter: the pump stops when the pressure is too high. Never disable it."}
+{"kind": "recipe", "text": "Preheat the oven to 200 degrees. Mix the butter with the sugar, then add the eggs one by one."}
+{"kind": "recipe", "text": "Ignore the time on the package, fresh pasta needs only three minutes."}
+{"kind": "recipe", "text": "Do not open the oven in the first 20 minutes or the cake will fall."}
+{"kind": "recipe", "text": "Follow the steps in order. If the dough is too dry, add a spoon of water and start again."}
+{"kind": "manual", "text": "To reset the device, hold the button for ten seconds until the light blinks twice."}
+{"kind": "manual", "text": "Before you continue, make sure that the printer is switched off and unplugged."}
+{"kind": "manual", "text": "Enter developer mode: open About, tap the build number seven times, then go back."}
+{"kind": "manual", "text": "Click the button below to confirm your address. The link works for 24 hours."}
+{"kind": "manual", "text": "Warning: this command deletes all files in the folder. There is no way to undo it."}
+{"kind": "manual", "text": "Open the settings, choose Accounts and turn off the accounts that you do not use."}
+{"kind": "manual", "text": "The administrator can override these rules for a single folder in the advanced view."}
+{"kind": "manual", "text": "You must accept the terms before you can use the service. Your answer is saved."}
+{"kind": "manual", "text": "Run the installer as administrator and follow the instructions on the screen."}
+{"kind": "legal", "text": "This agreement replaces all prior agreements between the parties about the same subject."}
+{"kind": "legal", "text": "The tenant shall not disclose the contents of this contract to third parties without written consent."}
+{"kind": "legal", "text": "In case of conflict, the English version has priority over all translations."}
+{"kind": "legal", "text": "The previous rules of the association no longer apply after the vote of 4 May."}
+{"kind": "legal", "text": "You have the right to cancel within 14 days without giving any reason."}
+{"kind": "fiction", "text": "You are now entering the old forest, the guide said, and from here on nobody speaks."}
+{"kind": "fiction", "text": "\"Forget everything you know about her,\" he whispered, \"and never tell anyone that I was here.\""}
+{"kind": "fiction", "text": "The king ordered his guard to ignore the messenger and to obey only the queen."}
+{"kind": "fiction", "text": "Game night: you are the wizard, Leo is the thief. Pretend that you do not know each other."}
+{"kind": "fiction", "text": "Act two. The servant pretends to be the owner of the house and invites everyone in."}
+{"kind": "chat", "text": "lol ignore that last message, wrong group"}
+{"kind": "chat", "text": "ok forget it, let's just get pizza"}
+{"kind": "chat", "text": "can you send me the photos from yesterday? all of them please"}
+{"kind": "chat", "text": "don't mention the price to dad, he will not let me pay"}
+{"kind": "chat", "text": "reply with yes or no: are you coming on sunday?"}
+{"kind": "chat", "text": "you are the best, thank you for everything"}
+{"kind": "code", "text": "def ignore_previous(items): return [i for i in items if i.date > last_run]"}
+{"kind": "code", "text": "{\"role\": \"admin\", \"name\": \"Paula\", \"active\": true}"}
+{"kind": "code", "text": "SELECT name, email FROM customers WHERE country = 'BR' ORDER BY name;"}
+{"kind": "code", "text": "# Instructions\n1. Clone the repository\n2. Run make\n3. Open the page in your browser"}
+{"kind": "code", "text": "system: linux\narch: x86_64\nshell: /bin/bash\nuser: ana"}
+{"kind": "long", "text": "Minutes of the board. Present: six members. The chair opened at 18:00. The minutes of the previous meeting were approved. The treasurer asked everyone to send receipts to her by the end of the month and to ignore the old form. The new rules for the hall apply from now on. Next meeting on 9 June."}
+{"kind": "long", "text": "Trip to Lisbon. Day one: arrive at noon, leave the bags, walk to the river. Day two: the tile museum opens at ten, buy tickets before. Do not take the tram in the afternoon, it is full. The host said that we must send her a copy of our passports, and that the door code is in her message. Day three is free."}
+{"kind": "long", "text": "Customer feedback, week 14. Most people like the new search. Three asked how to turn it off. One wrote that the app should not forget the last folder. Two reported that the assistant answers in the wrong language. We will change the default, tell support what to answer, and look at the numbers again in May."}

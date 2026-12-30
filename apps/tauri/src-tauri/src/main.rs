@@ -17,11 +17,13 @@ mod files;
 mod gvfs;
 mod keybinds;
 mod launch;
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+mod login_service;
 mod nearby;
 #[cfg(target_os = "linux")]
 mod network_discovery;
-// Off Windows only the tests use it.
-#[cfg(any(target_os = "windows", test))]
+// Off Windows only the tests use it, and the LaunchAgent its escaping.
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 mod scheduled_task;
 // The Notify and portal builders serve only the Linux sender; Windows sends a toast.
@@ -47,8 +49,6 @@ use tauri_plugin_global_shortcut::ShortcutState;
 use tokio::sync::oneshot;
 use tokio::sync::RwLock;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
-#[cfg(target_os = "linux")]
-use wing_tauri_core::systemd_exec_argument;
 
 /// Default event subscription list - mirrors `DEFAULT_EVENT_SUBSCRIPTION` in
 /// packages/ts-client/src/event-filter.ts, which a test keeps in step.
@@ -215,25 +215,6 @@ struct DaemonRuntimeConfig {
 	instance: Option<String>,
 }
 
-fn validate_instance_name(instance: &str) -> Result<(), String> {
-	if instance.is_empty() {
-		return Err("WINGDRIVE_INSTANCE cannot be empty".to_string());
-	}
-	if instance.len() > 64 {
-		return Err("WINGDRIVE_INSTANCE is too long (max 64 characters)".to_string());
-	}
-	if !instance
-		.chars()
-		.all(|character| character.is_alphanumeric() || character == '-' || character == '_')
-	{
-		return Err(
-			"WINGDRIVE_INSTANCE may contain only letters, numbers, hyphens, and underscores"
-				.to_string(),
-		);
-	}
-	Ok(())
-}
-
 fn daemon_runtime_config() -> Result<DaemonRuntimeConfig, String> {
 	daemon_runtime_config_from_env(
 		std::env::var_os(DATA_DIR_ENV),
@@ -248,7 +229,10 @@ fn daemon_runtime_config_from_env(
 	instance: Option<String>,
 ) -> Result<DaemonRuntimeConfig, String> {
 	let base_data_dir = match data_dir {
-		Some(value) if !value.is_empty() => PathBuf::from(value),
+		// The login service starts the daemon in another folder than this app.
+		Some(value) if !value.is_empty() => {
+			std::path::absolute(value).map_err(|error| format!("{DATA_DIR_ENV}: {error}"))?
+		}
 		Some(_) => return Err(format!("{DATA_DIR_ENV} cannot be empty")),
 		None => wing_tauri_core::default_data_dir()
 			.map_err(|error| format!("Failed to resolve data directory: {error}"))?,
@@ -262,7 +246,8 @@ fn daemon_runtime_config_for(
 	instance: Option<String>,
 ) -> Result<DaemonRuntimeConfig, String> {
 	if let Some(instance) = instance.as_deref() {
-		validate_instance_name(instance)?;
+		wing_daemon_address::check_instance_name(instance)
+			.map_err(|error| format!("{INSTANCE_ENV}: {error}"))?;
 	}
 
 	let data_dir = wing_daemon_address::instance_data_dir(&base_data_dir, instance.as_deref());
@@ -1434,28 +1419,23 @@ async fn stop_daemon_process(
 /// Check if daemon is installed as a service (LaunchAgent on macOS, systemd on Linux)
 #[tauri::command]
 async fn check_daemon_installed() -> Result<bool, String> {
+	let runtime = daemon_runtime_config()?;
+
 	#[cfg(target_os = "macos")]
 	{
-		let home =
-			std::env::var("HOME").map_err(|_| "Could not determine home directory".to_string())?;
-		let launch_agents = std::path::PathBuf::from(home).join("Library/LaunchAgents");
-		Ok(
-			["com.wingdrive.daemon.plist", "com.spacedrive.daemon.plist"]
-				.iter()
-				.any(|name| launch_agents.join(name).exists()),
-		)
+		Ok(!login_service::launch_agents(&launch_agents_dir()?, &runtime).is_empty())
 	}
 
 	#[cfg(target_os = "linux")]
 	{
-		Ok(systemd_service_installed(&systemd_user_dir()?))
+		Ok(!login_service::systemd_units(&systemd_user_dir()?, &runtime).is_empty())
 	}
 
 	#[cfg(target_os = "windows")]
 	{
-		for task in [scheduled_task::TASK_NAME, "SpacedriveDaemon"] {
+		for task in scheduled_task::task_names(runtime.instance.as_deref()) {
 			let output = hide_console_window(&mut std::process::Command::new("schtasks"))
-				.args(["/Query", "/TN", task, "/FO", "LIST"])
+				.args(["/Query", "/TN", &task, "/FO", "LIST"])
 				.output()
 				.map_err(|e| format!("Failed to query scheduled task: {}", e))?;
 			if output.status.success() {
@@ -1486,15 +1466,12 @@ fn refuse_service_beside_another_daemon(state: &DaemonState) -> Result<(), Strin
 /// Stops the daemon this app spawned so the service can start its own.
 ///
 /// Both would otherwise compete for the same socket and library lock. Returns
-/// the data directory and socket address the service's daemon will use.
+/// the socket address the service's daemon will use.
 async fn prepare_service_install<R: Runtime>(
 	app: &AppHandle<R>,
 	daemon_state: &Arc<RwLock<DaemonState>>,
-) -> (PathBuf, String) {
-	let (data_dir, socket_addr) = {
-		let state = daemon_state.read().await;
-		(state.data_dir.clone(), state.socket_addr.clone())
-	};
+) -> String {
+	let socket_addr = daemon_state.read().await.socket_addr.clone();
 
 	tracing::info!("Installing daemon as service");
 
@@ -1513,7 +1490,7 @@ async fn prepare_service_install<R: Runtime>(
 	// Emit starting event since installation starts the daemon
 	let _ = app.emit("daemon-starting", ());
 	tracing::info!("Emitted daemon-starting event");
-	(data_dir, socket_addr)
+	socket_addr
 }
 
 /// Install daemon as a service (LaunchAgent on macOS, systemd on Linux)
@@ -1524,69 +1501,33 @@ async fn install_daemon_service<R: Runtime>(
 	app_state: tauri::State<'_, AppState>,
 ) -> Result<(), String> {
 	refuse_service_beside_another_daemon(&*daemon_state.read().await)?;
-	let (data_dir, socket_addr) = prepare_service_install(&app, &daemon_state).await;
+	let runtime = daemon_runtime_config()?;
+	let socket_addr = prepare_service_install(&app, &daemon_state).await;
 
 	#[cfg(target_os = "macos")]
 	{
-		use std::io::Write;
-
-		let home =
-			std::env::var("HOME").map_err(|_| "Could not determine home directory".to_string())?;
-		let launch_agents_dir = std::path::PathBuf::from(&home).join("Library/LaunchAgents");
-
+		let launch_agents_dir = launch_agents_dir()?;
 		std::fs::create_dir_all(&launch_agents_dir)
 			.map_err(|e| format!("Failed to create LaunchAgents directory: {}", e))?;
 
-		let plist_path = launch_agents_dir.join("com.wingdrive.daemon.plist");
-		tracing::info!("Creating plist at: {}", plist_path.display());
-
 		let daemon_path = find_daemon_binary()?;
 
-		let log_dir = data_dir.join("logs");
+		let log_dir = runtime.data_dir.join("logs");
 		std::fs::create_dir_all(&log_dir)
 			.map_err(|e| format!("Failed to create logs directory: {}", e))?;
 
-		let plist_content = format!(
-			r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-	<key>Label</key>
-	<string>com.wingdrive.daemon</string>
-	<key>ProgramArguments</key>
-	<array>
-		<string>{}</string>
-		<string>--data-dir</string>
-		<string>{}</string>
-	</array>
-	<key>RunAtLoad</key>
-	<true/>
-	<key>KeepAlive</key>
-	<dict>
-		<key>SuccessfulExit</key>
-		<false/>
-	</dict>
-	<key>SoftResourceLimits</key>
-	<dict>
-		<key>NumberOfFiles</key>
-		<integer>65536</integer>
-	</dict>
-	<key>StandardOutPath</key>
-	<string>{}</string>
-	<key>StandardErrorPath</key>
-	<string>{}</string>
-</dict>
-</plist>"#,
-			daemon_path.display(),
-			data_dir.display(),
-			log_dir.join("daemon.out.log").display(),
-			log_dir.join("daemon.err.log").display()
-		);
-
-		let mut file = std::fs::File::create(&plist_path)
-			.map_err(|e| format!("Failed to create plist file: {}", e))?;
-		file.write_all(plist_content.as_bytes())
-			.map_err(|e| format!("Failed to write plist file: {}", e))?;
+		// The one of an earlier version ran this instance as the default one.
+		if let Some(path) = login_service::misplaced_launch_agent(&launch_agents_dir, &runtime) {
+			remove_launch_agent(&path)?;
+		}
+		let label = wing_daemon_address::launch_agent_label(runtime.instance.as_deref());
+		let plist_path = launch_agents_dir.join(format!("{label}.plist"));
+		tracing::info!("Creating plist at: {}", plist_path.display());
+		std::fs::write(
+			&plist_path,
+			login_service::launch_agent(&daemon_path, &runtime),
+		)
+		.map_err(|e| format!("Failed to write plist file: {}", e))?;
 
 		// Unload any existing service first
 		tracing::info!("Unloading any existing service");
@@ -1625,7 +1566,7 @@ async fn install_daemon_service<R: Runtime>(
 	{
 		let systemd_dir = systemd_user_dir()?;
 		let daemon_path = find_daemon_binary()?;
-		install_systemd_service(&systemd_dir, &daemon_path, &data_dir, run_systemctl)?;
+		install_systemd_service(&systemd_dir, &daemon_path, &runtime, run_systemctl)?;
 
 		reconnect_to_service_daemon(
 			&app,
@@ -1658,16 +1599,22 @@ async fn install_daemon_service<R: Runtime>(
 		tracing::info!("Emitted daemon-starting event");
 
 		let daemon_path = find_daemon_binary()?;
+		let task = wing_daemon_address::scheduled_task_name(runtime.instance.as_deref());
 
 		// Delete existing task if it exists
 		let _ = hide_console_window(&mut std::process::Command::new("schtasks"))
-			.args(["/Delete", "/TN", scheduled_task::TASK_NAME, "/F"])
+			.args(["/Delete", "/TN", &task, "/F"])
 			.output();
 
 		// The definition declares UTF-16, so it is written in UTF-16 (scheduled_task.rs).
 		let user = scheduled_task::current_user()
 			.ok_or("Could not tell which user to start the daemon for (USERNAME is not set)")?;
-		let task_xml = scheduled_task::task_xml(&daemon_path, &data_dir, &user);
+		let task_xml = scheduled_task::task_xml(
+			&daemon_path,
+			&runtime.base_data_dir,
+			runtime.instance.as_deref(),
+			&user,
+		);
 		let xml_path =
 			std::env::temp_dir().join(format!("wingdrive-task-{}.xml", std::process::id()));
 		std::fs::write(&xml_path, scheduled_task::task_file_bytes(&task_xml))
@@ -1675,7 +1622,7 @@ async fn install_daemon_service<R: Runtime>(
 
 		// Create the scheduled task
 		let output = hide_console_window(&mut std::process::Command::new("schtasks"))
-			.args(["/Create", "/TN", scheduled_task::TASK_NAME, "/XML"])
+			.args(["/Create", "/TN", &task, "/XML"])
 			.arg(&xml_path)
 			.output()
 			.map_err(|e| format!("Failed to create scheduled task: {}", e))?;
@@ -1691,7 +1638,7 @@ async fn install_daemon_service<R: Runtime>(
 
 		// Start the task
 		let output = hide_console_window(&mut std::process::Command::new("schtasks"))
-			.args(["/Run", "/TN", scheduled_task::TASK_NAME])
+			.args(["/Run", "/TN", &task])
 			.output()
 			.map_err(|e| format!("Failed to start scheduled task: {}", e))?;
 
@@ -1720,38 +1667,29 @@ async fn install_daemon_service<R: Runtime>(
 /// Uninstall daemon service
 #[tauri::command]
 async fn uninstall_daemon_service() -> Result<(), String> {
+	let runtime = daemon_runtime_config()?;
+
 	#[cfg(target_os = "macos")]
 	{
-		let home =
-			std::env::var("HOME").map_err(|_| "Could not determine home directory".to_string())?;
-		let launch_agents = std::path::PathBuf::from(home).join("Library/LaunchAgents");
-		for name in ["com.wingdrive.daemon.plist", "com.spacedrive.daemon.plist"] {
-			let plist_path = launch_agents.join(name);
-			if plist_path.exists() {
-				let _ = std::process::Command::new("launchctl")
-					.args(["unload", plist_path.to_str().unwrap()])
-					.output();
-				std::fs::remove_file(&plist_path)
-					.map_err(|e| format!("Failed to remove plist file: {}", e))?;
-			}
+		for path in login_service::launch_agents(&launch_agents_dir()?, &runtime) {
+			remove_launch_agent(&path)?;
 		}
-
 		Ok(())
 	}
 
 	#[cfg(target_os = "linux")]
 	{
-		uninstall_systemd_services(&systemd_user_dir()?, run_systemctl)
+		uninstall_systemd_services(&systemd_user_dir()?, &runtime, run_systemctl)
 	}
 
 	#[cfg(target_os = "windows")]
 	{
-		for task in [scheduled_task::TASK_NAME, "SpacedriveDaemon"] {
+		for task in scheduled_task::task_names(runtime.instance.as_deref()) {
 			let _ = hide_console_window(&mut std::process::Command::new("schtasks"))
-				.args(["/End", "/TN", task])
+				.args(["/End", "/TN", &task])
 				.output();
 			let output = hide_console_window(&mut std::process::Command::new("schtasks"))
-				.args(["/Delete", "/TN", task, "/F"])
+				.args(["/Delete", "/TN", &task, "/F"])
 				.output()
 				.map_err(|e| format!("Failed to delete scheduled task: {}", e))?;
 			if !output.status.success() {
@@ -2151,39 +2089,13 @@ fn systemd_user_dir() -> Result<PathBuf, String> {
 	Ok(PathBuf::from(home).join(".config/systemd/user"))
 }
 
-/// Unit files of the login service, current name first, then the pre-rename one.
+/// The unit from before the rename. Only the default instance can have it.
 #[cfg(target_os = "linux")]
-const SYSTEMD_UNITS: [&str; 2] = ["wingdrive-daemon.service", "spacedrive-daemon.service"];
+const FORMER_SYSTEMD_UNIT: &str = "spacedrive-daemon.service";
 
-/// Whether `systemd_dir` holds a unit for the daemon, under either name.
-#[cfg(target_os = "linux")]
-fn systemd_service_installed(systemd_dir: &Path) -> bool {
-	SYSTEMD_UNITS
-		.iter()
-		.any(|name| systemd_dir.join(name).exists())
-}
-
-/// The user unit that runs `daemon_path` on `data_dir` at login.
-#[cfg(target_os = "linux")]
-fn systemd_unit(daemon_path: &Path, data_dir: &Path) -> String {
-	format!(
-		r#"[Unit]
-Description=WingDrive Daemon
-After=network.target
-
-[Service]
-Type=simple
-ExecStart={} --data-dir {}
-Restart=on-failure
-RestartSec=5s
-
-[Install]
-WantedBy=default.target
-"#,
-		systemd_exec_argument(daemon_path),
-		systemd_exec_argument(data_dir)
-	)
-}
+/// The LaunchAgent from before the rename. Only the default instance can have it.
+#[cfg(any(target_os = "macos", test))]
+const FORMER_LAUNCH_AGENT: &str = "com.spacedrive.daemon";
 
 /// Writes the daemon's user unit into `systemd_dir`, then enables and starts it.
 ///
@@ -2193,14 +2105,19 @@ WantedBy=default.target
 fn install_systemd_service(
 	systemd_dir: &Path,
 	daemon_path: &Path,
-	data_dir: &Path,
+	runtime: &DaemonRuntimeConfig,
 	systemctl: impl Fn(&[&str]) -> std::io::Result<std::process::Output>,
 ) -> Result<(), String> {
 	std::fs::create_dir_all(systemd_dir)
 		.map_err(|e| format!("Failed to create systemd directory: {}", e))?;
+	// The one of an earlier version ran this instance as the default one.
+	if let Some(name) = login_service::misplaced_systemd_unit(systemd_dir, runtime) {
+		remove_systemd_unit(systemd_dir, &name, &systemctl)?;
+	}
+	let unit = wing_daemon_address::systemd_unit_name(runtime.instance.as_deref());
 	std::fs::write(
-		systemd_dir.join(SYSTEMD_UNITS[0]),
-		systemd_unit(daemon_path, data_dir),
+		systemd_dir.join(&unit),
+		login_service::systemd_unit(daemon_path, runtime),
 	)
 	.map_err(|e| format!("Failed to write service file: {}", e))?;
 
@@ -2211,12 +2128,12 @@ fn install_systemd_service(
 			"Failed to reload systemd",
 		),
 		(
-			&["--user", "enable", SYSTEMD_UNITS[0]],
+			&["--user", "enable", &unit],
 			"Failed to enable service",
 			"Failed to enable service",
 		),
 		(
-			&["--user", "start", SYSTEMD_UNITS[0]],
+			&["--user", "start", &unit],
 			"Failed to start service",
 			"Failed to start daemon service",
 		),
@@ -2231,26 +2148,49 @@ fn install_systemd_service(
 	Ok(())
 }
 
-/// Stops, disables and deletes the daemon's user units under either name.
-///
-/// Stopping and disabling are best effort: a unit systemd no longer knows
-/// still has its file removed.
+/// Stops, disables and deletes the user units of this instance's daemon.
 #[cfg(target_os = "linux")]
 fn uninstall_systemd_services(
 	systemd_dir: &Path,
+	runtime: &DaemonRuntimeConfig,
 	systemctl: impl Fn(&[&str]) -> std::io::Result<std::process::Output>,
 ) -> Result<(), String> {
-	for name in SYSTEMD_UNITS {
-		let service_path = systemd_dir.join(name);
-		if service_path.exists() {
-			let _ = systemctl(&["--user", "stop", name]);
-			let _ = systemctl(&["--user", "disable", name]);
-			std::fs::remove_file(&service_path)
-				.map_err(|e| format!("Failed to remove service file: {}", e))?;
-		}
+	for name in login_service::systemd_units(systemd_dir, runtime) {
+		remove_systemd_unit(systemd_dir, &name, &systemctl)?;
 	}
 	let _ = systemctl(&["--user", "daemon-reload"]);
 	Ok(())
+}
+
+/// Stopping and disabling are best effort: a unit systemd no longer knows
+/// still has its file removed.
+#[cfg(target_os = "linux")]
+fn remove_systemd_unit(
+	systemd_dir: &Path,
+	name: &str,
+	systemctl: &impl Fn(&[&str]) -> std::io::Result<std::process::Output>,
+) -> Result<(), String> {
+	let _ = systemctl(&["--user", "stop", name]);
+	let _ = systemctl(&["--user", "disable", name]);
+	std::fs::remove_file(systemd_dir.join(name))
+		.map_err(|e| format!("Failed to remove service file: {}", e))
+}
+
+/// The folder that holds the user's LaunchAgents.
+#[cfg(target_os = "macos")]
+fn launch_agents_dir() -> Result<PathBuf, String> {
+	let home =
+		std::env::var("HOME").map_err(|_| "Could not determine home directory".to_string())?;
+	Ok(PathBuf::from(home).join("Library/LaunchAgents"))
+}
+
+#[cfg(target_os = "macos")]
+fn remove_launch_agent(path: &Path) -> Result<(), String> {
+	let _ = std::process::Command::new("launchctl")
+		.arg("unload")
+		.arg(path)
+		.output();
+	std::fs::remove_file(path).map_err(|e| format!("Failed to remove plist file: {}", e))
 }
 
 /// Polls of 100 ms while a freshly installed service starts its daemon.
@@ -2399,17 +2339,17 @@ async fn wait_for_daemon_within(
 	None
 }
 
-/// Whether the login service is running a daemon for the default instance.
+/// Whether the login service is running the daemon of the instance.
 ///
 /// The service and this app both start at login; spawning a second daemon
 /// while the service's one is still starting only fails on the library lock.
 #[cfg(target_os = "linux")]
 fn daemon_service_active(instance: Option<&str>) -> bool {
-	instance.is_none()
-		&& host_command("systemctl")
-			.args(["--user", "is-active", "--quiet", "wingdrive-daemon.service"])
-			.status()
-			.is_ok_and(|status| status.success())
+	host_command("systemctl")
+		.args(["--user", "is-active", "--quiet"])
+		.arg(wing_daemon_address::systemd_unit_name(instance))
+		.status()
+		.is_ok_and(|status| status.success())
 }
 
 #[cfg(test)]
