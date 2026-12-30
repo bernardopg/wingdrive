@@ -1,10 +1,14 @@
 # WingDrive roadmap
 
-Updated 2026-12-27. [How to pull work](PLANNING.md) · [White paper](../whitepaper/upstream-whitepaper.tex) · [To do](TODO.md) · [Task audit](AUDIT.md) · [Previous plan](https://github.com/bernardopg/wingdrive/blob/68d23d9be/.tasks/ROADMAP.md)
+Updated 2026-12-30. [How to pull work](PLANNING.md) · [White paper](../whitepaper/upstream-whitepaper.tex) · [To do](TODO.md) · [Task audit](AUDIT.md) · [Previous plan](https://github.com/bernardopg/wingdrive/blob/68d23d9be/.tasks/ROADMAP.md)
 
 A user should be able to find a file while its disk is away, see how many
 independent copies exist, reconnect the source and recover a verified copy.
 The user decides when data moves. A failed or incomplete scan must never authorize deletion.
+
+## Changes since 3.20.0
+
+The [unreleased changes](../CHANGELOG.md#unreleased) cover library access, interrupted jobs, disk identity, indexing, source imports and verified copies. A merge does not establish a release or a physical device test. S08 still needs the Android transfer matrix. S10 tracks manager recovery and the release condition on peer catch-up. S11 tracks replacement disks, slow library copies and the Windows checks. S19 keeps the original laptop benchmark and classifier decision open.
 
 ## Decisions for the next release cycles
 

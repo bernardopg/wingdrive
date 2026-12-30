@@ -46,6 +46,10 @@ Cópias, substituições, movimentações, renomeações, envios à lixeira e no
 - **Exclusão segura** recusa sistemas de arquivos copy-on-write (btrfs, ZFS, APFS, ReFS, bcachefs), nos quais não é possível garantir a sobrescrita no mesmo local.
 - **Montagens do sistema** nunca são ejetadas.
 
+## Cópias interrompidas
+
+Nas versões posteriores à 3.20.0, pause uma transferência para continuar depois. Cancele para interromper o arquivo atual. Ao substituir um arquivo na nuvem, mantenha os dois dispositivos conectados até a conclusão. Se o resultado final não chegar, confira o destino antes de apagar o original. Um arquivo temporário não conta como cópia independente.
+
 ## Tarefas
 
 Operações longas são executadas como **tarefas** que informam o progresso, podem ser pausadas e canceladas e continuam após uma reinicialização. Acompanhe-as no gerenciador de tarefas ou com `wing job monitor`.

@@ -46,6 +46,10 @@ Copy, overwrite, move, rename, trash and new folders, files and links are journa
 - **Secure delete** refuses copy-on-write filesystems (btrfs, ZFS, APFS, ReFS, bcachefs), where overwriting in place can't be guaranteed.
 - **System mounts** are never ejected.
 
+## Interrupted copies
+
+In builds after 3.20.0, pause a transfer to continue it later. Cancel it to stop the current file. If you replace a cloud file, keep both devices connected until the job ends. If the final report is missing, check the destination before deleting the original. A temporary file does not count as an independent copy.
+
 ## Jobs
 
 Long operations run as **jobs** that report progress, can be paused and cancelled, and resume after a restart. Watch them in the job manager or with `wing job monitor`.

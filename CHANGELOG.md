@@ -5,11 +5,14 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ## Unreleased
 
-The Media view shows only what belongs to the open folder, and every folder opens where you expect it.
+Choose which libraries each paired device can use, protect a file on a second disk and resume interrupted transfers. Before updating a shared library, read the migration notes below.
 
-### Security
+### Added
 
-- WingDrive refuses a message from a paired device that is larger than any valid one, before it reserves memory for it. A faulty or hostile device could make it reserve 4 GiB with four bytes (#850).
+- Choose which libraries a paired device may view or edit on desktop, web and mobile. After upgrading, choose the computer or phone that manages access and confirm its code on the other devices (#857, #878, #881).
+- Preview a second copy on another disk. WingDrive verifies the bytes and updates the index before it counts the new copy (#860).
+- Check which disk holds each copy and review the affected locations before accepting a replacement disk (#871, #888).
+- Choose which video previews and proxies to generate. If a hardware encoder fails its test, WingDrive can use the software encoder (#886).
 
 ### Changed
 
@@ -41,6 +44,29 @@ The Media view shows only what belongs to the open folder, and every folder open
 - Changing a location from names only to content now hashes the files that were already there, and its first scan follows the rules of the library (#853).
 - A file that was deleted and created again on one device no longer stops the sync of the others (#853).
 - Tag, location and favorite filters work in folders outside the index, and views and searches sort by type (#853).
+- Resetting a named instance affects only its own data. The CLI shows the folder before deleting it, and relative paths start in your current directory (#858).
+- Moving files into a new folder keeps their tags. Editing a file makes WingDrive check its contents again before counting copies (#872, #887).
+- A full sync includes deleted entries and reports what could not be sent. Devices with the same name or folder path no longer share one listing (#862, #873, #882).
+- A source keeps your place while new items arrive. Removing a parent link clears it, and the count matches the list (#861, #874).
+- A paused job keeps its place and cancelling stops the transfer. If the app misses the result, it asks you to check the files (#859, #885).
+- A cloud copy keeps files with matching names and restores the previous item after an interrupted replacement. Moving to a newly mounted disk also works when a rename cannot cross disks (#870, #879, #884).
+- A reset leaves libraries in use alone. Starting without a library disk no longer creates an empty library in its place (#863).
+
+### Performance
+
+- Search stays responsive while you import a source, and you can see the progress of the first import (#861).
+- A quiet library stops recalculating statistics and small changes in free space send fewer updates (#863, #880).
+
+### Security
+
+- WingDrive refuses a message from a paired device that is larger than any valid one, before it reserves memory for it. A faulty or hostile device could make it reserve 4 GiB with four bytes (#850).
+- A copy in progress stays out of the index. On Linux and macOS the temporary file is private while WingDrive streams the data (#883).
+- Linux builds use updated D-Bus dependencies (#877).
+
+### Internal
+
+- The source screening comparison documents the available options. Automatic quarantine still needs a classifier (#875, #876).
+- Updated build actions, Rust dependencies and the web and desktop packages (#864, #865, #866, #867, #868, #869).
 
 ## 3.20.0 — 2026-12-28
 
