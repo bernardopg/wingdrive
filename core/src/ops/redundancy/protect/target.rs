@@ -281,7 +281,8 @@ impl Target {
 			root: root.into(),
 			location: Uuid::nil(),
 			rules: RuleToggles::default(),
-			volume_id: 1,
+			// The volume on `disk-b` in the index of the plan tests.
+			volume_id: 2,
 			mount_point: root.into(),
 			disk: "v2:sdisk-b".into(),
 			anchor: None,
