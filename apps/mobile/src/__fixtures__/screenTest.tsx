@@ -178,7 +178,7 @@ mock.module("react-native", () => ({
 	Linking: { openURL, openSettings },
 	PermissionsAndroid: { request: permission, PERMISSIONS: { POST_NOTIFICATIONS: "android.permission.POST_NOTIFICATIONS" } },
 	KeyboardAvoidingView: View,
-	Keyboard: { addListener: () => ({ remove: () => {} }) },
+	Keyboard: { addListener: () => ({ remove: () => {} }), dismiss: () => {} },
 	Modal: ({ visible = true, children }: NativeProps & { visible?: boolean }) =>
 		visible ? <div role="dialog">{children}</div> : null,
 	Alert: { alert },
@@ -260,10 +260,10 @@ mock.module("@callstack/liquid-glass", () => ({ isLiquidGlassSupported: false, L
 mock.module("@react-native-community/slider", () => ({ default: () => null }));
 mock.module("@dev-plugins/react-query", () => ({ useReactQueryDevTools: () => {} }));
 const iconNames = [
-	"ArrowLeft", "ArrowSquareOut", "ArrowsClockwise", "ArrowsLeftRight", "CaretDown", "CaretRight", "CheckCircle", "Clock", "Copy",
+	"ArrowLeft", "ArrowSquareOut", "ArrowsClockwise", "ArrowsLeftRight", "CaretDown", "CaretRight", "Check", "CheckCircle", "CheckSquare", "CircleIcon", "Clock", "Copy",
 	"Desktop", "DeviceMobile", "DotsThreeVertical", "FolderOpen", "FolderPlus", "Folders", "FunnelSimple", "HardDrive", "HardDrives", "Heart",
-	"Info", "Laptop", "LinkBreak", "List", "MagnifyingGlass", "MapPin", "MinusCircle", "PaperPlaneTilt", "PencilSimple",
-	"ShareNetwork", "Tag", "Trash", "Warning", "WarningOctagon", "X",
+	"Info", "Laptop", "LinkBreak", "List", "MagnifyingGlass", "MapPin", "MinusCircle", "PaperPlaneTilt", "PencilSimple", "RadioButton",
+	"ShareNetwork", "Square", "Tag", "Trash", "Warning", "WarningOctagon", "X",
 ];
 mock.module("phosphor-react-native", () => ({
 	...Object.fromEntries(iconNames.map((name) => [name, () => null])),

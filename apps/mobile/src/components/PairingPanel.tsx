@@ -5,7 +5,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CameraView, useCameraPermissions } from "./PairingCamera";
 import QRCode from "react-native-qrcode-svg";
 import Clipboard from "@react-native-clipboard/clipboard";
+import { useQueryClient } from "@tanstack/react-query";
 import { useCoreAction, useCoreQuery } from "../client";
+import { useAccessStore } from "../stores/access";
+import { refreshAccess } from "./access/useAccess";
 import { useTranslation } from "react-i18next";
 import { describePairingProblem, joinSessionState, manualPairingInput, scannedPairingInput } from "./pairingLogic";
 import { useColors } from "../theme/AppTheme";
@@ -137,6 +140,19 @@ export function PairingPanel({
     // handleClose changes every render (status polls each second); the timer starts once per completion.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isCompleted]);
+
+  // Pairing gives no access, so the next question is what the new device may see. `AccessGate`
+  // asks it, in turn with an offer of files that may come at the same moment.
+  const queryClient = useQueryClient();
+  const pairedId =
+    joinPairing.data?.paired_device_id ??
+    (currentSession?.state === "Completed" ? currentSession.remote_device_id : undefined);
+  useEffect(() => {
+    if (!isOpen || !pairedId) return;
+    Keyboard.dismiss();
+    useAccessStore.getState().ask([pairedId]);
+    void refreshAccess(queryClient);
+  }, [isOpen, pairedId, queryClient]);
 
   if (!isOpen) return null;
 

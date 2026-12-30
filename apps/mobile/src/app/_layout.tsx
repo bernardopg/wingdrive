@@ -3,6 +3,7 @@ import { Stack } from 'expo-router';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { WingDriveProvider } from '../client';
+import { AccessGate } from '../components/access/AccessGate';
 import { JobAlerts } from '../components/JobAlerts';
 import { WingdropGate } from '../components/wingdrop/WingdropGate';
 import { AppResetContext } from '../contexts';
@@ -28,6 +29,7 @@ export default function RootLayout() {
               <CoreTheme />
               <Screens />
               <WingdropGate />
+              <AccessGate />
               <JobAlerts />
             </WingDriveProvider>
           </AppResetContext.Provider>
