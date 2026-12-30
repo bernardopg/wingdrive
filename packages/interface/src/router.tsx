@@ -10,6 +10,7 @@ import {RedundancyDashboard} from './routes/redundancy';
 import {TrashView} from './routes/trash';
 import {AtRiskFiles} from './routes/redundancy/at-risk';
 import {CompareVolumes} from './routes/redundancy/compare';
+import {ProtectFiles} from './routes/redundancy/protect';
 import {LibrarySearch} from './routes/search';
 import {SourcesHome} from './routes/sources';
 import {AdaptersScreen} from './routes/sources/Adapters';
@@ -112,6 +113,10 @@ export const explorerRoutes = [
 					{
 						path: 'compare',
 						element: <CompareVolumes />
+					},
+					{
+						path: 'protect',
+						element: <ProtectFiles />
 					}
 				]
 			},

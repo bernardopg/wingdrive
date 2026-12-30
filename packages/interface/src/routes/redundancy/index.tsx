@@ -13,7 +13,7 @@ import { TopBarPortal, TopBarItem } from "../../TopBar";
 import { useLibraryQuery } from "../../contexts/WingDriveContext";
 import { RedundancyVolumeBar } from "./components/RedundancyVolumeBar";
 import { useTranslation } from "../../i18n";
-import { formatBytes, STATUSES, statusUrl, volumesOnSameDisk } from "./status";
+import { formatBytes, protectLink, STATUSES, statusUrl, volumesOnSameDisk } from "./status";
 
 export function RedundancyDashboard() {
 	const { t } = useTranslation("navigation");
@@ -199,7 +199,13 @@ export function RedundancyDashboard() {
 					</div>
 
 					{/* Quick Actions */}
-					<div className="flex gap-2">
+					<div className="flex flex-wrap gap-2">
+						<button
+							onClick={() => navigate(protectLink({}).to)}
+							className="rounded-lg border border-accent bg-accent px-4 py-2 text-sm text-accent-ink hover:brightness-110"
+						>
+							{t("redundancy.protect.open")}
+						</button>
 						<button
 							onClick={() => navigate("/redundancy/compare")}
 							className="rounded-lg border border-app-line bg-app-box/50 px-4 py-2 text-sm text-ink transition-colors hover:bg-app-hover"

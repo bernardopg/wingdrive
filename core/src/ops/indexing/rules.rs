@@ -630,14 +630,18 @@ pub static NEVER_INDEX: Lazy<SystemIndexerRule> = Lazy::new(|| SystemIndexerRule
 
 /// Undo stashes (`.wing-undo-<job>/`, `ops::files::journal`) hold the files an overwrite or a
 /// trash replaced until undo restores them. They are WingDrive's own data, never the user's, so
-/// no scan lists them, whatever the toggles.
+/// no scan lists them, whatever the toggles. The same goes for a second copy that is not verified
+/// yet (`ops::redundancy::protect`): in the index it would count as a copy.
 pub static NO_UNDO_STASHES: Lazy<SystemIndexerRule> = Lazy::new(|| SystemIndexerRule {
 	name: "No undo stashes",
 	default: true,
-	rules: vec![RulePerKind::new_reject_files_by_globs_str([format!(
-		"**/{}*",
-		crate::ops::files::journal::STASH_PREFIX
-	)])
+	rules: vec![RulePerKind::new_reject_files_by_globs_str(
+		[
+			crate::ops::files::journal::STASH_PREFIX,
+			crate::ops::redundancy::protect::PARTIAL_PREFIX,
+		]
+		.map(|prefix| format!("**/{prefix}*")),
+	)
 	.expect("valid")],
 });
 

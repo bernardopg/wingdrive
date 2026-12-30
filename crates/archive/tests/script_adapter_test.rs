@@ -829,3 +829,71 @@ async fn search_orders_hits_best_match_first() {
 	assert_eq!(hits[0].external_id, "garden", "{hits:?}");
 	assert!(hits[0].score >= hits[1].score);
 }
+
+/// Collects what goes to the log.
+#[derive(Clone, Default)]
+struct Log(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+	fn write(&mut self, text: &[u8]) -> std::io::Result<usize> {
+		self.0.lock().unwrap().extend_from_slice(text);
+		Ok(text.len())
+	}
+
+	fn flush(&mut self) -> std::io::Result<()> {
+		Ok(())
+	}
+}
+
+/// A line that is no operation holds what the service sent. The log says how long it is and
+/// where it breaks, and none of its text.
+#[tokio::test]
+async fn lines_that_are_no_operations_do_not_reach_the_log() {
+	const PRIVATE: &str = "my-diary-7731";
+	let lines = [
+		format!("{PRIVATE} is not JSON"),
+		format!("{{\"upsert\": \"note\", \"external_id\": \"{PRIVATE}"),
+		format!("{{\"upsert\": \"note\"}} {PRIVATE}"),
+		format!("{{\"{PRIVATE}\": \"{PRIVATE}\"}}"),
+		format!("[\"{PRIVATE}\"]"),
+		format!("\"{PRIVATE}\""),
+		format!("{{\"upsert\": [\"{PRIVATE}\"]}}"),
+	];
+	for line in &lines {
+		let error = wing_archive::adapter::script::SyncOperation::parse_line(line)
+			.unwrap_err()
+			.to_string();
+		assert!(!error.contains(PRIVATE), "{error}");
+	}
+
+	let root = tempfile::tempdir().unwrap();
+	let adapter = root.path().join("diary");
+	std::fs::create_dir(&adapter).unwrap();
+	write_adapter(&adapter);
+	let print = format!("print({:?})", lines.join("\n"));
+	std::fs::write(adapter.join("sync.py"), print).unwrap();
+	let adapter = ScriptAdapter::from_dir(&adapter).unwrap();
+	let sources = wing_archive::source::SourceManager::new(root.path().join("sources"));
+	sources.create("diary", adapter.schema()).await.unwrap();
+	let db = sources.open("diary").await.unwrap();
+
+	let log = Log::default();
+	let subscriber = tracing_subscriber::fmt()
+		.with_max_level(tracing::Level::TRACE)
+		.with_ansi(false)
+		.with_writer({
+			let log = log.clone();
+			move || log.clone()
+		})
+		.finish();
+	let guard = tracing::subscriber::set_default(subscriber);
+	let report = adapter.sync(&db, &serde_json::json!({})).await.unwrap();
+	drop(guard);
+	assert_eq!(report.error, None);
+	let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+	assert!(!log.contains(PRIVATE), "{log}");
+	assert_eq!(log.matches("is no operation").count(), lines.len(), "{log}");
+	assert!(log.contains(&format!("length={}", lines[0].len())), "{log}");
+	assert!(log.contains("a syntax error at column 1"), "{log}");
+	assert!(log.contains("it ends too early at column"), "{log}");
+}

@@ -7,9 +7,25 @@ use sqlx::sqlite::SqliteConnectOptions;
 
 use crate::db::SourceDb;
 use crate::error::{Error, Result};
-use crate::schema::codegen::{generate_ddl, search_ddl};
+use crate::network_folder::is_network_folder;
+use crate::schema::codegen::{generate_ddl, screening_ddl, search_ddl};
 use crate::schema::migration::{diff_schemas, MigrationResult};
 use crate::schema::DataTypeSchema;
+use crate::writer::set_journal;
+
+/// How long a deletion waits for programs that still hold a file of the source.
+const IN_USE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Whether a folder was not deleted only because somebody uses it.
+fn is_in_use(error: &std::io::Error) -> bool {
+	if cfg!(windows) {
+		// Access denied, sharing violation, lock violation and a folder that is not empty.
+		matches!(error.raw_os_error(), Some(5 | 32 | 33 | 145))
+	} else {
+		// Files can be deleted while they are open, but a new one keeps its folder.
+		error.kind() == std::io::ErrorKind::DirectoryNotEmpty
+	}
+}
 
 /// Manages source folders on disk.
 pub struct SourceManager {
@@ -55,6 +71,8 @@ impl SourceManager {
 		std::fs::create_dir_all(&source_dir)?;
 
 		let pool = self.connect(&source_dir, "rwc").await?;
+		// Now, while nobody else reads it: later the change may have to wait.
+		set_journal(&pool, !is_network_folder(&source_dir)).await?;
 
 		// Apply DDL
 		let ddl = generate_ddl(schema);
@@ -82,8 +100,17 @@ impl SourceManager {
 		Ok(())
 	}
 
-	/// Open a source database.
+	/// Open a source database, after bringing it to what this version needs.
 	pub async fn open(&self, source_id: &str) -> Result<SourceDb> {
+		let db = self.open_as_stored(source_id).await?;
+		db.ensure_system_columns().await?;
+		self.refresh_indexes(source_id, &db, db.schema()).await?;
+
+		Ok(db)
+	}
+
+	/// Open a source database without upgrading it, for a question that every version answers.
+	async fn open_as_stored(&self, source_id: &str) -> Result<SourceDb> {
 		let source_dir = self.source_dir(source_id)?;
 		if !source_dir.exists() {
 			return Err(Error::SourceNotFound(source_id.to_string()));
@@ -100,12 +127,16 @@ impl SourceManager {
 			Some((toml_str,)) => crate::schema::parser::parse(&toml_str)?,
 			None => return Err(Error::Other("source missing schema metadata".to_string())),
 		};
+		Ok(SourceDb::new(pool, schema))
+	}
 
-		let db = SourceDb::new(pool, schema);
-		db.ensure_system_columns().await?;
-		self.refresh_indexes(source_id, &db, db.schema()).await?;
-
-		Ok(db)
+	/// The items a source holds, see [`SourceDb::item_count`]. Does not upgrade the source, which
+	/// could keep a library with large sources from opening.
+	pub(crate) async fn item_count(&self, source_id: &str) -> Result<i64> {
+		let db = self.open_as_stored(source_id).await?;
+		let count = db.item_count().await;
+		db.close().await;
+		count
 	}
 
 	/// Open a source database with migration check.
@@ -137,10 +168,12 @@ impl SourceManager {
 					// Regenerate full DDL — SQLite doesn't support CREATE TABLE IF NOT EXISTS
 					// for adding new tables, so we run the full DDL and let it no-op for existing tables
 					// The search indexes are left out: created here they would be empty, and
-					// look complete to the check below.
-					let search = search_ddl(current_schema);
+					// look complete to the check below. The screening ones need a column that is
+					// added below to sources that lack it.
+					let mut later = search_ddl(current_schema);
+					later.extend(screening_ddl(current_schema).into_iter().map(|o| o.sql));
 					let ddl = generate_ddl(current_schema);
-					for sql in ddl.iter().filter(|sql| !search.contains(sql)) {
+					for sql in ddl.iter().filter(|sql| !later.contains(sql)) {
 						sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
 							.execute(&pool)
 							.await?;
@@ -205,10 +238,25 @@ impl SourceManager {
 	}
 
 	/// Delete a source folder. One that is already gone counts as deleted.
+	///
+	/// A query that just read the source, or an adapter that was just killed, may still hold a
+	/// file of it for a moment, so a folder that is in use is tried again for a few seconds.
 	pub async fn delete(&self, source_id: &str) -> Result<()> {
-		match tokio::fs::remove_dir_all(self.source_dir(source_id)?).await {
-			Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
-			_ => Ok(()),
+		let folder = self.source_dir(source_id)?;
+		let give_up = tokio::time::Instant::now() + IN_USE_TIMEOUT;
+		loop {
+			let error = match tokio::fs::remove_dir_all(&folder).await {
+				Ok(()) => return Ok(()),
+				Err(e) => e,
+			};
+			let gone = error.kind() == std::io::ErrorKind::NotFound;
+			if gone && !tokio::fs::try_exists(&folder).await? {
+				return Ok(());
+			}
+			if !(gone || is_in_use(&error)) || tokio::time::Instant::now() >= give_up {
+				return Err(error.into());
+			}
+			tokio::time::sleep(std::time::Duration::from_millis(50)).await;
 		}
 	}
 

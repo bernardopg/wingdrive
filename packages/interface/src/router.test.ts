@@ -19,8 +19,8 @@ const CALLS: Record<string, number> = {
 const OWN_WINDOW = [/^\/settings\/\w+$/, /^\/wingdrop$/];
 
 /**
- * Arguments that are not a literal. A function that builds an address has it in a `return`, which
- * the test reads as well; a variable passes on an address that was built elsewhere.
+ * Arguments that are not a literal. A function that builds an address has it in a `return` or a `to:`,
+ * which the test reads as well; a variable passes on an address that was built elsewhere.
  */
 const BUILT_ELSEWHERE = [
 	/^targetToUrl\(/,
@@ -28,35 +28,56 @@ const BUILT_ELSEWHERE = [
 	/^statusUrl\(/,
 	/^sourceItemLink\(/,
 	/^legacyWingbotPath\(/,
+	/^protectLink\(/,
+	/^link\.to$/,
 	/^item\.path$/,
 	/^historyStack\[newIndex\]$/,
 	/^(to|url|path|route|newTabRoute)$/
 ];
 
-/** Files whose `return` or `path:` is a path on the disk, not an address. */
+/** Files whose `return` is a path on the disk, not an address. */
 const DISK_PATHS = ['routes/explorer/components/pathInput.ts'];
+
+/** Position after the bracket or quote that closes the one at `open`. */
+function closing(source: string, open: number): number {
+	const quote = source[open]!;
+	const isText = `'"\``.includes(quote);
+	for (let at = open + 1; at < source.length; at++) {
+		const char = source[at]!;
+		if (isText) {
+			if (char === '\\') at++;
+			else if (char === quote) return at + 1;
+			else if (quote === '`' && char === '$' && source[at + 1] === '{') at = closing(source, at + 1) - 1;
+		} else if (`'"\`([{`.includes(char)) at = closing(source, at) - 1;
+		else if (')]}'.includes(char)) return at + 1;
+	}
+	return source.length;
+}
 
 /** The text of each argument of the call whose `(` is at `open`. */
 function argumentsAt(source: string, open: number): string[] {
+	const end = closing(source, open) - 1;
 	const found: string[] = [];
-	let depth = 0;
-	let quote = '';
 	let start = open + 1;
-	for (let at = open; at < source.length; at++) {
-		const char = source[at]!;
-		if (quote) {
-			if (char === '\\') at++;
-			else if (char === quote) quote = '';
-		} else if (`'"\``.includes(char)) quote = char;
-		else if ('([{'.includes(char)) depth++;
-		else if (')]}'.includes(char)) {
-			if (--depth === 0) return [...found, source.slice(start, at).trim()];
-		} else if (char === ',' && depth === 1) {
+	for (let at = start; at < end; at++) {
+		if (`'"\`([{`.includes(source[at]!)) at = closing(source, at) - 1;
+		else if (source[at] === ',') {
 			found.push(source.slice(start, at).trim());
 			start = at + 1;
 		}
 	}
-	return found;
+	return [...found, source.slice(start, end).trim()];
+}
+
+/** The address in a text or template, or null for any other expression. */
+function addressIn(target: string): string | null {
+	if (!/^["'`]/.test(target) || closing(target, 0) !== target.length) return null;
+	const text = target.slice(1, -1);
+	const value = target[0] === '`' ? text.indexOf('${') : -1;
+	if (value < 0) return text;
+	const before = text.slice(0, value);
+	// Any value stands for a part of the path. Behind the path only a query can follow.
+	return before.endsWith('/') ? before + 'x' + addressIn('`' + text.slice(closing(text, value + 1)) + '`')! : before;
 }
 
 /** Every expression in `source` that says where to go. */
@@ -65,7 +86,10 @@ function targets(source: string): string[] {
 		.filter(([, name]) => Object.hasOwn(CALLS, name!))
 		.map((call) => argumentsAt(source, call.index + call[0].length - 1)[CALLS[call[1]!]!]);
 	const attributes = [...source.matchAll(/\sto=(?:("[^"]*")|\{([^}]*)\})/g)].map((match) => match[1] ?? match[2]!);
-	const built = [...source.matchAll(/(?:\breturn|\bpath:)\s*(["'`])(\/.*?)\1/g)].map((match) => match[1] + match[2]! + match[1]);
+	const built = [...source.matchAll(/(?:\breturn|\b(?:path|to):)\s*(?=["'`]\/)/g)].map((match) => {
+		const start = match.index + match[0].length;
+		return source.slice(start, closing(source, start));
+	});
 	return [...calls, ...attributes, ...built].filter((target): target is string => !!target);
 }
 
@@ -73,11 +97,10 @@ function targets(source: string): string[] {
 function broken(source: string): string[] {
 	return targets(source).filter((target) => {
 		if (/^-?\d+$/.test(target) || BUILT_ELSEWHERE.some((known) => known.test(target))) return false;
-		const literal = /^(["'`])(.*)\1$/s.exec(target)?.[2];
-		if (literal === undefined) return true;
+		const literal = addressIn(target);
+		if (literal === null) return true;
 		if (/^https?:/.test(literal)) return false;
-		// Any value stands for the parts that are filled in at run time.
-		const address = new URL(literal.replace(/\$\{[^}]*\}+/g, 'x'), 'http://app');
+		const address = new URL(literal, 'http://app');
 		return !OWN_WINDOW.some((page) => page.test(address.pathname)) && !matchRoutes(explorerRoutes, address);
 	});
 }
@@ -101,6 +124,7 @@ test('finds an address without a page in each way to go somewhere', () => {
 	expect(broken(`createTab(t('a', {b: 1}), "/sync")`)).toEqual([`"/sync"`]);
 	expect(broken('<Link to="/sync">')).toEqual(['"/sync"']);
 	expect(broken('return `/sync/${id}`;')).toEqual(['`/sync/${id}`']);
+	expect(broken('return {to: `/sync${query && `?${query}`}`, state};')).toEqual(['`/sync${query && `?${query}`}`']);
 	expect(broken('navigate(somewhere)')).toEqual(['somewhere']);
 	expect(broken("navigate(-1); navigate('/tag/' + id); navigate(`/tag/${tag.id}?a=${b({})}`)")).toEqual(["'/tag/' + id"]);
 });

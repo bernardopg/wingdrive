@@ -82,6 +82,7 @@
 		"movingCount_one": "Movendo {{count}} item",
 		"movingCount_other": "Movendo {{count}} itens",
 		"durationMinutesOnly": "{{minutes}}min",
+		"protectingFiles": "Copiando para outro disco",
 		"wingdropSend": "Enviando com Wingdrop",
 		"wingdropSending": "Enviando {{file}} para {{name}}",
 		"waiting": "Aguardando"
@@ -98,6 +99,10 @@
 		"updated": "Última atualização: {{when}}",
 		"itemCount_one": "{{formattedCount}} item",
 		"itemCount_other": "{{formattedCount}} itens",
+		"importing": "Importando…",
+		"importingCount_one": "Importando: {{formattedCount}} item até agora",
+		"importingCount_other": "Importando: {{formattedCount}} itens até agora",
+		"checking": "Verificando itens: {{done}} de {{total}}",
 		"syncing": "Sincronizando",
 		"error": "Erro",
 		"idle": "Em espera"
@@ -153,6 +158,7 @@
 			"daemon": "Daemon",
 			"redundancy": "Redundância",
 			"compare": "Comparar volumes",
+			"protect": "Segundas cópias",
 			"trash": "Lixeira",
 			"wingbot": "Wingbot"
 		}

@@ -69,6 +69,7 @@ export function notificationSettings(
 const CATEGORY_BY_JOB: Record<string, NotificationCategory> = {
 	file_copy: 'transfers',
 	move_files: 'transfers',
+	redundancy_protect: 'transfers',
 	delete_files: 'deletions',
 	archive_compress: 'archives',
 	archive_extract: 'archives',

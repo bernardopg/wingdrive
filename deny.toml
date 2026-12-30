@@ -17,7 +17,6 @@ all-features = false
 unmaintained = "workspace"
 ignore = [
 	"RUSTSEC-2026-0344", # ruzstd via wasmer-compiler, see .cargo/audit.toml
-	"RUSTSEC-2026-0724", # zbus 5 via the keyring and single-instance crates, see .cargo/audit.toml
 ]
 
 [sources]
