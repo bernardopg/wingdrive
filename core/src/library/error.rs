@@ -19,6 +19,12 @@ pub enum LibraryError {
 	#[error("Not a valid library directory: {0}")]
 	NotALibrary(PathBuf),
 
+	/// A library folder that has nothing in it, or a link to nowhere
+	#[error(
+		"The library folder {0} is empty. If it belongs to a disk that is not connected, connect it"
+	)]
+	EmptyFolder(PathBuf),
+
 	/// Library not found
 	#[error("Library not found: {0}")]
 	NotFound(String),

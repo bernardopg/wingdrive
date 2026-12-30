@@ -1467,11 +1467,63 @@ async fn a_reset_deletes_nothing_while_a_daemon_uses_the_folder() {
 
 	// One of version 3.20 or earlier has no lock on the folder, but one on every open library.
 	let open = LibraryLock::acquire(&library).unwrap();
+	let owner = LibraryLock::read_lock_info(&library).unwrap().unwrap();
+	let device = serde_json::json!({ "id": owner.device_id });
+	write(&folder.join("device.json"), &device.to_string());
 	refused("stop");
 	drop(open);
 	let args = ["stop", "--reset"];
 	assert_success(&wing_in(base.path(), base.path(), Some(&instance), &args));
 	assert!(!library.exists());
+}
+
+/// The libraries folder can be shared with a daemon on another computer or in a container, and a
+/// library can be on a disk that is not there.
+#[test]
+fn a_reset_leaves_what_others_use_and_goes_on_after_what_it_cannot_delete() {
+	let base = test_tempdir();
+	let libraries = base.path().join("libraries");
+	let library = |name: &str| libraries.join(name).with_extension("winglibrary");
+	for name in ["Free", "Used"] {
+		write(&library(name).join("library.db"), "keep");
+	}
+	std::os::unix::fs::symlink(base.path().join("nowhere"), library("Away")).unwrap();
+	// Another daemon than the one that these settings are of.
+	let device = serde_json::json!({ "id": uuid::Uuid::new_v4() });
+	write(&base.path().join("device.json"), &device.to_string());
+	let owner = wing_core::library::LibraryLock::acquire(&library("Used")).unwrap();
+	let reset = || wing_in(base.path(), base.path(), None, &["stop", "--reset"]);
+
+	let text = assert_success(&reset());
+	assert!(
+		text.contains("Kept, because another WingDrive has them open: Used"),
+		"{text}"
+	);
+	assert_kept(&[library("Used").join("library.db")]);
+	assert!(!library("Free").exists());
+	assert!(
+		library("Away").symlink_metadata().is_err(),
+		"the link stays"
+	);
+	assert!(!base.path().join("device.json").exists());
+
+	// No file can be written where a folder is, so nobody gets this lock.
+	write(&library("Stuck").join(".winglibrary.lock/x"), "keep");
+	write(&base.path().join("wingdrive.json"), "gone");
+	let out = reset();
+	let error = assert_failure(&out);
+	assert!(error.contains("The reset is not complete"), "{error}");
+	assert!(
+		error.contains(library("Stuck").to_str().unwrap()),
+		"{error}"
+	);
+	assert!(String::from_utf8_lossy(&out.stdout).contains("has them open: Used"));
+	assert!(!base.path().join("wingdrive.json").exists());
+
+	fs::remove_dir_all(library("Stuck")).unwrap();
+	drop(owner);
+	assert_success(&reset());
+	assert!(!libraries.exists());
 }
 
 /// Paths mean the folder of the shell. The daemon runs in another one, and it used to look there.

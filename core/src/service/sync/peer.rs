@@ -2381,17 +2381,8 @@ impl PeerSync {
 		// Event-driven dependency resolution: check if any updates were waiting for THIS UUID
 		self.resolve_waiting(change.record_uuid).await;
 
-		// A deletion leaves nothing to fetch: tell the UI the record is gone.
 		if crate::infra::sync::is_deletion_state(&change.data) {
-			if change.model_type == "entry" {
-				use crate::domain::{resource::EventEmitter, File};
-				File::emit_deleted(change.record_uuid, &self.event_bus);
-			} else {
-				self.event_bus.emit(Event::ResourceDeleted {
-					resource_type: change.model_type.clone(),
-					resource_id: change.record_uuid,
-				});
-			}
+			self.report_deleted(&change.model_type, &[change.record_uuid]);
 		}
 		// Emit resource event for UI reactivity using ResourceManager
 		// This ensures proper resource format (Location, etc.) instead of raw DB model
@@ -3430,6 +3421,32 @@ impl PeerSync {
 		});
 
 		Ok(())
+	}
+
+	/// Tells the clients and the statistics that records are gone, which leaves nothing
+	/// to fetch. The first backfill reports everything at once when it ends.
+	pub(super) fn report_deleted(&self, model_type: &str, records: &[Uuid]) {
+		// One event for each would push out what others still have to read.
+		const MANY: usize = 100;
+
+		if crate::infra::sync::is_in_backfill() {
+			return;
+		}
+		if records.len() > MANY {
+			self.event_bus.emit(Event::Refresh);
+			return;
+		}
+		for record in records {
+			if model_type == "entry" {
+				use crate::domain::{resource::EventEmitter, File};
+				File::emit_deleted(*record, &self.event_bus);
+			} else {
+				self.event_bus.emit(Event::ResourceDeleted {
+					resource_type: model_type.to_string(),
+					resource_id: *record,
+				});
+			}
+		}
 	}
 
 	/// Get the event bus

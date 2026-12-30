@@ -264,6 +264,7 @@ non_linux_lib_tests=(
 	# Replaces a file that was open a moment before, which each platform does in its own way.
 	infra::job::logger::tests
 	library::folder::tests
+	library::manager::
 	recipe::
 )
 

@@ -4,6 +4,7 @@ use super::input::DeleteTagInput;
 use super::output::DeleteTagOutput;
 use crate::{
 	context::CoreContext,
+	domain::{resource::EventEmitter, Tag},
 	infra::action::{error::ActionError, LibraryAction},
 	infra::db::entities::{entry, tag, user_metadata, user_metadata_tag},
 	infra::sync::ChangeType,
@@ -118,13 +119,8 @@ impl LibraryAction for DeleteTagAction {
 		let resource_manager =
 			crate::domain::ResourceManager::new(Arc::new(conn.clone()), _context.events.clone());
 
-		// Emit "tag" event so sidebar refreshes
-		if let Err(e) = resource_manager
-			.emit_resource_events("tag", vec![self.input.tag_id])
-			.await
-		{
-			tracing::warn!("Failed to emit tag resource event after deletion: {}", e);
-		}
+		// The sidebar and the statistics. `ResourceManager` only reports records that exist.
+		Tag::emit_deleted(self.input.tag_id, &_context.events);
 
 		// Emit "file" events so explorer grid updates (removes tag dots)
 		if !affected_entry_uuids.is_empty() {

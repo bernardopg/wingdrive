@@ -211,6 +211,7 @@ impl Core {
 		// Every protected library is locked at this point. A crash or a kill can
 		// have left readable copies that locking would have removed.
 		library::remove_plain_copies(&library::protected_cache_root(&data_dir)).await;
+		library::note::clean_up(&data_dir).await;
 
 		// Auto-load all libraries with context for job manager initialization
 		info!("Loading existing libraries...");
@@ -248,7 +249,7 @@ impl Core {
 		} else if loaded_libraries.is_empty() {
 			error!(
 				"Found {} library directories but none loaded successfully. \
-				 One that another process uses opens when that process ends. \
+				 One that another process uses, or whose disk is not there, opens later by itself. \
 				 Check logs and frontend notifications for specific load errors.",
 				library_dir_count
 			);
