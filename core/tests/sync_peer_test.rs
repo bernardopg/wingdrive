@@ -1441,10 +1441,13 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 		limit: 0,
 		cursor: None,
 	})?;
-	assert!(stream_exchange(&handler, node, Some(&failing))
-		.await
-		.0
-		.is_none());
+	// A request that fails gets the reason.
+	let (reply, _) = stream_exchange(&handler, node, Some(&failing)).await;
+	let reply = serde_json::from_slice(&reply.ok_or_else(|| anyhow!("no reply"))?)?;
+	assert!(
+		matches!(&reply, SyncMessage::Error { message, .. } if message.contains("limit")),
+		"{reply:?}"
+	);
 	Ok(())
 }
 
