@@ -41,8 +41,10 @@
 //! let device_id = get_current_device_id();
 //! ```
 
-use once_cell::sync::Lazy;
+use std::collections::HashMap;
 use std::sync::RwLock;
+
+use once_cell::sync::Lazy;
 use uuid::Uuid;
 
 /// Global reference to current device ID
@@ -60,11 +62,34 @@ pub fn set_current_device_id(id: Uuid) {
 	}
 }
 
-/// Initialize the current device slug
+/// Set the current device slug, at startup and when the device is renamed
 pub fn set_current_device_slug(slug: String) {
+	remember_device_slug(&slug, get_current_device_id());
 	if let Ok(mut device_slug) = CURRENT_DEVICE_SLUG.write() {
 		*device_slug = slug;
 	}
+}
+
+/// The slugs that devices have, or had since this process started.
+///
+/// An open tab keeps the slug its folder was opened with. After a rename that slug is in no
+/// device record any more, and only this map still tells whose it was.
+static DEVICE_SLUGS: Lazy<RwLock<HashMap<String, Uuid>>> =
+	Lazy::new(|| RwLock::new(HashMap::new()));
+
+/// Record the slug of a device. The latest device to have a slug keeps it.
+pub fn remember_device_slug(slug: &str, id: Uuid) {
+	if slug.is_empty() || id.is_nil() || device_with_slug(slug) == Some(id) {
+		return;
+	}
+	if let Ok(mut slugs) = DEVICE_SLUGS.write() {
+		slugs.insert(slug.to_string(), id);
+	}
+}
+
+/// The device that has the slug, or was the last one to have it.
+pub fn device_with_slug(slug: &str) -> Option<Uuid> {
+	DEVICE_SLUGS.read().ok()?.get(slug).copied()
 }
 
 /// Get the current device ID

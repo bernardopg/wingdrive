@@ -62,7 +62,12 @@ async fn persistent_index_and_ephemeral_browse_share_uuids() -> Result<()> {
 	let _handle = location.index("Managed", IndexMode::Deep).await?;
 
 	let root = location.path();
-	let stored = extract_persistent_uuids_for_path(harness.library.db().conn(), root).await?;
+	let stored = extract_persistent_uuids_for_path(
+		harness.library.db().conn(),
+		harness.library.this_device(),
+		root,
+	)
+	.await?;
 	let direct_uuid = *stored.get(&direct).expect("indexed direct file");
 	let nested_uuid = *stored.get(&nested).expect("indexed nested file");
 	assert_ne!(direct_uuid, nested_uuid);
@@ -98,7 +103,10 @@ async fn persistent_index_and_ephemeral_browse_share_uuids() -> Result<()> {
 		Some(direct_uuid)
 	);
 
-	let lookup = DatabaseUuidLookup::new(harness.library.db().conn().clone());
+	let lookup = DatabaseUuidLookup::new(
+		harness.library.db().conn().clone(),
+		harness.library.this_device(),
+	);
 	assert_eq!(
 		get_or_resolve_uuid(&mut browse, library_id, &nested, &lookup).await,
 		nested_uuid
@@ -121,7 +129,12 @@ async fn cached_listing_resolves_uuid_before_background_reconciliation() -> Resu
 	harness
 		.add_and_index_location(&root, "Managed", IndexMode::Deep)
 		.await?;
-	let persisted = extract_persistent_uuids_for_path(harness.library.db().conn(), &root).await?;
+	let persisted = extract_persistent_uuids_for_path(
+		harness.library.db().conn(),
+		harness.library.this_device(),
+		&root,
+	)
+	.await?;
 	let root_uuid = *persisted.get(&root).expect("persistent root UUID");
 	let root_entry = entry::Entity::find()
 		.filter(entry::Column::Uuid.eq(root_uuid))
@@ -221,7 +234,12 @@ async fn volume_scan_reconciles_two_locations_without_cross_library_leakage() ->
 	harness
 		.add_and_index_location(&second, "Second", IndexMode::Deep)
 		.await?;
-	let first_db = extract_persistent_uuids_for_path(harness.library.db().conn(), &volume).await?;
+	let first_db = extract_persistent_uuids_for_path(
+		harness.library.db().conn(),
+		harness.library.this_device(),
+		&volume,
+	)
+	.await?;
 	let a = *first_db.get(&first_file).expect("first indexed location");
 	let b = *first_db.get(&second_file).expect("second indexed location");
 
@@ -257,7 +275,8 @@ async fn volume_scan_reconciles_two_locations_without_cross_library_leakage() ->
 		.expect("second library location")
 		.id;
 	wait_for_indexing(&other, location_id, Duration::from_secs(30)).await?;
-	let other_db = extract_persistent_uuids_for_path(other.db().conn(), &volume).await?;
+	let other_db =
+		extract_persistent_uuids_for_path(other.db().conn(), other.this_device(), &volume).await?;
 	let other_a = *other_db.get(&first_file).expect("overlapping entry");
 	assert_ne!(a, other_a);
 
@@ -304,7 +323,12 @@ async fn live_reconciliation_emits_persistent_uuid_and_tags() -> Result<()> {
 	let file = location.write_file("tagged.txt", "hello").await?;
 	let _handle = location.index("Managed", IndexMode::Deep).await?;
 	let root = location.path().to_path_buf();
-	let stored = extract_persistent_uuids_for_path(harness.library.db().conn(), &root).await?;
+	let stored = extract_persistent_uuids_for_path(
+		harness.library.db().conn(),
+		harness.library.this_device(),
+		&root,
+	)
+	.await?;
 	let uuid = *stored.get(&file).expect("indexed file UUID");
 	let entry = entry::Entity::find()
 		.filter(entry::Column::Uuid.eq(uuid))

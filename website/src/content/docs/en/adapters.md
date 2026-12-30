@@ -62,7 +62,7 @@ To change a source later, open it and choose **Edit source** in its menu. A toke
 
 Search with the **Library** scope finds the items of your sources next to your files. In the Explorer, type in the search box and pick **Library** under *Search in*. Matches from sources appear above the files, grouped by source, with the words you searched highlighted. *This Folder* and *Location* list only files, with a link that tells how many items match in your sources.
 
-Under the name of each source you see when it last synced. If its last sync failed, the line says so and keeps the time of the last good one, because newer items may be missing. An open search refreshes when a sync ends.
+Under the name of each source you see when it last synced. If its last sync failed, the line says so and keeps the time of the last good one, because newer items may be missing. An open search refreshes when a sync ends. During its first import, a source says how many items it has so far, and you can already search the others.
 
 <figure class="shot">
 <a href="/img/adapters/search-en.webp"><img src="/img/adapters/search-en.webp" width="1960" height="1350" loading="lazy" alt="A library search for garden: matches from a GitHub source and an Obsidian vault above the matching files"></a>
@@ -78,7 +78,9 @@ Below its text, an item lists the records related to it: the comments of an issu
 <figcaption>An item opened from the search.</figcaption>
 </figure>
 
-Every word you type must match, and the start of a word is enough: `tomat` finds *tomatoes*. Items that the safety screening quarantined are never found.
+Every word you type must match, and the start of a word is enough: `tomat` finds *tomatoes*.
+
+A text from a service can hide instructions for an AI assistant. WingDrive is prepared to keep such items out of the search and to mark them *Quarantined* in the source's list, but **nothing is quarantined yet**: the check that reads the texts is still a placeholder that lets every item pass.
 
 ## What adapters can access
 

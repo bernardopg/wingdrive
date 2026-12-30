@@ -722,19 +722,25 @@ impl IndexerJob {
 	/// via the ResourceChanged events emitted for swapped UUIDs.
 	fn spawn_uuid_reconciliation(library: &Library, root: PathBuf) {
 		let library_id = library.id();
+		let this_device = library.this_device();
 		let conn = library.db().conn().clone();
 		let event_bus = library.event_bus().clone();
 		let cache = library.core_context().ephemeral_cache().clone();
 
 		tokio::spawn(async move {
-			let overlay =
-				match super::ephemeral::extract_persistent_uuids_for_path(&conn, &root).await {
-					Ok(overlay) => overlay,
-					Err(e) => {
-						tracing::warn!("UUID reconciliation skipped for {}: {}", root.display(), e);
-						return;
-					}
-				};
+			let overlay = match super::ephemeral::extract_persistent_uuids_for_path(
+				&conn,
+				this_device,
+				&root,
+			)
+			.await
+			{
+				Ok(overlay) => overlay,
+				Err(e) => {
+					tracing::warn!("UUID reconciliation skipped for {}: {}", root.display(), e);
+					return;
+				}
+			};
 
 			let result = cache
 				.reconcile_with_persistent(library_id, &root, overlay)
@@ -755,7 +761,7 @@ impl IndexerJob {
 			let mut persistent_files = Vec::new();
 			for chunk in result.changes.chunks(250) {
 				let ids: Vec<_> = chunk.iter().map(|(_, _, uuid)| *uuid).collect();
-				match crate::domain::file::File::from_entry_uuids(&conn, &ids).await {
+				match crate::domain::file::File::from_entry_uuids(&conn, this_device, &ids).await {
 					Ok(files) => persistent_files.extend(files),
 					Err(error) => {
 						tracing::warn!(%error, "Could not load metadata for reconciled UUIDs")

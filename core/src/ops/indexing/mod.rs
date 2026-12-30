@@ -55,7 +55,7 @@ pub use metrics::IndexerMetrics;
 
 // Re-export IndexMode from domain (canonical location)
 pub use crate::domain::location::IndexMode;
-pub use path_resolver::PathResolver;
+pub use path_resolver::{IndexedFolder, PathResolver};
 pub use persistence::{IndexPersistence as PersistenceTrait, PersistenceFactory};
 pub use rules::{
 	build_default_ruler, IndexerRule, IndexerRuler, RuleKind, RulePerKind, RuleToggles,

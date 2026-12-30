@@ -32,10 +32,15 @@ use tokio::{
 use tokio_stream::wrappers::ReceiverStream;
 use tracing::{info, warn};
 use wing_core::infra::daemon::{
-	address::{find_instance, instance_data_dir, recorded_address, Claim, ClaimError, Listen},
+	address::{
+		check_instance_name, find_daemon, instance_data_dir, recorded_address, Claim, ClaimError,
+		Listen,
+	},
 	client::DaemonClient,
 	types::{DaemonRequest, DaemonResponse},
 };
+
+mod event_stream;
 
 /// Embedded web UI assets, built from `apps/web` via `bun run build`.
 /// In debug builds, files are read from disk at request time, so editing
@@ -52,6 +57,7 @@ struct AppState {
 	auth: HashMap<String, SecStr>,
 	socket_addr: String,
 	data_dir: PathBuf,
+	event_streams: event_stream::EventStreams,
 }
 
 /// Basic auth middleware
@@ -103,6 +109,8 @@ fn app_router(state: AppState) -> Router {
 	let protected = Router::new()
 		.route("/rpc", post(daemon_rpc))
 		.route("/events", get(events_sse))
+		.route("/events/stream", get(event_stream::open))
+		.route("/events/stream/{id}", post(event_stream::subscribe))
 		.route(
 			"/sidecar/{library_id}/{content_uuid}/{kind}/{*variant}",
 			get(serve_sidecar),
@@ -338,7 +346,19 @@ async fn serve_sidecar(
 		.expect("sidecar response is well-formed")
 }
 
-/// Bridge the daemon's event stream to a browser SSE connection.
+/// The messages of `receiver` as an SSE response.
+fn sse(receiver: mpsc::Receiver<String>) -> Sse<impl Stream<Item = Result<SseEvent, Infallible>>> {
+	let messages = ReceiverStream::new(receiver)
+		.map(|line| Ok::<SseEvent, Infallible>(SseEvent::default().data(line)));
+	Sse::new(messages).keep_alive(
+		KeepAlive::new()
+			.interval(Duration::from_secs(15))
+			.text("keep-alive"),
+	)
+}
+
+/// Bridge every event of the daemon to an SSE connection, for scripts and monitors.
+/// The web UI follows filters on [`event_stream`] instead.
 ///
 /// Opens a dedicated TCP connection to the daemon, sends a Subscribe request
 /// covering the full set of broadcast events, and forwards each Event /
@@ -359,14 +379,7 @@ async fn events_sse(
 		}
 	});
 
-	let stream = ReceiverStream::new(rx)
-		.map(|line| Ok::<SseEvent, Infallible>(SseEvent::default().data(line)));
-
-	Sse::new(stream).keep_alive(
-		KeepAlive::new()
-			.interval(Duration::from_secs(15))
-			.text("keep-alive"),
-	)
+	sse(rx)
 }
 
 /// Connect to the daemon socket, subscribe to its event stream, and forward
@@ -564,6 +577,9 @@ struct Server {
 /// daemon answers on the RPC socket (starting one if needed) and build the
 /// routes.
 async fn build_server(args: Args) -> Result<Server, Box<dyn std::error::Error>> {
+	if let Some(instance) = &args.instance {
+		check_instance_name(instance)?;
+	}
 	let base_data_dir = resolve_base_data_dir(args.data_dir);
 
 	let data_dir = instance_data_dir(&base_data_dir, args.instance.as_deref());
@@ -594,6 +610,7 @@ async fn build_server(args: Args) -> Result<Server, Box<dyn std::error::Error>> 
 		auth,
 		socket_addr,
 		data_dir,
+		event_streams: Default::default(),
 	};
 
 	Ok(Server {
@@ -692,7 +709,7 @@ async fn start_daemon_if_needed(
 	// The daemon of this folder can be on another port than the one asked for here.
 	let expected = match &listen {
 		Listen::At(address) => recorded_address(data_dir).or_else(|| Some(address.clone())),
-		Listen::Instance(name) => find_instance(data_dir, name).await,
+		Listen::Instance(name) => find_daemon(data_dir, Some(name)).await?,
 	};
 	if let Some(address) = expected {
 		if is_daemon_running(&address).await {
@@ -865,6 +882,7 @@ mod tests {
 			auth,
 			socket_addr,
 			data_dir,
+			event_streams: Default::default(),
 		}
 	}
 

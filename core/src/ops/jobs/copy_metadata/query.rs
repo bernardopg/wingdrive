@@ -90,8 +90,12 @@ impl LibraryQuery for CopyMetadataQuery {
 
 		// Batch load File objects
 		if !entry_uuids.is_empty() {
-			match crate::domain::file::File::from_entry_uuids(library.db().conn(), &entry_uuids)
-				.await
+			match crate::domain::file::File::from_entry_uuids(
+				library.db().conn(),
+				library.this_device(),
+				&entry_uuids,
+			)
+			.await
 			{
 				Ok(files) => {
 					metadata.file_objects = files;

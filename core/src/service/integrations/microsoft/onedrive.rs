@@ -48,8 +48,8 @@ use super::tokens::MicrosoftTokenSource;
 use super::MicrosoftEndpoints;
 use crate::ops::indexing::state::EntryKind;
 use crate::volume::backend::{
-	retry_transient, BackendType, ByteProgress, CloudBackend, CloudServiceType, RawDirEntry,
-	RawMetadata, VolumeBackend,
+	names_of, retry_transient, BackendType, ByteProgress, CloudBackend, CloudServiceType,
+	RawDirEntry, RawMetadata, VolumeBackend,
 };
 use crate::volume::error::VolumeError;
 
@@ -469,8 +469,11 @@ impl OneDriveBackend {
 		let mut attempt = 0;
 		'session: loop {
 			attempt += 1;
-			let session =
-				retry_transient("start upload", || self.create_upload_session(&parts)).await?;
+			let mut session = OpenSession {
+				http: &self.http,
+				url: retry_transient("start upload", || self.create_upload_session(&parts)).await?,
+				done: false,
+			};
 			let mut offset = 0u64;
 			progress(0);
 			loop {
@@ -479,7 +482,7 @@ impl OneDriveBackend {
 				let mut buffer = vec![0u8; (end - offset) as usize];
 				file.read_exact(&mut buffer).await?;
 				let step = match self
-					.put_range(&session, offset, total, Bytes::from(buffer))
+					.put_range(&session.url, offset, total, Bytes::from(buffer))
 					.await
 				{
 					Ok(step) => step,
@@ -487,7 +490,8 @@ impl OneDriveBackend {
 					// session what it stored, waiting for the network.
 					Err(error) if error.is_transient() => {
 						warn!(%error, offset, total, "OneDrive upload interrupted, asking where to resume");
-						retry_transient("resume upload", || self.upload_status(&session)).await?
+						retry_transient("resume upload", || self.upload_status(&session.url))
+							.await?
 					}
 					Err(error) => return Err(error),
 				};
@@ -497,10 +501,12 @@ impl OneDriveBackend {
 						progress(offset);
 					}
 					UploadStep::Continue(_) | UploadStep::Done => {
+						session.done = true;
 						progress(total);
 						return Ok(total);
 					}
 					UploadStep::Gone => {
+						session.done = true;
 						// The last range may have completed the file before its answer got lost.
 						let stored = retry_transient("check upload", || self.metadata(path)).await;
 						if matches!(&stored, Ok(meta) if meta.size == total) {
@@ -564,7 +570,29 @@ fn path_parts(path: &Path) -> Result<Vec<&str>, VolumeError> {
 	let path = path
 		.to_str()
 		.ok_or_else(|| VolumeError::Service(format!("Invalid OneDrive path: {path:?}")))?;
-	Ok(path.split('/').filter(|part| !part.is_empty()).collect())
+	Ok(names_of(path))
+}
+
+/// An upload session that was not finished. Graph keeps the bytes for days, so they go when
+/// this is dropped with the upload.
+struct OpenSession<'a> {
+	http: &'a reqwest::Client,
+	url: String,
+	done: bool,
+}
+
+impl Drop for OpenSession<'_> {
+	fn drop(&mut self) {
+		if self.done {
+			return;
+		}
+		let close = self.http.delete(&self.url).send();
+		tokio::spawn(async move {
+			if let Err(error) = close.await {
+				debug!(%error, "Could not close a OneDrive upload");
+			}
+		});
+	}
 }
 
 #[async_trait]

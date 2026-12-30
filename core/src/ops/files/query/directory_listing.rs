@@ -13,7 +13,10 @@ use crate::{
 	},
 	infra::query::LibraryQuery,
 	location::nesting,
-	ops::search::input::SortDirection,
+	ops::{
+		indexing::{IndexedFolder, PathResolver},
+		search::input::SortDirection,
+	},
 };
 use sea_orm::ExprTrait;
 use sea_orm::{
@@ -187,7 +190,7 @@ impl LibraryQuery for DirectoryListingQuery {
 		let db = library.db();
 
 		// Check if this path's location has IndexMode::None
-		if let Some(should_use_ephemeral) = self.check_location_index_mode(db.conn()).await {
+		if let Some(should_use_ephemeral) = self.check_location_index_mode(&library).await {
 			if should_use_ephemeral {
 				tracing::debug!("IndexMode::None, using ephemeral indexing");
 				return self
@@ -196,18 +199,13 @@ impl LibraryQuery for DirectoryListingQuery {
 			}
 		}
 
-		// Try to find the parent directory entry
-		match self.find_parent_directory(db.conn()).await {
-			Ok(parent_entry) => {
-				// Path is indexed - query from database
-				let parent_id = parent_entry.id;
-				tracing::debug!("Indexed path, parent_id={}", parent_id);
-				self.query_indexed_directory_impl(parent_id, db.conn())
-					.await
+		match PathResolver::find_folder(db.conn(), library.this_device(), &self.input.path).await? {
+			Some(folder) => {
+				tracing::debug!("Indexed path, entry_id={}", folder.entry_id);
+				self.query_indexed_directory_impl(&folder, db.conn()).await
 			}
-			Err(e) => {
-				// Path not indexed - trigger ephemeral indexing
-				tracing::debug!("Path not indexed, using ephemeral (err={:?})", e);
+			None => {
+				tracing::debug!("Path not indexed, using ephemeral");
 				self.query_ephemeral_directory_impl(context, library_id, false)
 					.await
 			}
@@ -219,7 +217,7 @@ impl DirectoryListingQuery {
 	/// Query indexed directory from database
 	async fn query_indexed_directory_impl(
 		&self,
-		parent_id: i32,
+		folder: &IndexedFolder,
 		db: &DatabaseConnection,
 	) -> QueryResult<DirectoryListingOutput> {
 		// Build efficient SQL query to get all data in one go
@@ -310,7 +308,7 @@ impl DirectoryListingQuery {
 			.query_all_raw(sea_orm::Statement::from_sql_and_values(
 				sea_orm::DatabaseBackend::Sqlite,
 				&sql_query,
-				[parent_id.into()],
+				[folder.entry_id.into()],
 			))
 			.await?;
 
@@ -326,7 +324,7 @@ impl DirectoryListingQuery {
 					.query_one_raw(sea_orm::Statement::from_sql_and_values(
 						sea_orm::DatabaseBackend::Sqlite,
 						&count_sql,
-						[parent_id.into()],
+						[folder.entry_id.into()],
 					))
 					.await?;
 				row.map(|row| row.try_get::<i64>("", "total"))
@@ -571,33 +569,7 @@ impl DirectoryListingQuery {
 				entry_name.clone()
 			};
 
-			let entry_wing_path = match &self.input.path {
-				WingPath::Physical { device_slug, path } => WingPath::Physical {
-					device_slug: device_slug.clone(),
-					path: path.join(&full_name).into(),
-				},
-				WingPath::Cloud {
-					service,
-					identifier,
-					path,
-				} => WingPath::Cloud {
-					service: *service,
-					identifier: identifier.clone(),
-					path: format!("{}/{}", path, full_name),
-				},
-				WingPath::Content { content_id } => {
-					// This shouldn't happen since we error on Content paths earlier
-					WingPath::Content {
-						content_id: *content_id,
-					}
-				}
-				WingPath::Sidecar { .. } => {
-					// This shouldn't happen since we error on Sidecar paths earlier
-					return Err(QueryError::Internal(
-						"Sidecar paths not supported for directory listing".to_string(),
-					));
-				}
-			};
+			let entry_wing_path = folder.join(&full_name);
 
 			// Create entity model for conversion
 			let entity_model = entry::Model {
@@ -801,6 +773,7 @@ impl DirectoryListingQuery {
 			let persistent_uuids = if let Some(library) = &library {
 				match crate::ops::indexing::ephemeral::lookup_direct_child_uuids(
 					library.db().conn(),
+					library.this_device(),
 					&local_path,
 					&children,
 				)
@@ -867,7 +840,9 @@ impl DirectoryListingQuery {
 			if let Some(library) = &library {
 				let ids: Vec<_> = files.iter().map(|file| file.id).collect();
 				for chunk in ids.chunks(250) {
-					match File::from_entry_uuids(library.db().conn(), chunk).await {
+					match File::from_entry_uuids(library.db().conn(), library.this_device(), chunk)
+						.await
+					{
 						Ok(persistent) => persistent_files.extend(persistent),
 						Err(error) => {
 							tracing::warn!(%error, "Could not enrich ephemeral listing")
@@ -1223,120 +1198,16 @@ impl DirectoryListingQuery {
 	/// Whether this path has to be listed from the filesystem: `Some(true)` when every
 	/// location that contains it is in mode `none`, `Some(false)` when one indexes it,
 	/// `None` when no location contains it.
-	async fn check_location_index_mode(&self, db: &DatabaseConnection) -> Option<bool> {
-		match &self.input.path {
-			WingPath::Physical { path, .. } => nesting::is_unindexed(db, path).await.ok()?,
-			_ => None,
-		}
-	}
-
-	/// Find the parent directory entry for the given WingPath
-	async fn find_parent_directory(&self, db: &DatabaseConnection) -> QueryResult<entry::Model> {
-		tracing::debug!(
-			" find_parent_directory called with path: {:?}",
-			self.input.path
-		);
-
+	async fn check_location_index_mode(&self, library: &crate::library::Library) -> Option<bool> {
+		let db = library.db().conn();
 		match &self.input.path {
 			WingPath::Physical { device_slug, path } => {
-				// For directory browsing, we need to find the directory entry
-				// by matching the path in the directory_paths table
-				let path_str = path.to_string_lossy().to_string();
-				tracing::debug!(" Looking for directory path: '{}'", path_str);
-
-				// Find directory entry by path
-				tracing::debug!(" Querying directory_paths table...");
-				let directory_path = directory_paths::Entity::find()
-					.filter(directory_paths::Column::Path.eq(&path_str))
-					.one(db)
-					.await?;
-				tracing::debug!(" Directory path query result: {:?}", directory_path);
-
-				match directory_path {
-					Some(dp) => {
-						tracing::debug!(" Found directory path entry: {:?}", dp);
-						tracing::debug!(" Looking for entry with ID: {}", dp.entry_id);
-
-						// Get the entry for this directory
-						let entry_result = entry::Entity::find_by_id(dp.entry_id).one(db).await?;
-						tracing::debug!(" Entry query result: {:?}", entry_result);
-
-						entry_result.ok_or_else(|| {
-							QueryError::Internal(format!(
-								"Entry not found for directory: {}",
-								dp.entry_id
-							))
-						})
-					}
-					None => {
-						tracing::debug!(" Directory not found in directory_paths table");
-						// Directory not found in directory_paths table
-						// This means the directory hasn't been indexed yet
-						// Return a helpful error message
-						Err(QueryError::Internal(
-						format!("Directory '{}' has not been indexed yet. Please add this location to WingDrive and wait for indexing to complete.", path_str)
-					))
-					}
-				}
+				let device = PathResolver::find_device(db, library.this_device(), device_slug)
+					.await
+					.ok()?;
+				nesting::is_unindexed(db, device, path).await.ok()?
 			}
-			WingPath::Cloud {
-				service,
-				identifier,
-				path,
-			} => {
-				// Cloud storage directory browsing
-				tracing::debug!(
-					" Looking for cloud directory: service={}, identifier={}, path='{}'",
-					service.scheme(),
-					identifier,
-					path
-				);
-
-				// Find directory entry by path in directory_paths table
-				// Cloud paths are stored the same way as physical paths
-				tracing::debug!(" Querying directory_paths table...");
-				let directory_path = directory_paths::Entity::find()
-					.filter(directory_paths::Column::Path.eq(path))
-					.one(db)
-					.await?;
-				tracing::debug!(" Directory path query result: {:?}", directory_path);
-
-				match directory_path {
-					Some(dp) => {
-						tracing::debug!(" Found directory path entry: {:?}", dp);
-						tracing::debug!(" Looking for entry with ID: {}", dp.entry_id);
-
-						// Get the entry for this directory
-						let entry_result = entry::Entity::find_by_id(dp.entry_id).one(db).await?;
-						tracing::debug!(" Entry query result: {:?}", entry_result);
-
-						entry_result.ok_or_else(|| {
-							QueryError::Internal(format!(
-								"Entry not found for cloud directory: {}",
-								dp.entry_id
-							))
-						})
-					}
-					None => {
-						tracing::debug!(" Cloud directory not found in directory_paths table");
-						Err(QueryError::Internal(
-							format!("Cloud directory '{}' has not been indexed yet. Please ensure the cloud volume is connected and indexing is complete.", path)
-						))
-					}
-				}
-			}
-			WingPath::Sidecar { .. } => {
-				// Sidecar paths are not supported for directory browsing
-				Err(QueryError::Internal(
-					"Sidecar paths not supported for directory browsing".to_string(),
-				))
-			}
-			WingPath::Content { .. } => {
-				// Content-addressed paths are not supported for directory browsing
-				Err(QueryError::Internal(
-					"Content-addressed paths not supported for directory browsing".to_string(),
-				))
-			}
+			_ => None,
 		}
 	}
 }

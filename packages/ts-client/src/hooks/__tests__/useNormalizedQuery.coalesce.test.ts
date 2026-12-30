@@ -1,7 +1,7 @@
 import './setup';
 import {QueryClient, QueryObserver} from '@tanstack/react-query';
 import {describe, expect, it} from 'bun:test';
-import {scheduleCoalescedRefetch} from '../useNormalizedQuery';
+import {handleResourceEvent, scheduleCoalescedRefetch} from '../useNormalizedQuery';
 
 function wait(ms: number) {
 	return new Promise((resolve) => setTimeout(resolve, ms));
@@ -55,5 +55,32 @@ describe('scheduleCoalescedRefetch', () => {
 		expect(fetches).toBe(2);
 		expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(false);
 		unsubscribe();
+	});
+});
+
+describe('Refresh', () => {
+	it('fetches each active query once, however many subscriptions got the event', async () => {
+		const queryClient = new QueryClient();
+		const fetches = {listing: 0, devices: 0};
+		const observe = (name: keyof typeof fetches) =>
+			new QueryObserver(queryClient, {
+				queryKey: [name],
+				queryFn: async () => ++fetches[name]
+			}).subscribe(() => {});
+		const stop = [observe('listing'), observe('devices')];
+		queryClient.setQueryData(['closed'], []);
+		await wait(20);
+		expect(fetches).toEqual({listing: 1, devices: 1});
+
+		const options = {query: 'files.directory_listing', input: {}, resourceType: 'file'};
+		for (let i = 0; i < 30; i++) handleResourceEvent('Refresh', options, ['listing'], queryClient);
+		expect(queryClient.getQueryState(['closed'])?.isInvalidated).toBe(true);
+		await wait(200);
+		expect(fetches).toEqual({listing: 2, devices: 2});
+
+		handleResourceEvent('Refresh', options, ['listing'], queryClient);
+		await wait(200);
+		expect(fetches).toEqual({listing: 3, devices: 3});
+		for (const unsubscribe of stop) unsubscribe();
 	});
 });

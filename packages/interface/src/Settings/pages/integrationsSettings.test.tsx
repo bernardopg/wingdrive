@@ -83,7 +83,16 @@ const mutation = {mutateAsync: async () => ({}), mutate: () => {}, isPending: fa
 const mutationOverrides = new Map<string, unknown>();
 const openedUrls: string[] = [];
 let subscribe: (callback: (event: Event) => void) => Promise<() => void> = async () => () => {};
-const client = {getCurrentLibraryId: () => 'library', execute: async () => ({}), subscribe: (callback: (event: Event) => void) => subscribe(callback)};
+// The daemon sends only the event types that a subscription names.
+const subscribedTypes: unknown[] = [];
+const client = {
+	getCurrentLibraryId: () => 'library',
+	execute: async () => ({}),
+	subscribeFiltered: (filter: {event_types?: string[]}, callback: (event: Event) => void) => {
+		subscribedTypes.push(filter.event_types);
+		return subscribe(callback);
+	}
+};
 
 // Bun module mocks leak into other test files, so keep the real exports and override only these
 const actualContext = await import('../../contexts/WingDriveContext');
@@ -120,6 +129,7 @@ describe('integrations settings', () => {
 		const root = createRoot(document.createElement('div'));
 		try {
 			await act(async () => root.render(<QueryClientProvider client={queryClient}><IntegrationsSettings /></QueryClientProvider>));
+			expect(subscribedTypes.at(-1)).toEqual(['IntegrationAccountChanged']);
 			listener?.({Custom: {event_type: 'other'}});
 			listener?.({IntegrationAccountChanged: {library_id: 'other', account_id: '1'}});
 			expect(invalidate).not.toHaveBeenCalled();

@@ -5,13 +5,20 @@
 
 use std::path::Path;
 
-/// Name of the task; `SpacedriveDaemon` is the name before the rename, still removed on uninstall.
-pub const TASK_NAME: &str = "WingDriveDaemon";
+/// The tasks that can start the daemon of `instance`. The default one can still have the task from
+/// before the rename.
+pub fn task_names(instance: Option<&str>) -> Vec<String> {
+	let mut names = vec![wing_daemon_address::scheduled_task_name(instance)];
+	if instance.is_none() {
+		names.push("SpacedriveDaemon".to_string());
+	}
+	names
+}
 
 /// Escapes text for an XML element or attribute value.
 ///
 /// A folder such as `C:\Users\Ana & Bia\WingDrive` made the whole definition invalid before.
-fn xml_escape(value: &str) -> String {
+pub fn xml_escape(value: &str) -> String {
 	let mut escaped = String::with_capacity(value.len());
 	for character in value.chars() {
 		match character {
@@ -68,18 +75,25 @@ pub fn current_user() -> Option<String> {
 	})
 }
 
-/// The task definition that runs `daemon_path --data-dir data_dir` when `user` logs in.
+/// The task definition that runs `daemon_path --data-dir base_data_dir` when `user` logs in, with
+/// the name of the instance when it has one.
 ///
 /// The logon trigger and the principal name `user`. A logon trigger without a user fires for
 /// anyone who logs in, and only an administrator may register that: the app runs without
 /// elevation, so `schtasks /Create` failed with "Access is denied". A task the user registers
 /// for themselves can also be deleted by the uninstaller, which runs without elevation too.
-pub fn task_xml(daemon_path: &Path, data_dir: &Path, user: &str) -> String {
+pub fn task_xml(
+	daemon_path: &Path,
+	base_data_dir: &Path,
+	instance: Option<&str>,
+	user: &str,
+) -> String {
 	let user = xml_escape(user);
 	let command = xml_escape(&windows_argument(&daemon_path.to_string_lossy()));
+	let instance = instance.map_or_else(String::new, |name| format!(" --instance {name}"));
 	let arguments = xml_escape(&format!(
-		"--data-dir {}",
-		windows_argument(&data_dir.to_string_lossy())
+		"--data-dir {}{instance}",
+		windows_argument(&base_data_dir.to_string_lossy())
 	));
 	format!(
 		r#"<?xml version="1.0" encoding="UTF-16"?>
@@ -170,6 +184,7 @@ mod tests {
 		let xml = task_xml(
 			&PathBuf::from(r"C:\Program Files\WingDrive\wing-daemon.exe"),
 			&PathBuf::from(r"C:\Users\Ana & Bia\AppData\Roaming\WingDrive"),
+			None,
 			r"PC-ANA\Ana & Bia",
 		);
 		assert!(xml.contains(
@@ -187,6 +202,22 @@ mod tests {
 		);
 		// No raw ampersand is left: every one starts an entity.
 		assert!(!xml.contains("& "));
+	}
+
+	#[test]
+	fn the_task_of_a_named_instance_names_it() {
+		let xml = task_xml(
+			&PathBuf::from("wing-daemon.exe"),
+			&PathBuf::from(r"C:\data"),
+			Some("dev"),
+			"me",
+		);
+		assert!(
+			xml.contains(r"<Arguments>--data-dir &quot;C:\data&quot; --instance dev</Arguments>"),
+			"{xml}"
+		);
+		assert_eq!(task_names(Some("dev")), ["WingDriveDaemon-dev"]);
+		assert_eq!(task_names(None), ["WingDriveDaemon", "SpacedriveDaemon"]);
 	}
 
 	#[test]

@@ -308,6 +308,21 @@ export type AudioMediaData = {
 	copyright?: string | null,
 };
 
+export type BlockedFile = {
+	file_id: string,
+	path: string,
+	size: number,
+};
+
+/**  Files that a run would not copy for one reason */
+export type BlockedFiles = {
+	problem: ProtectProblem,
+	file_count: number,
+	total_bytes: number,
+	/**  The first of them */
+	files: BlockedFile[],
+};
+
 export type CategoryAlerts = {
 	/**  Show a system notification */
 	notify?: boolean,
@@ -3298,7 +3313,13 @@ export type ListRegistriesInput = Record<string, never>;
 export type ListSourceItemsInput = {
 	source_id: string,
 	limit: number,
+	/**  Items to skip, counted from the top or from `after`. */
 	offset: number,
+	/**
+	 *  The `position` of the last item shown, to read the ones below it. Items that arrive or go
+	 *  while a person scrolls do not move what comes next.
+	 */
+	after?: number | null,
 };
 
 export type ListSourcesInput = {
@@ -4215,6 +4236,20 @@ export type PlanDecision =
 /**  Something is in the way and no policy was chosen yet; the user will be asked. */
 { kind: "Ask" };
 
+/**  A copy that a run would make */
+export type PlannedCopy = {
+	file_id: string,
+	source: string,
+	/**  Where the copy goes if the name is free */
+	destination: string,
+	/**
+	 *  Something has that name now. An equal file counts as the copy, and next to anything else the
+	 *  copy gets a new name
+	 */
+	is_name_taken: boolean,
+	size: number,
+};
+
 /**  User preferences output */
 export type PreferencesOutput = {
 	/**  A built-in theme, or `custom:<id>` for one in `custom_themes` */
@@ -4256,6 +4291,203 @@ export type ProgressCompletion = {
 	bytes_completed?: number | null,
 	/**  Total bytes to process (if applicable) */
 	total_bytes?: number | null,
+};
+
+/**  A file that a run could not protect */
+export type ProtectFailure = {
+	file_id: string,
+	path: string,
+	size: number,
+	problem: ProtectProblem,
+	/**  What the system said, in English */
+	detail?: string | null,
+};
+
+/**  Input for the action that starts a protect run */
+export type ProtectInput = {
+	selection: ProtectSelection,
+	target: string,
+	/**
+	 *  `plan` of the preview that was shown. The run is refused when the same input gives another
+	 *  plan now, so nothing is copied that nobody saw.
+	 */
+	plan: string,
+};
+
+/**  A protect run that was started */
+export type ProtectOutput = {
+	run_id: string,
+	job_id: string,
+	file_count: number,
+	total_bytes: number,
+};
+
+/**  Input for the preview of a protect run */
+export type ProtectPreviewInput = {
+	selection: ProtectSelection,
+	/**
+	 *  Folder that receives the copies: a location of this device or a folder below one. It does
+	 *  not have to exist yet.
+	 */
+	target: string,
+	/**
+	 *  How many files to list in each part of the answer. The totals always cover all of them.
+	 *  Defaults to 100, with a maximum of 1,000.
+	 */
+	limit?: number | null,
+};
+
+/**  What a protect run would do */
+export type ProtectPreviewOutput = {
+	/**  Names this plan. `redundancy.protect` needs it. */
+	plan: string,
+	/**  Whether a run can start: the target has no problem and there is a file to copy */
+	can_start: boolean,
+	/**  Why the target folder cannot receive the copies */
+	problem?: TargetProblem | null,
+	target: string,
+	/**  Copies to make, one for each content */
+	file_count: number,
+	/**  Bytes of those copies */
+	total_bytes: number,
+	/**
+	 *  Other selected files with the same content as one of the copies. They leave the at-risk
+	 *  list with it
+	 */
+	covered_count: number,
+	/**  Files over the limit of one run. Start another one for them */
+	left_out_count: number,
+	/**  Free bytes on the target disk, unless the system does not say */
+	available_bytes?: number | null,
+	/**  Bytes that a run leaves free */
+	reserve_bytes: number,
+	/**  The first copies */
+	files: PlannedCopy[],
+	/**  Files without a copy, by reason */
+	blocked: BlockedFiles[],
+};
+
+/**
+ *  Why a file has no verified second copy
+ * 
+ *  The preview reports those that the index shows. The others come up when the job looks at the
+ *  disks. In every case the file keeps the status that it had.
+ */
+export type ProtectProblem = 
+/**  The content is on two connected disks already */
+"AlreadyProtected" | 
+/**  A second copy is on record, on a disk that is disconnected */
+"OfflineCopy" | 
+/**  A second copy is on record, on a volume whose physical disk is unknown */
+"UnknownDisk" | 
+/**  The file has no content hash, so a copy could not be found again */
+"Unhashed" | 
+/**  The file is on another device. Only that device can copy it */
+"OtherDevice" | 
+/**  The disk of the file is disconnected */
+"SourceOffline" | 
+/**  The physical disk of the file is unknown, so no other disk is known to be independent */
+"SourceDiskUnknown" | 
+/**  The file is on the same physical disk as the target folder */
+"SameDisk" | 
+/**  The rules of the target location keep a file with this name or folder out of the index */
+"ExcludedByRules" | 
+/**  The file is not where the index says */
+"SourceMissing" | 
+/**  The file could not be read */
+"SourceUnreadable" | 
+/**  The file is not the one in the index anymore, or it changed while it was copied */
+"SourceChanged" | 
+/**  The target disk would keep less than the reserve */
+"NoSpace" | 
+/**  The target disk was disconnected, or another one took its place */
+"TargetUnavailable" | 
+/**  A file or a link has the name of a folder that the copy needs */
+"FolderTaken" | 
+/**  The target disk cannot store the name of the file or of a folder above it */
+"NameRefused" | 
+/**  The target disk did not accept the copy */
+"WriteFailed" | 
+/**  What was read back from the target disk is not what was written. The copy was deleted */
+"VerificationFailed" | 
+/**  The copy is there and verified, but it did not get into the index */
+"NotIndexed";
+
+/**  A protect run and how far it got */
+export type ProtectRun = {
+	run_id: string,
+	/**  None when the run stopped before its job existed */
+	job_id?: string | null,
+	/**  Status of the job. None when the job is not on record anymore */
+	job_status?: JobStatus | null,
+	target: string,
+	created_at: string,
+	finished_at?: string | null,
+	file_count: number,
+	total_bytes: number,
+	/**  Files whose copy was verified and counted */
+	protected_count: number,
+	protected_bytes: number,
+	/**  Files that the job did not get to */
+	waiting_count: number,
+	/**  Files still at risk, with a reason in `failures` */
+	failed_count: number,
+	/**  Files that were left at risk and that another run took over or protected */
+	retried_count: number,
+	/**  The first files that are still at risk */
+	failures: ProtectFailure[],
+};
+
+/**  Input for the list of protect runs */
+export type ProtectRunsInput = {
+	/**  Only this run */
+	run_id?: string | null,
+	/**  How many runs to return, newest first. Defaults to 10, with a maximum of 100. */
+	limit?: number | null,
+};
+
+/**  Protect runs of this device, newest first */
+export type ProtectRunsOutput = {
+	runs: ProtectRun[],
+};
+
+/**
+ *  Which files to protect
+ * 
+ *  Files that already have a second copy are never copied again, whatever the selection says.
+ */
+export type ProtectSelection = 
+/**  Every file that only one disk holds */
+"AtRisk" | 
+/**  Those stored on this volume */
+({ Volume: string }) | 
+/**  These files, by the UUID of their entry */
+({ Files: string[] }) | 
+/**  The files that an earlier run left without a verified copy */
+({ Run: string });
+
+/**  A location of this device as a place for copies */
+export type ProtectTarget = {
+	location_id: string,
+	name: string,
+	path: string,
+	volume_name?: string | null,
+	/**  Free bytes, unless the system does not say */
+	available_bytes?: number | null,
+	/**  None when the folder can receive copies */
+	problem?: TargetProblem | null,
+};
+
+/**  Input for the list of folders that can receive copies */
+export type ProtectTargetsInput = {
+	/**  The files to protect. A folder on their own disk is reported as such. */
+	selection?: ProtectSelection,
+};
+
+/**  Folders that can receive copies, and why the others cannot */
+export type ProtectTargetsOutput = {
+	/**  Every location of this device */
+	targets: ProtectTarget[],
 };
 
 /**  Proxy pairing configuration output */
@@ -4405,6 +4637,8 @@ export type RelatedSourceItem = {
 	preview?: string | null,
 	/**  The record's date as the adapter stored it, if any. */
 	date?: string | null,
+	/**  The safety screening found an attack in the record's text, see `SourceItem`. */
+	quarantined: boolean,
 };
 
 export type RelatedSourceItemsInput = {
@@ -4503,10 +4737,14 @@ export type ResetDataInput = {
 };
 
 export type ResetDataOutput = {
-	/**  Whether the reset was successful */
+	/**  Whether nothing of the data is left, except for `kept_libraries` */
 	success: boolean,
 	/**  Message describing the result */
 	message: string,
+	/**  Names of the libraries that another WingDrive has open. They were not deleted */
+	kept_libraries?: string[],
+	/**  What could not be deleted and is still in the data folder */
+	remaining?: string[],
 };
 
 /**  Metadata for resource cache updates */
@@ -4973,7 +5211,10 @@ export type SourceInfo = {
 	data_type: string,
 	/**  Adapter ID */
 	adapter_id: string,
-	/**  Number of items */
+	/**
+	 *  Items that the source's list shows. Records of other models, such as the comments of an
+	 *  issue, are not counted. Follows an import while it runs.
+	 */
 	item_count: number,
 	/**  When the last sync that finished without an error ended; a failed one does not move it */
 	last_synced?: string | null,
@@ -4981,16 +5222,25 @@ export type SourceInfo = {
 	status: string,
 	/**  The last sync failed or none ever finished, so changes may be missing */
 	stale: boolean,
+	/**  What the sync that runs now is doing */
+	progress?: SourceSyncProgress | null,
 };
 
 export type SourceItem = {
 	id: string,
+	/**  Where the item stands: larger for one that arrived later. It stays while the item exists. */
+	position: number,
 	external_id: string,
 	title: string,
 	preview?: string | null,
 	subtitle?: string | null,
 	/**  The item's date as the adapter stored it (`[search] date_field`, usually RFC 3339), if any. */
 	date?: string | null,
+	/**
+	 *  The safety screening found an attack in the item's text, such as an instruction to an
+	 *  assistant. The item is kept out of the search, and whoever shows it says so.
+	 */
+	quarantined: boolean,
 };
 
 /**  How the records of a group relate to the record asked about. */
@@ -5027,6 +5277,22 @@ export type SourceSearchHit = {
 	data_type: string,
 	/**  The safety screening found something suspicious but kept the item searchable. */
 	flagged: boolean,
+};
+
+/**  The part of a sync that runs */
+export type SourceSyncPhase = 
+/**  The adapter reads its service and the source stores what it prints */
+"importing" | 
+/**  The safety screening reads the stored records, which then become searchable */
+"screening";
+
+/**  How far a sync is */
+export type SourceSyncProgress = {
+	phase: SourceSyncPhase,
+	/**  Items the source holds while it imports, records checked while it screens */
+	done: number,
+	/**  Records to check. Nobody knows how many an import will bring */
+	total?: number | null,
 };
 
 /**  Speech-to-text transcription policy */
@@ -5372,6 +5638,25 @@ export type TagType =
 "Privacy" | 
 /**  System-generated tag (AI, import, etc.) */
 "System";
+
+/**  Why a folder cannot receive any copy */
+export type TargetProblem = 
+/**  The folder is in no location of this device, so a copy there would never count */
+"NotInLocation" | 
+/**  The location is not indexed */
+"NotIndexed" | 
+/**  The disk is disconnected */
+"Offline" | 
+/**  The physical disk is unknown. An unknown disk is never counted as independent */
+"DiskUnknown" | 
+/**  The folder is on another disk than its location, through a mount or a link */
+"OtherDisk" | 
+/**  Something that is not a folder has this name */
+"NotAFolder" | 
+/**  Every selected file is on this physical disk */
+"SameDisk" | 
+/**  The copies and the reserve need more than the free space */
+"NoSpace";
 
 /**  One file the New menu can create a copy of. */
 export type TemplateFile = {
@@ -6919,6 +7204,7 @@ export type LibraryAction =
   |  { type: 'metadata.set_favorite'; input: SetFavoriteInput; output: SetFavoriteOutput }
   |  { type: 'network.wingdrop.retry'; input: WingdropRetryInput; output: WingdropRetryOutput }
   |  { type: 'network.wingdrop.send'; input: WingdropSendInput; output: WingdropSendOutput }
+  |  { type: 'redundancy.protect'; input: ProtectInput; output: ProtectOutput }
   |  { type: 'search.cancel'; input: SearchCancelInput; output: SearchCancelOutput }
   |  { type: 'search.save_workspace'; input: SearchWorkspace; output: SearchWorkspaceRevision }
   |  { type: 'search.start'; input: SearchStartInput; output: SearchReceipt }
@@ -7022,6 +7308,9 @@ export type LibraryQuery =
   |  { type: 'locations.scanHistory'; input: ScanHistoryInput; output: ScanHistoryPage }
   |  { type: 'locations.suggested'; input: SuggestedLocationsQueryInput; output: SuggestedLocationsOutput }
   |  { type: 'locations.validate_path'; input: ValidateLocationPathInput; output: ValidateLocationPathOutput }
+  |  { type: 'redundancy.protect_preview'; input: ProtectPreviewInput; output: ProtectPreviewOutput }
+  |  { type: 'redundancy.protect_runs'; input: ProtectRunsInput; output: ProtectRunsOutput }
+  |  { type: 'redundancy.protect_targets'; input: ProtectTargetsInput; output: ProtectTargetsOutput }
   |  { type: 'redundancy.summary'; input: RedundancySummaryInput; output: RedundancySummaryOutput }
   |  { type: 'search.files'; input: FileSearchInput; output: FileSearchOutput }
   |  { type: 'search.results'; input: SearchResultsInput; output: SearchSnapshot }
@@ -7158,6 +7447,7 @@ export const WIRE_METHODS = {
     'metadata.set_favorite': 'action:metadata.set_favorite.input',
     'network.wingdrop.retry': 'action:network.wingdrop.retry.input',
     'network.wingdrop.send': 'action:network.wingdrop.send.input',
+    'redundancy.protect': 'action:redundancy.protect.input',
     'search.cancel': 'action:search.cancel.input',
     'search.save_workspace': 'action:search.save_workspace.input',
     'search.start': 'action:search.start.input',
@@ -7261,6 +7551,9 @@ export const WIRE_METHODS = {
     'locations.scanHistory': 'query:locations.scanHistory',
     'locations.suggested': 'query:locations.suggested',
     'locations.validate_path': 'query:locations.validate_path',
+    'redundancy.protect_preview': 'query:redundancy.protect_preview',
+    'redundancy.protect_runs': 'query:redundancy.protect_runs',
+    'redundancy.protect_targets': 'query:redundancy.protect_targets',
     'redundancy.summary': 'query:redundancy.summary',
     'search.files': 'query:search.files',
     'search.results': 'query:search.results',

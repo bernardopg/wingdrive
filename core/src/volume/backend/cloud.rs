@@ -225,12 +225,40 @@ impl CloudBackend {
 impl CloudBackend {
 	/// Convert path to cloud storage path (removes leading /)
 	fn to_cloud_path(&self, path: &Path) -> String {
-		// Cloud storage paths should not have leading /
-		path.to_str()
-			.unwrap_or("")
-			.trim_start_matches('/')
-			.to_string()
+		cloud_path(&path.to_string_lossy(), std::path::is_separator)
 	}
+
+	/// What is at `path`, and the path that the service knows it by. OpenDAL wants a "/" at the
+	/// end of a folder. Drive, OneDrive and Dropbox find it without one, S3 and its kind do not.
+	async fn stat(&self, path: &Path) -> Result<(String, opendal::Metadata), VolumeError> {
+		let mut cloud_path = self.to_cloud_path(path);
+		let found = match self.operator.stat(&cloud_path).await {
+			Err(error)
+				if error.kind() == opendal::ErrorKind::NotFound && !cloud_path.ends_with('/') =>
+			{
+				let folder = format!("{cloud_path}/");
+				match self.operator.stat(&folder).await {
+					Err(other) if other.kind() == opendal::ErrorKind::NotFound => Err(error),
+					found => found,
+				}
+			}
+			found => found,
+		}
+		.map_err(map_opendal_error)?;
+		// Without it a folder is a prefix, which its neighbours can share.
+		if found.is_dir() && !cloud_path.is_empty() && !cloud_path.ends_with('/') {
+			cloud_path.push('/');
+		}
+		Ok((cloud_path, found))
+	}
+}
+
+/// Cloud storage knows only "/", and no path starts with one. The separators are an argument, so
+/// that a test on any system can use those of Windows.
+fn cloud_path(path: &str, is_separator: impl Fn(char) -> bool) -> String {
+	path.replace(is_separator, "/")
+		.trim_start_matches('/')
+		.to_string()
 }
 
 #[async_trait]
@@ -337,14 +365,8 @@ impl VolumeBackend for CloudBackend {
 	}
 
 	async fn metadata(&self, path: &Path) -> Result<RawMetadata, VolumeError> {
-		let cloud_path = self.to_cloud_path(path);
+		let (cloud_path, metadata) = self.stat(path).await?;
 		debug!("CloudBackend::metadata: {}", cloud_path);
-
-		let metadata = self
-			.operator
-			.stat(&cloud_path)
-			.await
-			.map_err(map_opendal_error)?;
 
 		let kind = if metadata.is_dir() {
 			EntryKind::Directory
@@ -380,15 +402,8 @@ impl VolumeBackend for CloudBackend {
 	}
 
 	async fn delete(&self, path: &Path) -> Result<(), VolumeError> {
-		let cloud_path = self.to_cloud_path(path);
+		let (cloud_path, metadata) = self.stat(path).await?;
 		debug!("CloudBackend::delete: {}", cloud_path);
-
-		// Check if it's a directory
-		let metadata = self
-			.operator
-			.stat(&cloud_path)
-			.await
-			.map_err(map_opendal_error)?;
 
 		if metadata.is_dir() {
 			// Delete directory recursively
@@ -438,6 +453,16 @@ impl VolumeBackend for CloudBackend {
 			.await
 			.map(|_| ())
 			.map_err(map_opendal_error)
+	}
+
+	/// The copy of an object store is one write of an object. Dropbox refuses a name that is in
+	/// use, and OpenDAL deletes what has the name on OneDrive before it asks for the copy.
+	fn copy_replaces(&self) -> bool {
+		use CloudServiceType::*;
+		matches!(
+			self.service_type,
+			S3 | GoogleCloudStorage | AzureBlob | BackblazeB2 | Wasabi | DigitalOceanSpaces
+		)
 	}
 
 	async fn copy(&self, from: &Path, to: &Path) -> Result<(), VolumeError> {
@@ -595,6 +620,48 @@ mod tests {
 			.unwrap();
 		backend.delete(Path::new("/docs/sub/")).await.unwrap();
 		assert!(!backend.exists(Path::new("/docs/sub/c.txt")).await.unwrap());
+	}
+
+	#[test]
+	fn a_path_from_windows_goes_to_the_service_with_slashes() {
+		let on_windows = |c| c == '/' || c == '\\';
+		assert_eq!(cloud_path("box\\deep\\a.txt", on_windows), "box/deep/a.txt");
+		assert_eq!(cloud_path("/box\\deep/", on_windows), "box/deep/");
+		// Elsewhere this is a name.
+		assert_eq!(cloud_path("box/a\\b.txt", |c| c == '/'), "box/a\\b.txt");
+	}
+
+	/// The same with the separator of the system that runs this.
+	#[tokio::test]
+	async fn a_joined_path_finds_the_file() {
+		let backend = memory_backend();
+		let path = Path::new("box").join("deep").join("a.txt");
+		backend
+			.write(&path, Bytes::from_static(b"a"))
+			.await
+			.unwrap();
+		let entries = backend.read_dir(Path::new("box/deep")).await.unwrap();
+		assert_eq!(entries.len(), 1);
+		assert_eq!(entries[0].name, "a.txt");
+	}
+
+	/// A path from a listing has no "/" at the end, and an object store has no folders.
+	#[tokio::test]
+	async fn a_folder_is_found_and_deleted_without_its_neighbours() {
+		let backend = memory_backend();
+		for path in ["docs/a.txt", "docs-old/b.txt", "docs.txt"] {
+			let data = Bytes::from_static(b"x");
+			backend.write(Path::new(path), data).await.unwrap();
+		}
+		let docs = Path::new("docs");
+		assert_eq!(
+			backend.metadata(docs).await.unwrap().kind,
+			EntryKind::Directory
+		);
+		backend.delete(docs).await.unwrap();
+		assert!(is_not_found(&backend.metadata(docs).await.unwrap_err()));
+		assert!(backend.exists(Path::new("docs-old/b.txt")).await.unwrap());
+		assert!(backend.exists(Path::new("docs.txt")).await.unwrap());
 	}
 
 	#[tokio::test]

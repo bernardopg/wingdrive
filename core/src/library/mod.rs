@@ -11,7 +11,9 @@ mod error;
 mod folder;
 mod lock;
 mod manager;
+pub(crate) mod note;
 pub mod public_share;
+pub mod reset;
 pub mod sharing;
 mod sync_helpers;
 
@@ -219,6 +221,7 @@ impl Library {
 				.map_err(|e| {
 					LibraryError::Other(format!("Failed to create source manager: {e}"))
 				})?;
+				source_manager.screen_pending();
 				debug!("Source manager initialized for library {}", self.id());
 				Ok::<_, LibraryError>(Arc::new(source_manager))
 			})
@@ -253,6 +256,17 @@ impl Library {
 	/// Get core context
 	pub fn core_context(&self) -> &Arc<crate::context::CoreContext> {
 		&self.core_context
+	}
+
+	/// The device that opened this library.
+	///
+	/// Lookups take it from here and not from `get_current_device_id`, which is the device of
+	/// the last core that started in the process.
+	pub fn this_device(&self) -> Uuid {
+		self.core_context
+			.device_manager
+			.device_id()
+			.unwrap_or_else(|_| crate::device::get_current_device_id())
 	}
 
 	/// Initialize the sync service (called during library setup)
@@ -393,6 +407,9 @@ impl Library {
 			.map_err(|e| LibraryError::Other(format!("Failed to load devices: {}", e)))?;
 
 		let cache: HashMap<String, Uuid> = devices.into_iter().map(|d| (d.slug, d.uuid)).collect();
+		for (slug, id) in &cache {
+			crate::device::remember_device_slug(slug, *id);
+		}
 
 		debug!("Loaded {} devices into library cache", cache.len());
 
@@ -408,6 +425,11 @@ impl Library {
 
 		if slug == current_device_slug {
 			return Some(current_device_id);
+		}
+
+		// Paths name a device by its UUID when its slug would mean another one here.
+		if let Ok(device_id) = Uuid::parse_str(slug) {
+			return Some(device_id);
 		}
 
 		// Priority 2: Check library's device cache
@@ -630,8 +652,7 @@ impl Library {
 
 		// The archive databases use the library password too.
 		if let Some(sources) = self.source_manager() {
-			let pool = sources.engine().registry().pool().clone();
-			if tokio::time::timeout(std::time::Duration::from_secs(5), pool.close())
+			if tokio::time::timeout(std::time::Duration::from_secs(5), sources.stop())
 				.await
 				.is_err()
 			{

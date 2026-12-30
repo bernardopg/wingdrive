@@ -29,20 +29,26 @@ fn runtime_config_comes_from_the_data_dir_and_instance_values() {
 	);
 
 	let config = daemon_runtime_config_from_env(Some("/srv/wing".into()), None).unwrap();
-	assert_eq!(config.base_data_dir, PathBuf::from("/srv/wing"));
-	assert_eq!(config.data_dir, PathBuf::from("/srv/wing"));
+	// Windows adds the drive.
+	let base = std::path::absolute("/srv/wing").unwrap();
+	assert_eq!(config.base_data_dir, base);
+	assert_eq!(config.data_dir, base);
 	assert_eq!(config.socket_addr, "127.0.0.1:6969");
 	assert!(config.instance.is_none());
 
 	let config =
 		daemon_runtime_config_from_env(Some("/srv/wing".into()), Some("dev".into())).unwrap();
-	assert_eq!(config.data_dir, PathBuf::from("/srv/wing/instances/dev"));
+	assert_eq!(config.data_dir, base.join("instances").join("dev"));
 	assert_ne!(config.socket_addr, "127.0.0.1:6969");
 
 	let error = daemon_runtime_config_from_env(Some("/srv/wing".into()), Some("a b".into()))
 		.err()
 		.unwrap();
 	assert!(error.contains("letters, numbers"), "{error}");
+
+	// The login service gets this path and starts in another folder.
+	let config = daemon_runtime_config_from_env(Some("wing".into()), None).unwrap();
+	assert_eq!(config.base_data_dir, std::path::absolute("wing").unwrap());
 
 	// Without the variable the platform's data folder is used, if it resolves.
 	match daemon_runtime_config_from_env(None, None) {
@@ -88,7 +94,7 @@ fn instance_names_are_limited_in_length() {
 	let error = crate::daemon_runtime_config_for("/d".into(), Some(String::new()))
 		.err()
 		.unwrap();
-	assert!(error.contains("cannot be empty"), "{error}");
+	assert!(error.contains("is empty"), "{error}");
 }
 
 #[cfg(target_os = "linux")]
@@ -450,5 +456,5 @@ fn the_app_gives_a_cold_daemon_ten_minutes() {
 	// Tests run without a daemon next to their executable.
 	let error = launch.daemon_path.unwrap_err();
 	assert!(error.starts_with("Daemon binary not found"), "{error}");
-	assert!(!(launch.service_active)(Some("dev")));
+	assert!(!(launch.service_active)(Some("no-such-instance")));
 }

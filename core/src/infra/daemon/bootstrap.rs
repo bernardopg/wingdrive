@@ -36,6 +36,7 @@ pub async fn serve_claimed(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 	initialize_tracing_with_file_logging(&data_dir)?;
 	let socket_addr = claim.address().to_string();
+	let instance = claim.instance().map(str::to_string);
 	// Held to the end of the function, after the libraries are closed.
 	let (reserved, _running) = claim.split();
 
@@ -48,6 +49,10 @@ pub async fn serve_claimed(
 	let mut core = Core::new(data_dir.clone())
 		.await
 		.map_err(|e| format!("Failed to create core: {}", e))?;
+	if let Some(instance) = instance {
+		// Nobody else sets it, so there is no earlier name.
+		let _ = core.context.instance.set(instance);
+	}
 
 	// Core already attempted the configured transport. Keep local RPC available
 	// when it failed so the user can change settings without editing files.

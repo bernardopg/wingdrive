@@ -25,3 +25,27 @@ export function freshnessText(source: Pick<SourceInfo, "last_synced" | "stale" |
 	if (when) return i18n.t("dialogs:sources.syncFailedSince", { when });
 	return i18n.t(source.status === "error" ? "dialogs:sources.noGoodSync" : "dialogs:sources.neverSynced");
 }
+
+/**
+ * How many items a source holds, which is the length of its list. A source whose first import
+ * still runs says how far that is, because "0 items" reads as an empty service.
+ */
+export function itemCountText(
+	source: Pick<SourceInfo, "item_count" | "last_synced" | "progress" | "status">,
+): string {
+	const count = (key: string, items: number) =>
+		i18n.t(key, { count: items, formattedCount: items.toLocaleString(uiLocale()) });
+	if (source.last_synced || source.status !== "syncing") {
+		return count("dialogs:sources.itemCount", source.item_count);
+	}
+	const { progress } = source;
+	if (progress?.phase === "screening" && progress.total) {
+		return i18n.t("dialogs:sources.checking", {
+			done: progress.done.toLocaleString(uiLocale()),
+			total: progress.total.toLocaleString(uiLocale()),
+		});
+	}
+	return source.item_count > 0
+		? count("dialogs:sources.importingCount", source.item_count)
+		: i18n.t("dialogs:sources.importing");
+}

@@ -798,6 +798,14 @@ async fn sources_are_created_synced_browsed_updated_and_deleted() -> Result<()> 
 	)
 	.await?;
 	assert_eq!(paged.as_array().unwrap().len(), 1);
+	// The page below an item, by its place and not by how many are above it.
+	let below = rpc(
+		&harness,
+		"query:sources.list_items",
+		json!({ "source_id": source_id, "limit": 10, "offset": 0, "after": items[0]["position"] }),
+	)
+	.await?;
+	assert_eq!(below.as_array().unwrap()[..], items[1..]);
 
 	let item = rpc(
 		&harness,
@@ -1429,6 +1437,233 @@ async fn reset_requires_confirmation_and_empties_the_data_directory() -> Result<
 	.map_err(anyhow::Error::msg)?;
 	assert_eq!(output["success"], false);
 	assert_eq!(output["message"], "Data directory does not exist");
+	Ok(())
+}
+
+/// The folder has more than the data of the instance: the named instances, received files, and what
+/// people put beside their libraries. A daemon that loses its lock file cannot be found any more.
+#[tokio::test]
+async fn a_reset_in_the_app_deletes_only_the_data_of_the_instance() -> Result<()> {
+	let harness = harness("ops_reset_others").await?;
+	let data_dir = harness.core.context.data_dir.clone();
+	let elsewhere = harness.core.context.data_dir.with_file_name("elsewhere");
+	let kept = [
+		data_dir.join("daemon.lock"),
+		data_dir.join("instances").join("dev").join("device.json"),
+		data_dir.join("Wingdrop").join("photo.jpg"),
+		data_dir.join("cli.json"),
+		data_dir.join("backup of mine").join("library.db"),
+		data_dir.join("notes of mine.txt"),
+		elsewhere.join("model.bin"),
+	];
+	for file in &kept {
+		std::fs::create_dir_all(file.parent().unwrap())?;
+		std::fs::write(file, "keep")?;
+	}
+	#[cfg(unix)]
+	std::os::unix::fs::symlink(&elsewhere, data_dir.join("models"))?;
+
+	let output = RpcServer::execute_json_operation(
+		"action:core.reset.input",
+		None,
+		json!({ "confirm": true }),
+		&harness.core,
+	)
+	.await
+	.map_err(anyhow::Error::msg)?;
+	assert_eq!(output["success"], true, "{output}");
+	assert_eq!(output["remaining"], json!([]));
+	for file in &kept {
+		let text = std::fs::read_to_string(file).ok();
+		assert_eq!(text.as_deref(), Some("keep"), "{file:?}");
+	}
+	let mut left: Vec<_> = std::fs::read_dir(&data_dir)?
+		.map(|entry| entry.unwrap().file_name().into_string().unwrap())
+		.collect();
+	left.sort();
+	assert_eq!(
+		left,
+		[
+			"Wingdrop",
+			"backup of mine",
+			"cli.json",
+			"daemon.lock",
+			"instances",
+			"notes of mine.txt"
+		]
+	);
+	Ok(())
+}
+
+/// The daemon runs on, so on Windows it can have some of its files open.
+#[tokio::test]
+async fn a_reset_in_the_app_goes_on_after_a_file_it_cannot_delete() -> Result<()> {
+	let harness = harness("ops_reset_open").await?;
+	let data_dir = harness.core.context.data_dir.clone();
+	let folder = data_dir.join("cache").join("in use");
+	std::fs::create_dir_all(&folder)?;
+	std::fs::write(folder.join("file"), "open")?;
+	#[cfg(windows)]
+	let _open = {
+		use std::os::windows::fs::OpenOptionsExt;
+		std::fs::OpenOptions::new()
+			.read(true)
+			.share_mode(0)
+			.open(folder.join("file"))?
+	};
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::PermissionsExt;
+		std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555))?;
+		// Root deletes it all the same, so there is nothing to see.
+		if std::fs::write(folder.join("probe"), "").is_ok() {
+			return Ok(());
+		}
+	}
+	// `libraries`, `logs` and the settings come after `cache`.
+	assert!(data_dir.join("libraries").exists());
+
+	let output = RpcServer::execute_json_operation(
+		"action:core.reset.input",
+		None,
+		json!({ "confirm": true }),
+		&harness.core,
+	)
+	.await
+	.map_err(anyhow::Error::msg)?;
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::PermissionsExt;
+		std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755))?;
+	}
+	assert_eq!(output["success"], false, "{output}");
+	assert_eq!(output["remaining"], json!(["cache"]));
+	assert!(output["message"].as_str().unwrap().contains("cache"));
+	assert!(folder.join("file").exists());
+	let left = std::fs::read_dir(&data_dir)?.count();
+	assert_eq!(left, 1, "only the cache is left");
+	Ok(())
+}
+
+/// The lock that this test holds stands for another daemon on the same libraries folder.
+#[tokio::test]
+async fn reset_leaves_a_library_that_another_daemon_has_open() -> Result<()> {
+	let harness = harness("ops_reset_shared").await?;
+	let libraries = &harness.core.libraries;
+	let data_dir = harness.core.context.data_dir.clone();
+	let mut paths = Vec::new();
+	for name in ["Closed", "Used"] {
+		let library = libraries
+			.create_library(name, None, harness.core.context.clone())
+			.await?;
+		let (id, path) = (library.id(), library.path().to_path_buf());
+		drop(library);
+		libraries.close_library(id).await?;
+		paths.push(path);
+	}
+	let [closed, used] = [&paths[0], &paths[1]];
+	let database = std::fs::read(used.join("library.db"))?;
+	let owner = wing_core::library::LibraryLock::acquire(used)?;
+
+	let reset = || async {
+		RpcServer::execute_json_operation(
+			"action:core.reset.input",
+			None,
+			json!({ "confirm": true }),
+			&harness.core,
+		)
+		.await
+		.map_err(anyhow::Error::msg)
+	};
+	let output = reset().await?;
+	assert!(
+		std::fs::read(used.join("library.db")).is_ok_and(|now| now == database)
+			&& used.join("library.json").exists(),
+		"the library of the other daemon is gone"
+	);
+	assert!(!closed.exists());
+	assert_eq!(output["success"], true);
+	assert_eq!(output["kept_libraries"], json!(["Used"]));
+	assert!(output["message"].as_str().unwrap().contains("Used"));
+	let left: Vec<_> = std::fs::read_dir(&data_dir)?
+		.map(|entry| entry.unwrap().path())
+		.collect();
+	assert_eq!(left, [used.parent().unwrap()], "settings and caches stay");
+	assert_eq!(std::fs::read_dir(&left[0])?.count(), 1);
+
+	// The libraries folder can also be a link to where another daemon keeps its own.
+	let elsewhere = tempfile::tempdir()?;
+	let shared = elsewhere.path().join("shared");
+	drop(owner);
+	std::fs::rename(&left[0], &shared)?;
+	#[cfg(unix)]
+	{
+		std::os::unix::fs::symlink(&shared, &left[0])?;
+		let output = reset().await?;
+		assert_eq!(output["kept_libraries"], json!([]));
+		assert!(std::fs::symlink_metadata(&left[0]).is_err());
+		assert!(shared
+			.join(used.file_name().unwrap())
+			.join("library.json")
+			.exists());
+	}
+	Ok(())
+}
+
+/// One library that cannot be deleted does not stop the reset.
+#[tokio::test]
+async fn reset_goes_on_after_what_it_cannot_delete_and_names_it() -> Result<()> {
+	let harness = harness("ops_reset_partly").await?;
+	let libraries = &harness.core.libraries;
+	let data_dir = harness.core.context.data_dir.clone();
+	let mut paths = Vec::new();
+	for name in ["Closed", "Open", "Stuck"] {
+		let library = libraries
+			.create_library(name, None, harness.core.context.clone())
+			.await?;
+		let (id, path) = (library.id(), library.path().to_path_buf());
+		drop(library);
+		if name != "Open" {
+			libraries.close_library(id).await?;
+		}
+		paths.push(path);
+	}
+	let [closed, open, stuck] = [&paths[0], &paths[1], &paths[2]];
+	// Files cannot be written where a folder is, neither the mark of a deletion nor a lock.
+	std::fs::create_dir_all(open.join(".winglibrary.deleting").join("x"))?;
+	std::fs::create_dir_all(stuck.join(".winglibrary.lock").join("x"))?;
+	// The disk of this one is not there.
+	let link = closed.with_file_name("Away.winglibrary");
+	#[cfg(unix)]
+	std::os::unix::fs::symlink(data_dir.join("nowhere"), &link)?;
+
+	let output = RpcServer::execute_json_operation(
+		"action:core.reset.input",
+		None,
+		json!({ "confirm": true }),
+		&harness.core,
+	)
+	.await
+	.map_err(anyhow::Error::msg)?;
+	assert!(!closed.exists());
+	assert!(std::fs::symlink_metadata(&link).is_err(), "the link stays");
+	assert!(libraries.list().await.is_empty());
+	let left: Vec<_> = std::fs::read_dir(&data_dir)?
+		.map(|entry| entry.unwrap().path())
+		.collect();
+	assert_eq!(
+		left,
+		[closed.parent().unwrap()],
+		"settings and pairings stay"
+	);
+	assert_eq!(output["success"], false);
+	assert_eq!(output["kept_libraries"], json!([]));
+	let names = ["Open.winglibrary", "Stuck.winglibrary"]
+		.map(|name| Path::new("libraries").join(name).display().to_string());
+	assert_eq!(output["remaining"], json!(names));
+	for name in names {
+		assert!(output["message"].as_str().unwrap().contains(&name));
+	}
 	Ok(())
 }
 

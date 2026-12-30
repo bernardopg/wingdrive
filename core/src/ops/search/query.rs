@@ -16,6 +16,7 @@ use crate::{
 		user_metadata, user_metadata_tag,
 	},
 	infra::query::LibraryQuery,
+	ops::indexing::PathResolver,
 };
 
 use sea_orm::{
@@ -28,8 +29,6 @@ use specta::Type;
 use std::collections::HashSet;
 use std::sync::Arc;
 use uuid::Uuid;
-
-use crate::domain::addressing::join_entry_path;
 
 /// Most FTS matches one search reads. Total and facets cover this many at most.
 // shortcut: matches past the cap are unreachable; page in SQL if libraries outgrow it.
@@ -98,7 +97,7 @@ impl FileSearchQuery {
 
 		let db = library.db();
 		// Determine which index to use (ephemeral or persistent)
-		let index_type = self.determine_index_type(&context, db.conn()).await?;
+		let index_type = self.determine_index_type(&context, &library).await?;
 
 		tracing::info!(
 			"Search scope: {:?}, index: {:?}, mode: {:?}, limit: {}, offset: {}",
@@ -128,10 +127,17 @@ impl FileSearchQuery {
 						.collect();
 					hits.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 					hits.truncate(FTS_MATCH_CAP as usize);
-					self.materialize(db.conn(), "", hits, self.input.pagination.limit)
-						.await?
+					self.materialize(
+						db.conn(),
+						library.this_device(),
+						"",
+						hits,
+						self.input.pagination.limit,
+					)
+					.await?
 				} else {
-					self.search_page(db.conn(), preview).await?
+					self.search_page(db.conn(), library.this_device(), preview)
+						.await?
 				};
 				crate::infra::job::budget::record_search(start_time.elapsed());
 				let execution_time = start_time.elapsed().as_millis() as u64;
@@ -158,65 +164,25 @@ impl FileSearchQuery {
 }
 
 impl FileSearchQuery {
-	/// Construct full path for an entry by joining with directory_paths
-	async fn construct_full_path(
-		&self,
-		entry_model: &entry::Model,
-		db: &DatabaseConnection,
-	) -> QueryResult<String> {
-		// Entries store the extension apart from the name; the path on disk has both.
-		let file_name = match entry_model.extension.as_deref() {
-			Some(ext)
-				if !ext.is_empty() && entry_model.entry_kind() != entry::EntryKind::Directory =>
-			{
-				format!("{}.{}", entry_model.name, ext)
-			}
-			_ => entry_model.name.clone(),
-		};
-
-		// If this is a root entry (no parent), return just the name
-		if entry_model.parent_id.is_none() {
-			return Ok(format!("/{}", file_name));
-		}
-
-		// Find the parent directory entry
-		if let Some(parent_id) = entry_model.parent_id {
-			// Look up the directory path in directory_paths table
-			let directory_path = directory_paths::Entity::find()
-				.filter(directory_paths::Column::EntryId.eq(parent_id))
-				.one(db)
-				.await?
-				.ok_or_else(|| {
-					QueryError::Internal(format!(
-						"Directory path not found for parent_id: {}",
-						parent_id.to_string()
-					))
-				})?;
-
-			Ok(join_entry_path(&directory_path.path, &file_name))
-		} else {
-			// Fallback for entries without parent
-			Ok(format!("/{}", file_name))
-		}
-	}
-
 	/// Execute fast search using FTS5 with efficient batch joins
 	pub async fn execute_fast_search(
 		&self,
 		db: &DatabaseConnection,
 		_device_slug_map: &std::collections::HashMap<Uuid, String>,
 	) -> QueryResult<SearchPage> {
-		self.search_page(db, None).await
+		self.search_page(db, crate::device::get_current_device_id(), None)
+			.await
 	}
 
 	async fn search_page(
 		&self,
 		db: &DatabaseConnection,
+		this_device: Uuid,
 		preview: Preview<'_>,
 	) -> QueryResult<SearchPage> {
 		// For empty queries (recents view), skip FTS and query entries directly
 		if self.input.query.trim().is_empty() {
-			let results = self.execute_fast_search_no_fts(db).await?;
+			let results = self.execute_fast_search_no_fts(db, this_device).await?;
 			return Ok(SearchPage {
 				total: PaginatorTrait::count(self.no_fts_query(db).await?, db).await?,
 				facets: SearchFacets::from_results(&results),
@@ -244,6 +210,7 @@ impl FileSearchQuery {
 				let first = self
 					.materialize(
 						db,
+						this_device,
 						&fts_query,
 						candidates,
 						self.input.pagination.limit.min(16),
@@ -256,13 +223,20 @@ impl FileSearchQuery {
 		}
 		self.append_substring_matches(db, &mut fts_results, expression.as_ref())
 			.await?;
-		self.materialize(db, &fts_query, fts_results, self.input.pagination.limit)
-			.await
+		self.materialize(
+			db,
+			this_device,
+			&fts_query,
+			fts_results,
+			self.input.pagination.limit,
+		)
+		.await
 	}
 
 	async fn materialize(
 		&self,
 		db: &DatabaseConnection,
+		this_device: Uuid,
 		fts_query: &str,
 		mut fts_results: Vec<(i32, f64)>,
 		limit: u32,
@@ -431,8 +405,6 @@ impl FileSearchQuery {
 			.collect::<Vec<_>>()
 			.join(",");
 
-		// Join directory_paths on parent_id directly - every directory has its full
-		// absolute path stored, so the parent of any file gives us the containing folder path.
 		let sql_query = format!(
 			r#"
 			SELECT
@@ -449,8 +421,8 @@ impl FileSearchQuery {
 				e.modified_at as entry_modified_at,
 				e.accessed_at as entry_accessed_at,
 				e.content_id as entry_content_id,
-				dp.path as parent_path,
-				d.slug as device_slug,
+				e.parent_id as entry_parent_id,
+				e.volume_id as entry_volume_id,
 				ck.name as content_kind_name,
 				ci.uuid as content_identity_uuid,
 				ci.content_hash as content_hash,
@@ -462,9 +434,6 @@ impl FileSearchQuery {
 				ci.first_seen_at as first_seen_at,
 				ci.last_verified_at as last_verified_at
 			FROM entries e
-			LEFT JOIN directory_paths dp ON dp.entry_id = e.parent_id
-			LEFT JOIN volumes v ON e.volume_id = v.id
-			LEFT JOIN devices d ON v.device_id = d.uuid
 			LEFT JOIN content_identities ci ON e.content_id = ci.id
 			LEFT JOIN content_kinds ck ON ci.kind_id = ck.id
 			WHERE e.id IN ({})
@@ -533,6 +502,8 @@ impl FileSearchQuery {
 				});
 		}
 
+		let mut paths = PathResolver::wing_paths_of_rows(db, this_device, &rows).await?;
+
 		// Convert results to FileSearchResult objects
 		let mut results = Vec::new();
 		for row in rows {
@@ -555,8 +526,6 @@ impl FileSearchQuery {
 				row.try_get("", "entry_accessed_at").ok();
 
 			// Get joined data
-			let parent_path: Option<String> = row.try_get("", "parent_path").ok();
-			let device_slug: Option<String> = row.try_get("", "device_slug").ok();
 			let content_kind_name: Option<String> = row.try_get("", "content_kind_name").ok();
 			let content_identity_uuid: Option<Uuid> =
 				row.try_get("", "content_identity_uuid").ok().flatten();
@@ -573,24 +542,9 @@ impl FileSearchQuery {
 			let last_verified_at: Option<crate::timestamp::Timestamp> =
 				row.try_get("", "last_verified_at").ok();
 
-			// Build full path: parent directory path + filename (with extension)
-			let file_path = if let Some(dir_path) = parent_path {
-				let file_name = if let Some(ext) = &entry_extension {
-					format!("{}.{}", entry_name, ext)
-				} else {
-					entry_name.clone()
-				};
-				join_entry_path(&dir_path, &file_name)
-			} else {
-				// Entry has no parent (is a root entry) - use name directly
-				format!("/{}", entry_name)
-			};
-
-			// Create WingPath with device_slug from join
-			let wing_path = WingPath::Physical {
-				device_slug: device_slug
-					.unwrap_or_else(|| crate::device::get_current_device_slug()),
-				path: file_path.into(),
+			let Some(wing_path) = paths.remove(&entry_id) else {
+				tracing::warn!("Skipping entry {entry_id}: no stored path");
+				continue;
 			};
 
 			// Create entity model for File conversion
@@ -959,56 +913,22 @@ impl FileSearchQuery {
 		Some(crate::domain::ContentKind::from(kind_name.as_str()))
 	}
 
-	/// Convert an entry model to a FileSearchResult with device and path resolution
-	async fn entry_to_search_result(
+	/// Convert an entry model to a FileSearchResult
+	fn entry_to_search_result(
 		&self,
 		entry_model: entry::Model,
-		db: &DatabaseConnection,
+		wing_path: WingPath,
 		score: f32,
-	) -> QueryResult<Option<crate::ops::search::output::FileSearchResult>> {
-		// Skip entries without volume_id (can't determine device slug)
-		let Some(volume_id) = entry_model.volume_id else {
-			return Ok(None);
-		};
-
-		// Get volume to find device info
-		let Some(volume) = crate::infra::db::entities::volume::Entity::find_by_id(volume_id)
-			.one(db)
-			.await?
-		else {
-			return Ok(None);
-		};
-
-		// Get device to find slug
-		let Some(device) = crate::infra::db::entities::device::Entity::find()
-			.filter(crate::infra::db::entities::device::Column::Uuid.eq(volume.device_id))
-			.one(db)
-			.await?
-		else {
-			return Ok(None);
-		};
-
-		// Construct full path
-		let full_path = self.construct_full_path(&entry_model, db).await?;
-
-		// Build WingPath
-		let wing_path = crate::domain::addressing::WingPath::Physical {
-			device_slug: device.slug,
-			path: full_path.into(),
-		};
-
-		// Use File::from_entity_model to properly construct the file
-		let file = crate::domain::File::from_entity_model(entry_model, wing_path);
-
-		Ok(Some(crate::ops::search::output::FileSearchResult {
-			file,
+	) -> crate::ops::search::output::FileSearchResult {
+		crate::ops::search::output::FileSearchResult {
+			file: File::from_entity_model(entry_model, wing_path),
 			score,
 			score_breakdown: crate::ops::search::output::ScoreBreakdown::new(
 				score, None, 0.0, 0.0, 0.0,
 			),
 			highlights: Vec::new(),
 			matched_content: None,
-		}))
+		}
 	}
 
 	/// Entries matching the filters of a search without a text query.
@@ -1087,6 +1007,7 @@ impl FileSearchQuery {
 	async fn execute_fast_search_no_fts(
 		&self,
 		db: &DatabaseConnection,
+		this_device: Uuid,
 	) -> QueryResult<Vec<crate::ops::search::output::FileSearchResult>> {
 		tracing::info!(
 			"Executing fast search without FTS (empty query), sorting by {:?}",
@@ -1192,11 +1113,14 @@ impl FileSearchQuery {
 		let identities_by_content_id: std::collections::HashMap<i32, &content_identity::Model> =
 			content_identities.iter().map(|ci| (ci.id, ci)).collect();
 
+		let mut paths = PathResolver::wing_paths(db, this_device, &entries).await?;
+
 		// Convert entries to FileSearchResult, hydrating each with content_identity
 		let mut results = Vec::new();
 		for entry_model in entries {
 			let content_id = entry_model.content_id;
-			if let Some(mut result) = self.entry_to_search_result(entry_model, db, 1.0).await? {
+			if let Some(wing_path) = paths.remove(&entry_model.id) {
+				let mut result = self.entry_to_search_result(entry_model, wing_path, 1.0);
 				result.file.favorite = favorite_entry_ids.contains(&result.file.id);
 				if let Some(cid) = content_id {
 					if let Some(ci) = identities_by_content_id.get(&cid) {
@@ -1567,7 +1491,10 @@ impl FileSearchQuery {
 		&self,
 		db: &DatabaseConnection,
 	) -> QueryResult<Vec<EnhancedFileSearchResult>> {
-		let entry_results = self.search_page(db, None).await?.results;
+		let entry_results = self
+			.search_page(db, crate::device::get_current_device_id(), None)
+			.await?
+			.results;
 
 		if entry_results.is_empty() {
 			return Ok(Vec::new());
@@ -1592,23 +1519,27 @@ impl FileSearchQuery {
 	async fn determine_index_type(
 		&self,
 		context: &Arc<CoreContext>,
-		db: &DatabaseConnection,
+		library: &crate::library::Library,
 	) -> QueryResult<crate::ops::search::IndexType> {
 		use crate::ops::search::IndexType;
+		let db = library.db().conn();
+		let this_device = library.this_device();
 
 		match &self.input.scope {
 			SearchScope::Path { path } => {
 				// Check if location has IndexMode::None
-				if let Some(should_use_ephemeral) = self.check_location_index_mode(path, db).await {
+				if let Some(should_use_ephemeral) =
+					self.check_location_index_mode(path, this_device, db).await
+				{
 					if should_use_ephemeral {
 						return Ok(IndexType::Ephemeral);
 					}
 				}
 
 				// Try to find path in database
-				match self.find_parent_directory(path, db).await {
-					Ok(_) => Ok(IndexType::Persistent),
-					Err(_) => {
+				match PathResolver::find_folder(db, this_device, path).await? {
+					Some(_) => Ok(IndexType::Persistent),
+					None => {
 						// Path not indexed - check if ephemeral cache has it
 						let cache = context.ephemeral_cache();
 						let local_path = match path {
@@ -1645,53 +1576,18 @@ impl FileSearchQuery {
 	async fn check_location_index_mode(
 		&self,
 		path: &WingPath,
+		this_device: Uuid,
 		db: &DatabaseConnection,
 	) -> Option<bool> {
-		match path {
-			WingPath::Physical { path, .. } => crate::location::nesting::is_unindexed(db, path)
-				.await
-				.ok()?,
-			_ => None,
-		}
-	}
-
-	/// Find parent directory entry for a given path
-	async fn find_parent_directory(
-		&self,
-		path: &WingPath,
-		db: &DatabaseConnection,
-	) -> QueryResult<entry::Model> {
-		match path {
-			WingPath::Physical { path, .. } => {
-				// Get the directory path string
-				let path_str = path.to_string_lossy().to_string();
-
-				// Look up in directory_paths table
-				let dir_path = directory_paths::Entity::find()
-					.filter(directory_paths::Column::Path.eq(&path_str))
-					.one(db)
-					.await?;
-
-				if let Some(dir_path) = dir_path {
-					// Get the entry
-					let entry = entry::Entity::find_by_id(dir_path.entry_id)
-						.one(db)
-						.await?
-						.ok_or_else(|| {
-							QueryError::Internal("Entry not found for directory path".to_string())
-						})?;
-
-					Ok(entry)
-				} else {
-					Err(QueryError::Internal(
-						"Path not found in database".to_string(),
-					))
-				}
-			}
-			_ => Err(QueryError::Internal(
-				"Only physical paths supported for directory lookup".to_string(),
-			)),
-		}
+		let WingPath::Physical { device_slug, path } = path else {
+			return None;
+		};
+		let device = PathResolver::find_device(db, this_device, device_slug)
+			.await
+			.ok()?;
+		crate::location::nesting::is_unindexed(db, device, path)
+			.await
+			.ok()?
 	}
 
 	/// Execute search using ephemeral index
@@ -1712,8 +1608,10 @@ impl FileSearchQuery {
 		};
 
 		let cache = context.ephemeral_cache();
-		let lookup =
-			crate::ops::indexing::ephemeral::DatabaseUuidLookup::new(library.db().conn().clone());
+		let lookup = crate::ops::indexing::ephemeral::DatabaseUuidLookup::new(
+			library.db().conn().clone(),
+			library.this_device(),
+		);
 		let page = crate::ops::search::ephemeral_search::search_ephemeral_index(
 			&self.input.query,
 			path,

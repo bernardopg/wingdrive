@@ -60,13 +60,37 @@ async fn a_folder_is_a_library_only_with_its_config() {
 		assert_eq!(state(&path).await.unwrap(), expected, "{files:?}");
 	}
 	let (_dir, path) = folder_with(&[]);
-	assert_eq!(state(&path.join("gone")).await.unwrap(), State::Missing);
+	assert_eq!(state(&path.join("gone")).await.unwrap(), State::Nothing);
+	// A link to a disk that is not there.
+	#[cfg(unix)]
+	{
+		let link = path.join("Away.winglibrary");
+		std::os::unix::fs::symlink("/nowhere/library", &link).unwrap();
+		assert_eq!(state(&link).await.unwrap(), State::Empty);
+		// A disk that is there. Every Linux has one that is empty for this process.
+		assert!(!is_mounted(&path));
+		#[cfg(target_os = "linux")]
+		{
+			assert!(is_mounted(Path::new("/proc")));
+			// What counts is where a link leads to, not the disk that the link is on.
+			let other_disk = tempfile::tempdir_in("/dev/shm").unwrap();
+			let link = |name: &str, target: &Path| {
+				let link = other_disk.path().join(name);
+				std::os::unix::fs::symlink(target, &link).unwrap();
+				link
+			};
+			let (_dir, unmounted) = folder_with(&[]);
+			let away = link("Away.winglibrary", &unmounted);
+			assert_eq!(state(&away).await.unwrap(), State::Empty);
+			assert!(is_mounted(&link("There.winglibrary", Path::new("/proc"))));
+		}
+	}
 }
 
 #[tokio::test]
 async fn a_new_library_is_locked_before_it_has_a_file_and_whole_when_it_appears() {
 	let dir = TempDir::new().unwrap();
-	let (path, lock) = create(dir.path(), "Taxes").await.unwrap();
+	let (path, lock) = create(dir.path(), "Taxes", dir.path()).await.unwrap();
 	assert_eq!(path, dir.path().join("Taxes.winglibrary"));
 	assert!(LibraryLock::is_locked(&path));
 	assert_eq!(state(&path).await.unwrap(), State::Unfinished);
@@ -97,7 +121,7 @@ async fn creators_with_the_same_name_never_share_a_folder() {
 	let creators: Vec<_> = (0..8)
 		.map(|_| {
 			let base = base.clone();
-			tokio::spawn(async move { create(&base, "Same").await.unwrap() })
+			tokio::spawn(async move { create(&base, "Same", &base).await.unwrap() })
 		})
 		.collect();
 	let mut created = Vec::new();
@@ -117,7 +141,7 @@ async fn creators_with_the_same_name_never_share_a_folder() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_lock_stays_until_the_last_file_of_a_deleted_library_is_gone() {
 	let dir = TempDir::new().unwrap();
-	let (path, lock) = create(dir.path(), "Large").await.unwrap();
+	let (path, lock) = create(dir.path(), "Large", dir.path()).await.unwrap();
 	for folder in 0..20 {
 		let folder = path.join("sidecars").join(folder.to_string());
 		fs::create_dir_all(&folder).unwrap();
@@ -134,7 +158,7 @@ async fn the_lock_stays_until_the_last_file_of_a_deleted_library_is_gone() {
 			while !done.load(Ordering::SeqCst) {
 				let is_locked = LibraryLock::is_locked(&path);
 				// Later than the question about the lock, so a file here was there then.
-				let files = contents(&path).unwrap_or_default();
+				let files = leftovers(&path).unwrap_or_default();
 				if !files.is_empty() {
 					assert!(is_locked, "{files:?} without a lock");
 				}
@@ -159,7 +183,7 @@ async fn the_lock_stays_until_the_last_file_of_a_deleted_library_is_gone() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_late_file_does_not_stop_a_deletion() {
 	let dir = TempDir::new().unwrap();
-	let (path, lock) = create(dir.path(), "Busy").await.unwrap();
+	let (path, lock) = create(dir.path(), "Busy", dir.path()).await.unwrap();
 	publish(&path, &config("Busy")).await.unwrap();
 	let late = path.join("logs");
 	// Without a pause, so that some come after the folder was empty and before it is gone.
@@ -215,27 +239,17 @@ async fn a_leftover_that_became_a_library_stays() {
 #[tokio::test]
 async fn a_restored_library_appears_whole_in_its_locked_folder() {
 	let dir = TempDir::new().unwrap();
-	let staging = dir.path().join("staging");
-	fs::create_dir_all(staging.join("previews")).unwrap();
-	config("Back")
-		.save(&staging.join(CONFIG_FILENAME))
-		.await
-		.unwrap();
-	fs::write(staging.join("library.db"), "rows").unwrap();
-	let (path, _lock) = create(dir.path(), "Back").await.unwrap();
-	move_in(&path, &staging).await.unwrap();
-	assert_eq!(
-		names(&path),
-		[LOCK_FILENAME, "library.db", CONFIG_FILENAME, "previews"]
-	);
+	let (path, _lock) = create(dir.path(), "Back", dir.path()).await.unwrap();
+	config("Back").save(&path.join("restored")).await.unwrap();
+	fs::write(path.join("library.db"), "rows").unwrap();
+	assert_eq!(state(&path).await.unwrap(), State::Unfinished);
+	publish_file(&path, "restored").await.unwrap();
+	assert_eq!(names(&path), [LOCK_FILENAME, "library.db", CONFIG_FILENAME]);
 	assert!(LibraryLock::is_locked(&path));
 
 	// Without a config it is no library, and the folder stays a leftover.
-	let empty = dir.path().join("empty");
-	fs::create_dir(&empty).unwrap();
-	let (path, _lock) = create(dir.path(), "Nothing").await.unwrap();
-	fs::remove_file(path.join(CREATING)).unwrap();
-	move_in(&path, &empty).await.unwrap_err();
+	let (path, _lock) = create(dir.path(), "Nothing", dir.path()).await.unwrap();
+	publish_file(&path, "restored").await.unwrap_err();
 	assert_eq!(state(&path).await.unwrap(), State::Unfinished);
 }
 
@@ -314,4 +328,83 @@ async fn a_library_on_a_mount_point_leaves_an_empty_folder() {
 	let held = lock(&path).await.unwrap();
 	remove_with(&path, held, |_| Err(io::ErrorKind::PermissionDenied.into())).unwrap_err();
 	assert_eq!(state(&path).await.unwrap(), State::Unfinished);
+}
+
+#[tokio::test]
+async fn a_copy_that_goes_on_changes_the_contents() {
+	let (_dir, path) = folder_with(&[CONFIG_FILENAME, "sidecars/a/b"]);
+	let mut before = contents(&path).await.unwrap();
+	assert_eq!(contents(&path).await.unwrap(), before);
+	// Another daemon asks for the lock.
+	fs::write(path.join(LOCK_FILENAME), "").unwrap();
+	assert_eq!(contents(&path).await.unwrap(), before);
+
+	let deep = path.join("sidecars").join("a");
+	let steps: [&dyn Fn(); 4] = [
+		&|| fs::write(deep.join("c"), "").unwrap(),
+		&|| fs::write(deep.join("c"), "more").unwrap(),
+		&|| fs::create_dir(deep.join("d")).unwrap(),
+		// The same size, as when a tool sets the size first and then writes.
+		&|| {
+			let file = fs::File::options()
+				.write(true)
+				.open(deep.join("c"))
+				.unwrap();
+			file.set_modified(SystemTime::now() + Duration::from_secs(60))
+				.unwrap();
+		},
+	];
+	for step in steps {
+		step();
+		let after = contents(&path).await.unwrap();
+		assert_ne!(after, before);
+		before = after;
+	}
+}
+
+/// Root reads both, so there this only shows that the rest counts.
+#[tokio::test]
+async fn what_nobody_may_read_does_not_hide_the_rest() {
+	let (_dir, path) = folder_with(&[CONFIG_FILENAME, "logs/a", "lost+found/x", "private/x"]);
+	let before = contents(&path).await.unwrap();
+	assert_eq!(before.unreadable, None);
+	fs::write(path.join("lost+found").join("y"), "found").unwrap();
+	assert_eq!(contents(&path).await.unwrap(), before, "lost+found counts");
+
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::PermissionsExt;
+
+		let private = path.join("private");
+		let allow = |mode| fs::set_permissions(&private, fs::Permissions::from_mode(mode)).unwrap();
+		allow(0o000);
+		let is_refused = fs::read_dir(&private).is_err();
+		let before = contents(&path).await.unwrap();
+		fs::write(path.join("logs").join("a"), "something more").unwrap();
+		let after = contents(&path).await.unwrap();
+		allow(0o755);
+		assert_ne!(before, after, "the rest does not count");
+		let refused = is_refused.then_some((private, io::ErrorKind::PermissionDenied));
+		assert_eq!(after.unreadable, refused);
+	}
+
+	let gone = contents(&path.join("gone")).await.unwrap_err();
+	assert_eq!(gone.kind(), io::ErrorKind::NotFound);
+}
+
+#[tokio::test]
+async fn only_a_link_to_nowhere_goes_without_a_lock() {
+	for spelling in 0..2 {
+		let (_dir, link, target) = linked(&[CONFIG_FILENAME]);
+		let path = &spellings(&link)[spelling];
+		assert!(!remove_dangling_link(path).await.unwrap());
+		assert!(!remove_dangling_link(&target).await.unwrap());
+		assert!(link.exists() && target.exists());
+
+		let away = target.with_file_name("Away");
+		fs::rename(&target, &away).unwrap();
+		assert!(remove_dangling_link(path).await.unwrap(), "{path:?}");
+		assert!(fs::symlink_metadata(&link).is_err(), "the link is left");
+		assert_eq!(names(&away), [CONFIG_FILENAME]);
+	}
 }

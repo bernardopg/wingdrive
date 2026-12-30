@@ -66,14 +66,7 @@ impl LibraryQuery for GetSourceItemQuery {
 			.get_item(&self.input.source_id, &self.input.item_id)
 			.await
 			.map_err(QueryError::Internal)?;
-		Ok(item.map(|item| SourceItem {
-			id: item.id,
-			external_id: item.external_id,
-			title: item.title,
-			preview: item.preview,
-			subtitle: item.subtitle,
-			date: item.date,
-		}))
+		Ok(item.map(Into::into))
 	}
 }
 

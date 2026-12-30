@@ -221,6 +221,11 @@ impl Boundaries {
 				.any(|parent| self.0.contains(parent))
 	}
 
+	/// Leaves the nested roots of `other` alone too.
+	pub(crate) fn extend(&mut self, other: Self) {
+		self.0.extend(other.0);
+	}
+
 	/// Follows a folder found at a new path during the scan.
 	pub fn moved(&mut self, from: &Path, to: &Path) {
 		if self.0.iter().any(|path| path.starts_with(from)) {
@@ -448,18 +453,21 @@ pub(crate) async fn is_indexed<C: ConnectionTrait>(db: &C, entry_id: i32) -> Res
 		.is_some())
 }
 
-/// Whether every location that contains `path` leaves it unindexed, or `None`
-/// when no location contains it.
+/// Whether every location of `device` that contains `path` leaves it unindexed, or `None`
+/// when no location contains it. Without a device, the locations of all of them count.
 pub(crate) async fn is_unindexed<C: ConnectionTrait>(
 	db: &C,
+	device: Option<Uuid>,
 	path: &Path,
 ) -> Result<Option<bool>, DbErr> {
 	let mut unindexed = None;
 	for row in db
 		.query_all_raw(sql(
 			"SELECT dp.path, l.index_mode FROM locations l
-			 JOIN directory_paths dp ON dp.entry_id = l.entry_id",
-			[],
+			 JOIN directory_paths dp ON dp.entry_id = l.entry_id
+			 JOIN devices d ON d.id = l.device_id
+			 WHERE ?1 IS NULL OR d.uuid = ?1",
+			[device.into()],
 		))
 		.await?
 	{

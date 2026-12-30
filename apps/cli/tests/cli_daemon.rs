@@ -684,6 +684,7 @@ fn read_commands_print_one_json_document() {
 		&["network", "status"],
 		&["network", "devices"],
 		&["redundancy", "summary"],
+		&["redundancy", "runs"],
 		&["integrations", "list"],
 		&["search", "files", "notes"],
 	] {
@@ -1192,5 +1193,466 @@ fn a_location_without_a_name_has_the_name_of_its_folder() {
 			.unwrap_or_else(|| panic!("no {folder} in {locations}"));
 		let expected = name.filter(|name| !name.is_empty()).unwrap_or(folder);
 		assert_eq!(added["name"], expected, "{added}");
+	}
+}
+
+/// `wing` in `folder`, for the daemon of `instance` below `base`. Nobody is asked to confirm.
+fn wing_in(folder: &Path, base: &Path, instance: Option<&str>, args: &[&str]) -> Output {
+	let mut command = Command::new(env!("CARGO_BIN_EXE_wing"));
+	command
+		.current_dir(folder)
+		.env("WING_CLI_YES", "1")
+		.env("HOME", base)
+		.env_remove("XDG_CONFIG_HOME")
+		.arg("--data-dir")
+		.arg(base);
+	if let Some(instance) = instance {
+		command.args(["--instance", instance]);
+	}
+	command.args(args).output().expect("run wing")
+}
+
+fn write(path: &Path, text: &str) {
+	fs::create_dir_all(path.parent().unwrap()).unwrap();
+	fs::write(path, text).unwrap();
+}
+
+/// What the default instance, another instance and the person at the computer have in `base`.
+fn data_of_others(base: &Path) -> Vec<PathBuf> {
+	let files: Vec<PathBuf> = [
+		"libraries/Default.winglibrary/library.db",
+		"wingdrive.json",
+		"device.json",
+		"secrets.redb",
+		"logs/daemon.log",
+		"instances/other/libraries/Other.winglibrary/library.db",
+		"instances/other/device.json",
+		"backup of mine/library.db",
+	]
+	.iter()
+	.map(|name| base.join(name))
+	.collect();
+	for file in &files {
+		write(file, "keep");
+	}
+	files
+}
+
+fn assert_kept(files: &[PathBuf]) {
+	for file in files {
+		assert_eq!(
+			fs::read_to_string(file).ok().as_deref(),
+			Some("keep"),
+			"{file:?}"
+		);
+	}
+}
+
+/// It used to delete the data of the default instance, whatever instance was named.
+#[test]
+fn a_reset_deletes_the_data_of_the_named_instance_only() {
+	for command in ["stop", "restart"] {
+		let base = test_tempdir();
+		let kept = data_of_others(base.path());
+		let instance = unique_instance();
+		let daemon = Daemon::start_in(base.path(), instance.clone(), test_tempdir());
+		let folder = instance_data_dir(base.path(), Some(&instance));
+		let wing = |args: &[&str]| wing_in(base.path(), base.path(), Some(&instance), args);
+		assert_success(&wing(&["library", "create", "gone"]));
+		let before = fs::read(folder.join("device.json")).unwrap();
+		write(&folder.join("notes of mine.txt"), "keep");
+
+		let out = wing(&[command, "--reset"]);
+		let text = assert_success(&out);
+		assert_kept(&kept);
+		assert_kept(&[folder.join("notes of mine.txt")]);
+		assert!(
+			!folder.join("libraries/gone.winglibrary").exists(),
+			"{text}"
+		);
+		// The port belongs to the instance for good.
+		let record: serde_json::Value =
+			serde_json::from_slice(&fs::read(folder.join("daemon.lock")).unwrap()).unwrap();
+		let port = daemon.address.rsplit_once(':').unwrap().1;
+		assert_eq!(record["port"].to_string(), port, "{record}");
+
+		drop(daemon);
+		if command == "stop" {
+			for name in [
+				"libraries",
+				"device.json",
+				"wingdrive.json",
+				"secrets.redb",
+				"logs",
+			] {
+				assert!(!folder.join(name).exists(), "{name}: {text}");
+			}
+			assert_success(&wing(&["start"]));
+		}
+		let deadline = Instant::now() + Duration::from_secs(30);
+		while !wing(&["status"]).status.success() {
+			assert!(Instant::now() < deadline, "the daemon did not come back");
+			thread::sleep(Duration::from_millis(100));
+		}
+		assert_ne!(fs::read(folder.join("device.json")).unwrap(), before);
+		assert_success(&wing(&["stop"]));
+	}
+}
+
+#[test]
+fn a_reset_of_the_default_instance_leaves_the_others_alone() {
+	let base = test_tempdir();
+	let others = [
+		base.path()
+			.join("instances/other/libraries/Other.winglibrary/library.db"),
+		base.path().join("instances/other/device.json"),
+		base.path().join("Wingdrop/received.txt"),
+		base.path().join("cli.json"),
+	];
+	for file in &others {
+		write(file, "keep");
+	}
+	write(
+		&base.path().join("libraries/A.winglibrary/library.db"),
+		"gone",
+	);
+	write(&base.path().join("wingdrive.json"), "gone");
+	assert_success(&wing_in(
+		base.path(),
+		base.path(),
+		None,
+		&["stop", "--reset"],
+	));
+	assert_kept(&others);
+	assert!(!base.path().join("libraries").exists());
+	assert!(!base.path().join("wingdrive.json").exists());
+}
+
+/// A person has to see what is about to go.
+#[test]
+fn the_question_before_a_reset_names_the_instance_and_its_folder() {
+	let base = test_tempdir();
+	for instance in [None, Some("dev")] {
+		let folder = instance_data_dir(base.path(), instance);
+		write(&folder.join("libraries/A.winglibrary/library.db"), "keep");
+		let mut command = Command::new(env!("CARGO_BIN_EXE_wing"));
+		command.arg("--data-dir").arg(base.path());
+		if let Some(instance) = instance {
+			command.args(["--instance", instance]);
+		}
+		let out = command
+			.args(["stop", "--reset"])
+			.env_remove("WING_CLI_YES")
+			.stdin(Stdio::null())
+			.output()
+			.unwrap();
+		let question = assert_failure(&out);
+		let folder = folder.canonicalize().unwrap();
+		assert!(question.contains(folder.to_str().unwrap()), "{question}");
+		let name = instance.map_or("the default instance".into(), |name| {
+			format!("instance \"{name}\"")
+		});
+		assert!(question.contains(&name), "{question}");
+		assert_kept(&[folder.join("libraries/A.winglibrary/library.db")]);
+	}
+}
+
+/// Somebody can keep the libraries on another disk, behind a link.
+#[test]
+fn a_reset_never_follows_a_link_out_of_the_folder() {
+	use std::os::unix::fs::symlink;
+
+	let base = test_tempdir();
+	let elsewhere = test_tempdir();
+	let kept: Vec<_> = [
+		"libraries/A.winglibrary/library.db",
+		"logs/old.log",
+		"settings.json",
+		"nested/file",
+	]
+	.iter()
+	.map(|name| elsewhere.path().join(name))
+	.collect();
+	for file in &kept {
+		write(file, "keep");
+	}
+	let folder = instance_data_dir(base.path(), Some("dev"));
+	fs::create_dir_all(folder.join("cache")).unwrap();
+	symlink(elsewhere.path().join("libraries"), folder.join("libraries")).unwrap();
+	symlink(elsewhere.path().join("logs"), folder.join("logs")).unwrap();
+	symlink(
+		elsewhere.path().join("settings.json"),
+		folder.join("wingdrive.json"),
+	)
+	.unwrap();
+	symlink(elsewhere.path().join("nested"), folder.join("cache/nested")).unwrap();
+	symlink(elsewhere.path().join("gone"), folder.join("device.json")).unwrap();
+	assert_success(&wing_in(
+		base.path(),
+		base.path(),
+		Some("dev"),
+		&["stop", "--reset"],
+	));
+	assert_kept(&kept);
+	for name in [
+		"libraries",
+		"logs",
+		"wingdrive.json",
+		"cache",
+		"device.json",
+	] {
+		assert!(
+			folder.join(name).symlink_metadata().is_err(),
+			"{name} is still there"
+		);
+	}
+
+	// The folder of the instance itself is a link.
+	symlink(elsewhere.path(), base.path().join("instances/linked")).unwrap();
+	let out = wing_in(
+		base.path(),
+		base.path(),
+		Some("linked"),
+		&["stop", "--reset"],
+	);
+	let error = assert_failure(&out);
+	assert!(error.contains("is a link to"), "{error}");
+	assert_kept(&kept);
+}
+
+/// A daemon writes its libraries and settings until it has ended.
+#[tokio::test]
+async fn a_reset_deletes_nothing_while_a_daemon_uses_the_folder() {
+	use wing_core::{
+		infra::daemon::address::{Claim, Listen},
+		library::LibraryLock,
+	};
+
+	let base = test_tempdir();
+	let instance = unique_instance();
+	let folder = instance_data_dir(base.path(), Some(&instance));
+	let library = folder.join("libraries/A.winglibrary");
+	let kept = [library.join("library.db"), folder.join("wingdrive.json")];
+	for file in &kept {
+		write(file, "keep");
+	}
+	let refused = |command: &str| {
+		let args = [command, "--reset", "--timeout", "1s"];
+		let error = assert_failure(&wing_in(base.path(), base.path(), Some(&instance), &args));
+		assert!(error.contains("Nothing was deleted"), "{error}");
+		assert!(error.contains(folder.to_str().unwrap()), "{error}");
+		assert_kept(&kept);
+	};
+
+	let daemon = Claim::take(&folder, Listen::Instance(instance.clone()))
+		.await
+		.unwrap();
+	refused("stop");
+	refused("restart");
+
+	// It takes the request and does nothing. The listener ends by itself if `wing` waits for it.
+	let (reserved, running) = daemon.split();
+	let listener = reserved.listen(8).unwrap();
+	let (done, end) = std::sync::mpsc::channel::<()>();
+	let listening = thread::spawn(move || {
+		let _ = end.recv_timeout(Duration::from_secs(20));
+		drop(listener);
+	});
+	let start = Instant::now();
+	refused("stop");
+	assert!(start.elapsed() < Duration::from_secs(15));
+	drop(done);
+	listening.join().unwrap();
+	drop(running);
+
+	// One of version 3.20 or earlier has no lock on the folder, but one on every open library.
+	let open = LibraryLock::acquire(&library).unwrap();
+	let owner = LibraryLock::read_lock_info(&library).unwrap().unwrap();
+	let device = serde_json::json!({ "id": owner.device_id });
+	write(&folder.join("device.json"), &device.to_string());
+	refused("stop");
+	drop(open);
+	let args = ["stop", "--reset"];
+	assert_success(&wing_in(base.path(), base.path(), Some(&instance), &args));
+	assert!(!library.exists());
+}
+
+/// The libraries folder can be shared with a daemon on another computer or in a container, and a
+/// library can be on a disk that is not there.
+#[test]
+fn a_reset_leaves_what_others_use_and_goes_on_after_what_it_cannot_delete() {
+	let base = test_tempdir();
+	let libraries = base.path().join("libraries");
+	let library = |name: &str| libraries.join(name).with_extension("winglibrary");
+	for name in ["Free", "Used"] {
+		write(&library(name).join("library.db"), "keep");
+	}
+	std::os::unix::fs::symlink(base.path().join("nowhere"), library("Away")).unwrap();
+	// Another daemon than the one that these settings are of.
+	let device = serde_json::json!({ "id": uuid::Uuid::new_v4() });
+	write(&base.path().join("device.json"), &device.to_string());
+	let owner = wing_core::library::LibraryLock::acquire(&library("Used")).unwrap();
+	let reset = || wing_in(base.path(), base.path(), None, &["stop", "--reset"]);
+
+	let text = assert_success(&reset());
+	assert!(
+		text.contains("Kept, because another WingDrive has them open: Used"),
+		"{text}"
+	);
+	assert_kept(&[library("Used").join("library.db")]);
+	assert!(!library("Free").exists());
+	assert!(
+		library("Away").symlink_metadata().is_err(),
+		"the link stays"
+	);
+	assert!(!base.path().join("device.json").exists());
+
+	// No file can be written where a folder is, so nobody gets this lock.
+	write(&library("Stuck").join(".winglibrary.lock/x"), "keep");
+	write(&base.path().join("wingdrive.json"), "gone");
+	let out = reset();
+	let error = assert_failure(&out);
+	assert!(error.contains("The reset is not complete"), "{error}");
+	assert!(
+		error.contains(library("Stuck").to_str().unwrap()),
+		"{error}"
+	);
+	assert!(String::from_utf8_lossy(&out.stdout).contains("has them open: Used"));
+	assert!(!base.path().join("wingdrive.json").exists());
+
+	fs::remove_dir_all(library("Stuck")).unwrap();
+	drop(owner);
+	assert_success(&reset());
+	assert!(!libraries.exists());
+}
+
+/// Paths mean the folder of the shell. The daemon runs in another one, and it used to look there.
+#[test]
+fn a_relative_path_means_the_folder_of_the_shell() {
+	let daemon = Daemon::start();
+	create_library(&daemon, "cov10-relative");
+	let shell = test_tempdir();
+	let folder = shell.path().join("photos of mine");
+	write(&folder.join("a.txt"), "a");
+	let run = |args: &[&str]| {
+		Command::new(env!("CARGO_BIN_EXE_wing"))
+			.current_dir(shell.path())
+			.arg("--data-dir")
+			.arg(daemon.data_dir())
+			.args(["--instance", &daemon.instance, "--format", "json"])
+			.args(args)
+			.output()
+			.unwrap()
+	};
+	assert_success(&run(&["location", "add", "photos of mine"]));
+	let locations: serde_json::Value =
+		serde_json::from_str(&assert_success(&run(&["location", "list"]))).unwrap();
+	let id = locations["locations"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.find(|location| location["wing_path"]["Physical"]["path"] == folder.to_str().unwrap())
+		.unwrap_or_else(|| panic!("{folder:?} is not in {locations}"))["id"]
+		.as_str()
+		.unwrap()
+		.to_string();
+	assert_success(&run(&["location", "export", &id, "--output", "dump.sql"]));
+	assert!(shell.path().join("dump.sql").is_file());
+	assert_success(&run(&["index", "verify", "photos of mine"]));
+}
+
+#[test]
+fn status_names_the_folder_and_the_instance_of_the_daemon() {
+	let daemon = Daemon::start();
+	let status = strict_json(&daemon, &["status"]);
+	let folder = instance_data_dir(daemon.data_dir(), Some(&daemon.instance));
+	assert_eq!(status["system"]["data_directory"], folder.to_str().unwrap());
+	assert_eq!(status["system"]["instance_name"], daemon.instance.as_str());
+}
+
+/// A library gives a device another slug when a member already had the same one. `wing location
+/// list` prints that slug, so every command has to take it back.
+#[test]
+fn an_address_from_the_list_works_when_the_library_renamed_this_device() {
+	let base = test_tempdir();
+	let instance = unique_instance();
+	let files = test_tempdir();
+	let write_pair = |name: &str, text: &str| {
+		for side in ["left", "right"] {
+			write(&files.path().join(side).join(name), text);
+		}
+	};
+	write_pair("same.txt", &"the same bytes".repeat(200));
+	let daemon = Daemon::start_in(base.path(), instance.clone(), test_tempdir());
+	let run = |args: &[&str]| {
+		let args = [&["--format", "json"], args].concat();
+		wing_in(base.path(), base.path(), Some(&instance), &args)
+	};
+	let json = |args: &[&str]| -> serde_json::Value {
+		serde_json::from_str(&assert_success(&run(args))).unwrap()
+	};
+	let library = json(&["library", "create", "renamed"])["library_id"]
+		.as_str()
+		.expect("a library ID")
+		.to_string();
+	drop(daemon);
+
+	let file = instance_data_dir(base.path(), Some(&instance)).join("device.json");
+	let mut device: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+	assert_ne!(device["slug"], "renamed-here");
+	device["library_slug_overrides"] = serde_json::json!({ library: "renamed-here" });
+	fs::write(&file, device.to_string()).unwrap();
+	let _daemon = Daemon::start_in(base.path(), instance.clone(), test_tempdir());
+
+	for side in ["left", "right"] {
+		assert_success(&run(&[
+			"location",
+			"add",
+			files.path().join(side).to_str().unwrap(),
+		]));
+	}
+	let mut addresses: Vec<String> = json(&["location", "list"])["locations"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.map(|location| {
+			let place = &location["wing_path"]["Physical"];
+			assert_eq!(place["device_slug"], "renamed-here", "{location}");
+			format!("local://renamed-here/{}", place["path"].as_str().unwrap())
+		})
+		.filter(|address| address.contains(files.path().to_str().unwrap()))
+		.collect();
+	addresses.sort();
+	let [left, right] = addresses.try_into().unwrap();
+
+	let compared = json(&["file", "compare", &left, &right]);
+	assert_eq!(compared["identical"], 1, "{compared}");
+	let job = json(&["file", "duplicates", &left, &right])["id"].to_string();
+	let job = job.trim_matches('"');
+	let deadline = Instant::now() + Duration::from_secs(30);
+	// What it finds is not in this answer. `files_rpc_e2e_test` looks at it.
+	loop {
+		let info = json(&["job", "info", job]);
+		if info["status"] == "completed" {
+			break;
+		}
+		assert!(Instant::now() < deadline, "{info}");
+		thread::sleep(Duration::from_millis(50));
+	}
+	let deadline = Instant::now() + Duration::from_secs(30);
+	while !json(&["index", "verify", &left])["is_valid"]
+		.as_bool()
+		.unwrap()
+	{
+		assert!(Instant::now() < deadline, "the location is not indexed");
+		thread::sleep(Duration::from_millis(100));
+	}
+	let gone = format!("{right}/same.txt");
+	assert_success(&run(&["file", "delete", &gone, "--permanent", "--yes"]));
+	let file = files.path().join("right/same.txt");
+	let deadline = Instant::now() + Duration::from_secs(30);
+	while file.exists() {
+		assert!(Instant::now() < deadline, "the file is still there");
+		thread::sleep(Duration::from_millis(50));
 	}
 }

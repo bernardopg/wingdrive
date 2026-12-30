@@ -6,7 +6,7 @@ use crate::service::network::{
 		MESSAGING_ALPN, PAIRING_ALPN, SYNC_ALPN,
 	},
 	device::DeviceRegistry,
-	protocol::ProtocolRegistry,
+	protocol::{FileTransferProtocolHandler, ProtocolRegistry},
 	utils::{logging::NetworkLogger, NetworkIdentity},
 	NetworkingError, Result,
 };
@@ -23,6 +23,10 @@ use uuid::Uuid;
 /// An acknowledgement normally arrives within one round trip. The limit keeps an
 /// unresponsive peer from holding the event loop.
 const SEND_ACK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// How long a client can ask for the result of a transfer. A copy of many small files leaves
+/// a record for each of them, so this is short.
+const KEEP_ENDED_TRANSFERS: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
 /// How many incoming handshakes may run at once. Further ones wait in the endpoint.
 const MAX_HANDSHAKES: usize = 256;
@@ -224,6 +228,7 @@ impl NetworkingEventLoop {
 				// Monitor connection state and update DeviceRegistry
 				_ = connection_monitor_interval.tick() => {
 					self.update_connection_states().await;
+					self.forget_old_transfers();
 				}
 
 				// Handle shutdown signal
@@ -236,6 +241,22 @@ impl NetworkingEventLoop {
 
 		self.logger.info("Networking event loop stopped").await;
 		Ok(())
+	}
+
+	/// Removes the records of transfers that ended a while ago.
+	fn forget_old_transfers(&self) {
+		// Never waits: the loop also accepts connections, and the next round comes soon.
+		let Ok(registry) = self.protocol_registry.try_read() else {
+			return;
+		};
+		if let Some(handler) = registry.get_handler("file_transfer") {
+			if let Some(handler) = handler
+				.as_any()
+				.downcast_ref::<FileTransferProtocolHandler>()
+			{
+				handler.cleanup_old_transfers(KEEP_ENDED_TRANSFERS);
+			}
+		}
 	}
 
 	/// Handle an incoming connection
@@ -1028,5 +1049,56 @@ impl NetworkingEventLoop {
 				self.logger.clone(),
 			),
 		);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::time::{Duration, SystemTime};
+
+	use iroh::{endpoint::presets, RelayMode};
+
+	use super::*;
+	use crate::service::network::{device::registry::tests::test_registry, utils::SilentLogger};
+
+	#[tokio::test]
+	async fn the_loop_forgets_transfers_that_ended_a_while_ago() {
+		let transfers = Arc::new(FileTransferProtocolHandler::new_default(Arc::new(
+			SilentLogger,
+		)));
+		let now = SystemTime::now();
+		let old = transfers.remember_ended(now - KEEP_ENDED_TRANSFERS - Duration::from_secs(1));
+		let recent = transfers.remember_ended(now);
+		let mut protocols = ProtocolRegistry::new();
+		protocols.register_handler(transfers.clone()).unwrap();
+
+		let endpoint = Endpoint::builder(presets::Minimal)
+			.relay_mode(RelayMode::Disabled)
+			.bind()
+			.await
+			.unwrap();
+		let (devices, _dir) = test_registry();
+		let event_loop = NetworkingEventLoop::new(
+			endpoint,
+			Arc::new(RwLock::new(protocols)),
+			Arc::new(RwLock::new(devices)),
+			broadcast::channel(1).0,
+			NetworkIdentity::new().await.unwrap(),
+			Default::default(),
+			Default::default(),
+			Default::default(),
+			Arc::new(SilentLogger),
+		);
+		let shutdown = event_loop.shutdown_sender();
+		event_loop.start().await.unwrap();
+		tokio::time::timeout(Duration::from_secs(30), async {
+			while transfers.get_session(&old).is_some() {
+				tokio::time::sleep(Duration::from_millis(10)).await;
+			}
+		})
+		.await
+		.expect("the loop cleans up");
+		assert!(transfers.get_session(&recent).is_some());
+		shutdown.send(()).unwrap();
 	}
 }

@@ -34,6 +34,7 @@ use wing_core::{
 	device::DeviceManager,
 	infra::{
 		db::entities::{tag, tag_relationship},
+		event::Event,
 		sync::{
 			registry, ChangeType, LogPosition, NetworkTransport, SharedChangeEntry,
 			SyncableModelRegistration, HLC,
@@ -1484,8 +1485,20 @@ async fn a_library_with_a_long_life_of_deletions_catches_up() {
 		assert!(hub.deletions.lock().unwrap().is_empty());
 
 		let manager = bob.sync().backfill_manager().clone();
+		let mut events = bob.core.events.subscribe();
 		manager.reconcile_with_peer(alice.id).await.unwrap();
 		assert!(bob.tag(zombie.uuid).await.is_none());
+		// His clients hear of it once for each answer. One event for each record would push
+		// out what they still have to read.
+		let mut refreshes = 0;
+		while let Ok(event) = events.try_recv() {
+			match event {
+				Event::Refresh => refreshes += 1,
+				Event::ResourceDeleted { .. } => panic!("one of many: {event:?}"),
+				_ => {}
+			}
+		}
+		assert_eq!(refreshes, 3);
 		// In answers of the usual size, 10,000 records each.
 		assert_eq!(*hub.deletions.lock().unwrap(), [10_000, 10_000, 5_000]);
 		assert!(hub.largest.load(Ordering::Relaxed) < 4 * 1024 * 1024);

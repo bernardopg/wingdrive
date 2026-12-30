@@ -10,9 +10,10 @@
 //! the disk treats as the same, and the item gets another name.
 //!
 //! The device that writes runs this: the job for a copy that ends here, and the receiver for a
-//! copy that another device sends. A resumed copy starts with what it wrote before in the list
-//! of old names. It finds the file that already got another name by its content, so resuming
-//! adds no second one.
+//! copy that another device sends. A copy with a cloud volume decides with the same
+//! [`OldNames`], where a service has no disk to ask and only lists its names. A resumed copy
+//! starts with what it wrote before in the list of old names. It finds the file that already
+//! got another name by its content, so resuming adds no second one.
 //!
 //! ## Example
 //! ```rust,ignore
@@ -51,7 +52,7 @@ pub(crate) enum Spot {
 
 /// The names in a folder that the copy may still write over.
 #[derive(Default)]
-struct OldNames {
+pub(crate) struct OldNames {
 	names: HashSet<OsString>,
 	/// The names that some disk may treat as one, to find an old item under another spelling
 	/// without a look at the whole folder
@@ -59,11 +60,42 @@ struct OldNames {
 }
 
 impl OldNames {
-	fn new(names: HashSet<OsString>) -> Self {
+	pub(crate) fn new(names: HashSet<OsString>) -> Self {
 		Self {
 			names,
 			alike: OnceLock::new(),
 		}
+	}
+
+	/// The copy may not write over `name` any more.
+	pub(crate) fn remove(&mut self, name: &OsStr) {
+		self.names.remove(name);
+	}
+
+	/// Whose the item at `path` is. The disk tells which name leads to it.
+	pub(crate) async fn on_disk(&self, path: &Path, found: &std::fs::Metadata) -> Spot {
+		let name = path.file_name().unwrap_or_default();
+		let mut spelled = None;
+		if !self.names.contains(name) {
+			for name in self.alike(name) {
+				if is_same_item(path, found, &path.with_file_name(name)).await {
+					spelled = Some(name.as_os_str());
+					break;
+				}
+			}
+		}
+		whose(&self.names, name, spelled)
+	}
+
+	/// Whose the item called `name` is on a service, which cannot be asked. It is an old one
+	/// only when no other item could have this name. `is_own` says whether the copy wrote one.
+	pub(crate) fn on_service(&self, name: &OsStr, is_own: bool) -> Spot {
+		let mut alike = self.alike(name).filter(|_| !is_own);
+		let spelled = match (alike.next(), alike.next()) {
+			(Some(only), None) => Some(only.as_os_str()),
+			_ => None,
+		};
+		whose(&self.names, name, spelled)
 	}
 
 	fn alike(&self, name: &OsStr) -> impl Iterator<Item = &OsString> {
@@ -366,23 +398,12 @@ impl Landing {
 			Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Spot::Free),
 			found => found?,
 		};
-		let (Some(old), Some(name)) = (
-			path.parent().and_then(|folder| self.old.get(folder)),
-			path.file_name(),
-		) else {
-			return Ok(Spot::Own);
-		};
-		if old.names.contains(name) {
-			return Ok(whose(&old.names, name, None));
-		}
-		let mut spelled = None;
-		for name in old.alike(name) {
-			if is_same_item(path, &found, &path.with_file_name(name)).await {
-				spelled = Some(name.as_os_str());
-				break;
-			}
-		}
-		Ok(whose(&old.names, name, spelled))
+		Ok(
+			match path.parent().and_then(|folder| self.old.get(folder)) {
+				Some(old) => old.on_disk(path, &found).await,
+				None => Spot::Own,
+			},
+		)
 	}
 
 	/// The first name like `wanted` that is free, or that an earlier run of this copy gave to
