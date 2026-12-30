@@ -69,6 +69,7 @@
 			"hint": "Excluir permanentemente todas as bibliotecas e configurações",
 			"confirm": "Redefinir todos os dados\n\nIsso excluirá permanentemente todas as bibliotecas, configurações e dados em cache. O aplicativo precisará ser reiniciado. Tem certeza?",
 			"done": "Os dados foram redefinidos. Reinicie o aplicativo.",
+			"partial": "Os dados foram redefinidos, exceto arquivos em uso: {{names}}. Execute wing stop --reset para excluí-los também.",
 			"failed": "Não foi possível redefinir os dados: {{error}}",
 			"button": "Redefinir",
 			"pending": "Redefinindo...",

@@ -23,7 +23,7 @@ macro_rules! case {
 				.to_input(library)
 				.unwrap();
 			assert_eq!(input.library_id, library);
-			assert_eq!(input.paths, [PathBuf::from("source")]);
+			assert_eq!(input.paths, [std::path::absolute("source").unwrap()]);
 			assert!(matches!(input.mode, IndexMode::$mv));
 			assert!(matches!(input.scope, IndexScope::$sv));
 			assert_eq!(

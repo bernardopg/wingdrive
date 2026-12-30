@@ -349,7 +349,12 @@ impl RpcServer {
 
 		// Try core queries
 		if let Some(handler) = crate::infra::wire::registry::CORE_QUERIES.get(method) {
-			return handler(core.context.clone(), base_session, json_payload).await;
+			// They work without a library, but an address can have a slug that only one knows.
+			let session = match library_id {
+				Some(library_id) => base_session.with_library(library_id),
+				None => base_session,
+			};
+			return handler(core.context.clone(), session, json_payload).await;
 		}
 
 		// Try library actions

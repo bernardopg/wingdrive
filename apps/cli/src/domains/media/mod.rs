@@ -10,7 +10,10 @@ use anyhow::Result;
 use clap::{Args, Subcommand};
 
 use crate::context::Context;
-use crate::domains::file::{args::plain_path, more::resolve_entry};
+use crate::domains::file::{
+	args::{plain_path, shell_path},
+	more::resolve_entry,
+};
 use crate::util::prelude::*;
 
 use wing_core::infra::job::handle::JobReceipt;
@@ -225,7 +228,9 @@ pub async fn run(ctx: &Context, cmd: MediaCmd) -> Result<()> {
 		MediaCmd::Splat(args) => {
 			let input = GenerateSplatInput {
 				entry_uuid: resolve_entry(ctx, &args.file).await?,
-				model_path: args.model_path,
+				model_path: args
+					.model_path
+					.map(|path| shell_path(path.as_ref()).display().to_string()),
 			};
 			let out: GenerateSplatOutput = execute_action!(ctx, input);
 			print_output!(ctx, &out, |o: &GenerateSplatOutput| {
