@@ -1,0 +1,47 @@
+{
+  "ok": false,
+  "errors": [
+    "Component desktop regressed below floor: 91.9876% < 92% (7428/8075)",
+    "Component cli regressed below floor: 94.3316% < 95% (8687/9209)"
+  ],
+  "checked_components": [
+    "cli",
+    "core",
+    "crates",
+    "desktop",
+    "interface",
+    "mobile",
+    "packages",
+    "server",
+    "ts-client"
+  ],
+  "changed_lines": {
+    "considered_lines": 42853,
+    "covered_lines": 39124,
+    "percent": 91.3,
+    "uncovered_examples": [
+      "apps/cli/src/domains/access/mod.rs:200",
+      "apps/cli/src/domains/access/mod.rs:252",
+      "apps/cli/src/domains/access/mod.rs:422",
+      "apps/cli/src/domains/access/mod.rs:441",
+      "apps/cli/src/domains/access/mod.rs:442",
+      "apps/cli/src/domains/access/mod.rs:446",
+      "apps/cli/src/domains/access/mod.rs:449",
+      "apps/cli/src/domains/daemon/reset.rs:45",
+      "apps/cli/src/domains/daemon/reset.rs:52",
+      "apps/cli/src/domains/daemon/reset.rs:54",
+      "apps/cli/src/domains/daemon/reset.rs:76",
+      "apps/cli/src/domains/daemon/reset.rs:77",
+      "apps/cli/src/domains/daemon/reset.rs:78",
+      "apps/cli/src/domains/daemon/reset.rs:80",
+      "apps/cli/src/domains/daemon/reset.rs:113",
+      "apps/cli/src/domains/daemon/reset.rs:133",
+      "apps/cli/src/domains/daemon/reset.rs:162",
+      "apps/cli/src/domains/daemon/reset.rs:178",
+      "apps/cli/src/domains/events/mod.rs:531",
+      "apps/cli/src/domains/events/mod.rs:532"
+    ]
+  },
+  "summary_commit": "fa91608698efb656588c3b9afa56824c7462cda9",
+  "generated": "2027-01-02T14:16Z"
+}
